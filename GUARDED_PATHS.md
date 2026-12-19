@@ -19,6 +19,14 @@ in step: a path added here must be added there in the same pull request.
 | `.tekton/**`, `scripts/**`, `.gitleaks.toml` | The required check itself and the secret scan. |
 | `.github/**`, `GUARDED_PATHS.md` | This policy. |
 
+Not guarded, on purpose: `reports/**`. It is bot-written: cluster-observer
+(`infrastructure/cluster-observer/`) rewrites `reports/latest.md`,
+`latest.json` and `daily/` through its own pull request from branch
+`cluster-observer/report`, and squash-merges it once the required check
+passes. The observer refuses to merge that PR if it touches anything outside
+`reports/`. Do not add `reports/` to CODEOWNERS: a required review would stop
+the report.
+
 James's personal services are not in this repository: they are in the
 private `hanthor/home-cluster`, where every change is person-merged.
 
