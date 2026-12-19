@@ -13,6 +13,13 @@ Python 3 standard library only.
     observer.py --dry-run                     print findings and issue bodies
     observer.py --dry-run --state-file s.json run locally through kubectl
     observer.py                               in-cluster: file/update/close issues
+    observer.py --dry-run --no-github --report-dir out/   render reports/ locally
+
+Every run also renders a cluster report (current findings plus key numbers:
+PaC queue, runs per repo, pending pods, node and quota use, PVCs, pods,
+Flux, k3s restarts, host headroom and CI cost from the host-side ConfigMap).
+It goes to the job log and the ConfigMap cluster-observer-report, and, with a
+token, to tuna-os/cluster `reports/` by a squash-merged pull request.
 """
 
 import argparse
@@ -35,6 +42,8 @@ MARKER_RE = re.compile(r"<!-- cluster-observer fingerprint: (\S+) -->")
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 TOKEN_FILE = "/var/run/secrets/github/token"
 STATE_NAME = "cluster-observer-state"
+REPORT_NAME = "cluster-observer-report"
+HOST_FILE = "/etc/cluster-observer-host/host.json"
 
 
 # ---------------------------------------------------------------- helpers
@@ -63,6 +72,11 @@ def qty(v):
         if s.endswith(suf):
             return float(s[:-1]) * mul
     return float(s)
+
+
+def qstats(vals):
+    return {"n": len(vals), "p50": round(quantile(vals, .5), 1), "p90": round(quantile(vals, .9), 1),
+            "max": round(max(vals), 1) if vals else 0.0}
 
 
 def quantile(vals, q):
@@ -227,6 +241,7 @@ class Observer:
         self.ok = set()          # collectors that ran to completion this run
         self.errors = {}
         self.notes = []          # what we could not see, printed in the summary
+        self.m = {}              # report metrics, public namespaces only
         self._pods = None
 
     # -- scope ---------------------------------------------------------
@@ -251,6 +266,15 @@ class Observer:
         if org and name and org in self.cfg["github"]["app_orgs"]:
             return "%s/%s" % (org, name)
         return self.cfg["github"]["cluster_repo"]
+
+    def repo_label(self, labels):
+        """org/repo of a PaC object for the report; repos outside app_orgs are
+        not named."""
+        org = labels.get("pipelinesascode.tekton.dev/url-org")
+        name = labels.get("pipelinesascode.tekton.dev/url-repository")
+        if not (org and name):
+            return "(no repo)"
+        return "%s/%s" % (org, name) if org in self.cfg["github"]["app_orgs"] else "(other org)"
 
     def workload(self, pod):
         """Stable name for the thing that owns a pod (pods churn, owners don't)."""
@@ -287,8 +311,13 @@ class Observer:
     def c_pac_queue(self):
         c = self.cfg["pac"]
         win = dt.timedelta(minutes=c["queue_window_minutes"])
+        day = dt.timedelta(hours=24)
+        qhist = self.st.data.setdefault("queue", {})
+        rep = self.m.setdefault("pac_queue", {})
         for ns in c["namespaces"]:
             waits, waiting_now = [], []
+            hist = qhist.setdefault(ns, {})   # TaskRun uid[:12] -> [first step, epoch minute; wait min; repo]
+            now_waits = []
             for t in self.k.items("/apis/tekton.dev/v1/namespaces/%s/taskruns" % ns):
                 created = ts(t["metadata"]["creationTimestamp"])
                 st = t.get("status", {}) or {}
@@ -296,15 +325,35 @@ class Observer:
                           for x in st.get("steps", []) or []]
                 starts = [s for s in starts if s]
                 done = any(x.get("type") == "Succeeded" and x.get("status") != "Unknown" for x in st.get("conditions", []) or [])
+                repo = self.repo_label(t["metadata"].get("labels", {}) or {})
                 if starts:
                     first = min(starts)
+                    w = (first - created).total_seconds() / 60
                     if self.now - first <= win:
-                        waits.append((first - created).total_seconds() / 60)
+                        waits.append(w)
+                    if self.now - first <= day:
+                        key = (t["metadata"].get("uid") or t["metadata"]["name"])[:12]
+                        hist[key] = [int(first.timestamp() // 60), round(w, 1), repo]
                 elif not done and self.now - created <= dt.timedelta(hours=6):
                     # still queued: count the wait so far, or a stuck queue looks healthy
                     w = (self.now - created).total_seconds() / 60
                     waits.append(w)
                     waiting_now.append((w, t["metadata"]["name"]))
+                    now_waits.append((w, repo))
+            # report: 24 h kept in state (PaC prunes TaskRuns), plus the ones waiting now
+            cut, hour = [int((self.now - d).timestamp() // 60) for d in (day, dt.timedelta(hours=1))]
+            for k in [k for k, v in hist.items() if v[0] < cut]:
+                del hist[k]
+            by_repo = {}
+            for v in hist.values():
+                by_repo.setdefault(v[2], []).append(v[1])
+            for w, r in now_waits:
+                by_repo.setdefault(r, []).append(w)
+            rep[ns] = {"last_1h": qstats([v[1] for v in hist.values() if v[0] >= hour] + [w for w, _ in now_waits]),
+                       "last_24h": qstats([v[1] for v in hist.values()] + [w for w, _ in now_waits]),
+                       "waiting_now": len(now_waits),
+                       "history_from_at": iso(dt.datetime.fromtimestamp(min(v[0] for v in hist.values()) * 60, UTC)) if hist else None,
+                       "by_repo_24h": {r: qstats(v) for r, v in sorted(by_repo.items())}}
             if len(waits) < c["queue_min_samples"]:
                 continue
             p50, p90 = quantile(waits, 0.5), quantile(waits, 0.9)
@@ -355,6 +404,16 @@ class Observer:
     def c_pac_pending(self):
         c = self.cfg["pac"]
         min_age = dt.timedelta(minutes=c["pending_min_age_minutes"])
+        rep = self.m.setdefault("pending", {})
+        for p in self.pods():  # report: every Pending pod in a public namespace, any age
+            m = p["metadata"]
+            if p.get("status", {}).get("phase") != "Pending" or not self.public(m["namespace"]):
+                continue
+            cond = [x for x in p["status"].get("conditions", []) or [] if x.get("type") == "PodScheduled" and x.get("status") == "False"]
+            why = self.pending_reason(cond[0].get("message")) if cond else "scheduled, starting"
+            e = rep.setdefault(m["namespace"], {}).setdefault(why, {"pods": 0, "oldest_min": 0})
+            e["pods"] += 1
+            e["oldest_min"] = max(e["oldest_min"], round((self.now - ts(m["creationTimestamp"])).total_seconds() / 60))
         for ns in c["namespaces"]:
             groups = {}
             for p in self.pods():
@@ -383,18 +442,23 @@ class Observer:
 
     # -- Node CPU reserved vs used ---------------------------------------
     @staticmethod
-    def pod_cpu_request(pod):
+    def pod_request(pod, res):
         sp = pod.get("spec", {})
-        main = sum(qty(((x.get("resources") or {}).get("requests") or {}).get("cpu")) for x in sp.get("containers", []) or [])
-        init = max([qty(((x.get("resources") or {}).get("requests") or {}).get("cpu")) for x in sp.get("initContainers", []) or []] or [0])
-        return max(main, init) + qty((sp.get("overhead") or {}).get("cpu"))
+        main = sum(qty(((x.get("resources") or {}).get("requests") or {}).get(res)) for x in sp.get("containers", []) or [])
+        init = max([qty(((x.get("resources") or {}).get("requests") or {}).get(res)) for x in sp.get("initContainers", []) or []] or [0])
+        return max(main, init) + qty((sp.get("overhead") or {}).get(res))
+
+    @classmethod
+    def pod_cpu_request(cls, pod):
+        return cls.pod_request(pod, "cpu")
 
     def c_node_cpu(self):
         c = self.cfg["nodes"]
-        use = {}
+        use, mem_use = {}, {}
         try:
             for n in self.k.get("/apis/metrics.k8s.io/v1beta1/nodes").get("items", []):
                 use[n["metadata"]["name"]] = qty(n["usage"]["cpu"])
+                mem_use[n["metadata"]["name"]] = qty(n["usage"].get("memory"))
         except Exception as e:
             self.notes.append("node-cpu: metrics API unavailable (%s); used CPU unknown" % short(e, 120))
         samples = self.st.data["node_usage"]
@@ -402,12 +466,14 @@ class Observer:
         for n in self.k.items("/api/v1/nodes"):
             name = n["metadata"]["name"]
             alloc = qty(n["status"]["allocatable"]["cpu"])
-            by_ns, req = {}, 0.0
+            malloc = qty(n["status"]["allocatable"].get("memory"))
+            by_ns, req, mreq = {}, 0.0, 0.0
             for p in self.pods():
                 if p.get("spec", {}).get("nodeName") != name or p.get("status", {}).get("phase") in ("Succeeded", "Failed"):
                     continue
                 r = self.pod_cpu_request(p)
                 req += r
+                mreq += self.pod_request(p, "memory")
                 ns = p["metadata"]["namespace"]
                 key = ns if self.public(ns) else "(other namespaces)"
                 by_ns[key] = by_ns.get(key, 0) + r
@@ -416,6 +482,16 @@ class Observer:
             if name in use:
                 hist.append([iso(self.now), round(100 * use[name] / alloc, 1)])
             samples[name] = hist
+            self.m.setdefault("nodes", {})[name] = {
+                "cpu_alloc_cores": round(alloc, 1), "cpu_requested_cores": round(req, 1), "cpu_requested_pct": round(reserved),
+                "cpu_used_pct": round(100 * use[name] / alloc) if name in use and alloc else None,
+                "cpu_used_mean_pct": round(statistics.mean(s[1] for s in hist)) if hist else None,
+                "cpu_used_window_min": c["usage_window_minutes"],
+                "mem_alloc_gib": round(malloc / 2**30, 1), "mem_requested_gib": round(mreq / 2**30, 1),
+                "mem_requested_pct": round(100 * mreq / malloc) if malloc else None,
+                "mem_used_gib": round(mem_use[name] / 2**30, 1) if name in mem_use else None,
+                "mem_used_pct": round(100 * mem_use[name] / malloc) if name in mem_use and malloc else None,
+                "cpu_requests_by_namespace": {k: round(v, 1) for k, v in sorted(by_ns.items(), key=lambda kv: -kv[1])[:6]}}
             if not hist:
                 continue
             used = statistics.mean(s[1] for s in hist)
@@ -437,6 +513,12 @@ class Observer:
         c = self.cfg["quota"]
         for q in self.k.items("/api/v1/resourcequotas"):
             ns, name = q["metadata"]["namespace"], q["metadata"]["name"]
+            if self.public(ns):
+                qs = q.get("status", {}) or {}
+                self.m.setdefault("quota", []).append({"namespace": ns, "name": name, "resources": {
+                    r: {"used": (qs.get("used") or {}).get(r, "0"), "hard": h,
+                        "pct": round(100 * qty((qs.get("used") or {}).get(r, "0")) / qty(h)) if qty(h) else None}
+                    for r, h in sorted((qs.get("hard") or {}).items())}})
             if ns not in c.get("namespaces", []) and not (c.get("namespaces") == ["*"] and self.public(ns)):
                 continue
             st = q.get("status", {}) or {}
@@ -486,6 +568,9 @@ class Observer:
                    "event": lab.get("pipelinesascode.tekton.dev/event-type", "")}
             live.setdefault(key, []).append(rec)
             self._live_runs[m["name"]] = p
+            self.st.data.setdefault("runs24", {})[m["name"]] = [
+                rec["done"], self.repo_label(lab), lab["pipelinesascode.tekton.dev/original-prname"],
+                "push" if rec["event"] == "push" else "pr", rec["reason"]]
         keep = self.cfg["pac"].get("history_keep", 20)
         for key, recs in live.items():
             merged = {r["name"]: r for r in hist.get(key, [])}
@@ -552,6 +637,7 @@ class Observer:
         self._live_runs = {}
         for ns in c["namespaces"]:
             hist = self._pac_runs(ns)
+            self._report_runs()
             for key, runs in sorted(hist.items()):
                 repo, pipeline, kind = key.rsplit(":", 2)
                 if kind == "pr":
@@ -585,6 +671,33 @@ class Observer:
                                      "Default branch %s is red: PaC %s failed on the last %d pushes" % (branch, pipeline, len(last)),
                                      repo, ev, "A push run of `%s` on `%s` completes successfully." % (pipeline, branch), ns))
 
+    TIMEOUT = ("PipelineRunTimeout", "TaskRunTimeout", "Timeout")
+
+    @classmethod
+    def run_class(cls, reason):
+        if reason in ("Succeeded", "Completed"):
+            return "ok"
+        if reason in cls.CANCELLED:
+            return "cancelled"
+        return "timeout" if reason in cls.TIMEOUT else "failed"
+
+    def _report_runs(self):
+        """Completed PaC runs per repo over 24 h (state keeps them past PaC's
+        pruning). Rates are of non-cancelled runs."""
+        runs = self.st.data.setdefault("runs24", {})
+        for k in [k for k, v in runs.items() if self.now - ts(v[0]) > dt.timedelta(hours=24)]:
+            del runs[k]
+        out = {}
+        for done, repo, pipeline, event, reason in runs.values():
+            e = out.setdefault(repo, {"runs": 0, "ok": 0, "failed": 0, "timeout": 0, "cancelled": 0})
+            e["runs"] += 1
+            e[self.run_class(reason)] += 1
+        for e in out.values():
+            real = e["runs"] - e["cancelled"]
+            for k in ("ok", "failed", "timeout"):
+                e[k + "_pct"] = round(100 * e[k] / real) if real else None
+        self.m["pac_runs_24h"] = dict(sorted(out.items(), key=lambda kv: (-kv[1]["runs"], kv[0])))
+
     def _step_evidence(self, ns, last):
         for r in reversed(last):
             p = self._live_runs.get(r["name"])
@@ -616,7 +729,7 @@ class Observer:
         rwin = dt.timedelta(minutes=60)
         samples = self.st.data["restarts"]
         seen_keys = set()
-        stuck, ooms, restarts = {}, {}, {}
+        stuck, ooms, restarts, report_pods = {}, {}, {}, {}
         for p in self.pods():
             m, st = p["metadata"], p.get("status", {}) or {}
             ns = m["namespace"]
@@ -647,12 +760,28 @@ class Observer:
                 if cnt or hist:
                     hist.append([iso(self.now), cnt])
                     samples[key] = hist[-6:]
+                if self.public(ns):  # report: restarting, OOMKilled (24 h) or waiting badly now
+                    d1h = cnt - base if base is not None else None
+                    oom = [t["finishedAt"] for t in ((cs.get("state") or {}).get("terminated"), (cs.get("lastState") or {}).get("terminated"))
+                           if t and t.get("reason") == "OOMKilled" and t.get("finishedAt") and self.now - ts(t["finishedAt"]) <= dt.timedelta(hours=24)]
+                    bad = wait.get("reason") if wait.get("reason") in c["stuck_reasons"] else None
+                    if bad or oom or (d1h or 0) > 0:
+                        r = report_pods.setdefault((ns, wl, cname), {"namespace": ns, "workload": wl, "container": cname, "pods": 0,
+                                                                     "restarts_1h": 0, "restarts_total": 0, "waiting": [], "oom_last_at": None})
+                        r["pods"] += 1
+                        r["restarts_1h"] += max(d1h or 0, 0)
+                        r["restarts_total"] += cnt
+                        if bad and bad not in r["waiting"]:
+                            r["waiting"].append(bad)
+                        if oom:
+                            r["oom_last_at"] = max([x for x in [r["oom_last_at"]] + oom if x])
                 if base is not None and cnt - base > c["restarts_per_hour"]:
                     restarts.setdefault((ns, wl, cname), []).append((m["name"], cnt - base, cnt, p))
         for k in list(samples):
             if k not in seen_keys or not samples[k]:
                 del samples[k]
-        cr = self.cfg["github"]["cluster_repo"]
+        self.m["pods"] = sorted(report_pods.values(), key=lambda r: (not r["waiting"], not r["oom_last_at"], -r["restarts_1h"],
+                                                                     r["namespace"], r["workload"]))
         for (ns, wl, cname, reason), lst in sorted(stuck.items(), key=lambda kv: kv[0]):
             ev = ["%d pod(s) of `%s` in `%s`, container `%s`, waiting in **%s** (threshold: pod older than %d min%s):"
                   % (len(lst), wl, ns, cname, reason, c["stuck_min_minutes"],
@@ -689,6 +818,7 @@ class Observer:
     def c_flux(self):
         c = self.cfg["flux"]
         private = set(c["private_sources"])
+        rep = self.m.setdefault("flux", {"ready": 0, "not_ready": 0, "suspended": 0, "not_ready_objects": []})
         for api, plural, kind in self.FLUX:
             try:
                 objs = self.k.items("/apis/%s/%s" % (api, plural))
@@ -698,16 +828,23 @@ class Observer:
                 raise
             for o in objs:
                 m, sp = o["metadata"], o.get("spec", {}) or {}
-                if sp.get("suspend") or not self.public(m["namespace"]):
+                if not self.public(m["namespace"]):
                     continue
                 src = sp.get("sourceRef") or ((sp.get("chart") or {}).get("spec") or {}).get("sourceRef") or {}
                 if m["name"] in private or src.get("name") in private:
                     continue  # James's private repository: never reported publicly
+                if sp.get("suspend"):
+                    rep["suspended"] += 1
+                    continue
                 ready = [x for x in (o.get("status", {}) or {}).get("conditions", []) or [] if x.get("type") == "Ready"]
                 if ready and ready[0].get("status") == "True":
+                    rep["ready"] += 1
                     continue
                 since = ts(ready[0]["lastTransitionTime"]) if ready and ready[0].get("lastTransitionTime") else ts(m["creationTimestamp"])
                 mins = (self.now - since).total_seconds() / 60
+                rep["not_ready"] += 1
+                rep["not_ready_objects"].append({"kind": kind, "namespace": m["namespace"], "name": m["name"],
+                                                 "reason": (ready[0] if ready else {}).get("reason", "?"), "minutes": round(mins)})
                 if mins < c["not_ready_minutes"]:
                     continue
                 r = ready[0] if ready else {}
@@ -738,11 +875,14 @@ class Observer:
                     if not ref or not v.get("capacityBytes"):
                         continue
                     seen[(ref["namespace"], ref["name"])] = (name, v)
+        rep = self.m.setdefault("pvc", [])
         for (ns, pvc), (node, v) in sorted(seen.items()):
             if not self.public(ns):
                 continue
             pct = 100 * v.get("usedBytes", 0) / v["capacityBytes"]
             ipct = 100 * v.get("inodesUsed", 0) / v["inodes"] if v.get("inodes") else 0
+            rep.append({"namespace": ns, "name": pvc, "node": node, "used_gib": round(v.get("usedBytes", 0) / 2**30, 1),
+                        "capacity_gib": round(v["capacityBytes"] / 2**30, 1), "used_pct": round(pct), "inodes_pct": round(ipct)})
             if pct < c["used_pct"] and ipct < c["used_pct"]:
                 continue
             self.add(Finding("pvc/%s/%s" % (ns, pvc), "PVC %s/%s %.0f%% full" % (ns, pvc, max(pct, ipct)),
@@ -771,6 +911,9 @@ class Observer:
             name = n["metadata"]["name"]
             lst = sorted(m for m in starts.get(name, []) if self.now - ts(m + ":00Z") <= win)
             starts[name] = lst
+            k3s = self.m.setdefault("k3s", {})
+            k3s[name] = {"starts_24h": len([m for m in lst if self.now - ts(m + ":00Z") <= dt.timedelta(hours=24)]),
+                         "last_start_at": lst[-1] + ":00Z" if lst else None, "conditions_bad": []}
             if len(lst) >= c["restarts_threshold"]:
                 self.add(Finding("node-restart/%s" % name,
                                  "k3s on %s restarted %d times in %dh" % (name, len(lst), c["restart_window_hours"]),
@@ -785,6 +928,7 @@ class Observer:
                 bad = (cond["type"] == "Ready" and cond["status"] != "True") or \
                       (cond["type"] in ("MemoryPressure", "DiskPressure", "PIDPressure", "NetworkUnavailable") and cond["status"] == "True")
                 if bad:
+                    k3s[name]["conditions_bad"].append("%s=%s" % (cond["type"], cond["status"]))
                     self.add(Finding("node-condition/%s/%s" % (name, cond["type"]),
                                      "Node %s: %s=%s" % (name, cond["type"], cond["status"]),
                                      self.cfg["github"]["cluster_repo"],
@@ -870,6 +1014,58 @@ class GitHub:
             if e.code != 422:  # 422: exists already
                 raise
 
+    # -- reports/ pull request (Git data API: no clone, one commit) -------
+    def get(self, path):
+        return self.call("GET", path)[0]
+
+    def list_dir(self, repo, path, ref):
+        try:
+            return [x["name"] for x in self.get("/repos/%s/contents/%s?ref=%s" % (repo, path, ref)) or [] if x.get("type") == "file"]
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return []
+            raise
+
+    def commit_files(self, repo, base, files, message):
+        """One commit on top of `base` (branch name) writing `files` (path ->
+        text, None = delete). Returns (commit sha, changed?)."""
+        head = self.get("/repos/%s/git/ref/heads/%s" % (repo, base))["object"]["sha"]
+        tree = self.get("/repos/%s/git/commits/%s" % (repo, head))["tree"]["sha"]
+        entries = [{"path": p, "mode": "100644", "type": "blob", "content": c} if c is not None else
+                   {"path": p, "mode": "100644", "type": "blob", "sha": None} for p, c in sorted(files.items())]
+        new_tree = self.call("POST", "/repos/%s/git/trees" % repo, {"base_tree": tree, "tree": entries})[0]["sha"]
+        if new_tree == tree:
+            return head, False
+        sha = self.call("POST", "/repos/%s/git/commits" % repo, {"message": message, "tree": new_tree, "parents": [head]})[0]["sha"]
+        return sha, True
+
+    def force_branch(self, repo, branch, sha):
+        try:
+            self.call("PATCH", "/repos/%s/git/refs/heads/%s" % (repo, branch), {"sha": sha, "force": True})
+        except urllib.error.HTTPError as e:
+            if e.code not in (404, 422):  # the branch was deleted after the last merge
+                raise
+            self.call("POST", "/repos/%s/git/refs" % repo, {"ref": "refs/heads/" + branch, "sha": sha})
+
+    def open_pr(self, repo, branch):
+        owner = repo.split("/")[0]
+        prs = self.get("/repos/%s/pulls?state=open&head=%s:%s" % (repo, owner, urllib.parse.quote(branch)))
+        return prs[0] if prs else None
+
+    def check_state(self, repo, sha, name, app_id):
+        """success / failure / pending for the named check run of `app_id`."""
+        runs = [r for r in self.get("/repos/%s/commits/%s/check-runs?check_name=%s" % (repo, sha, urllib.parse.quote(name)))
+                .get("check_runs", []) if (r.get("app") or {}).get("id") == app_id]
+        if not runs:
+            return "pending"
+        r = max(runs, key=lambda r: r.get("started_at") or "")
+        if r.get("status") != "completed":
+            return "pending"
+        return "success" if r.get("conclusion") == "success" else "failure"
+
+    def pr_files(self, repo, num):
+        return [f["filename"] for f in self.get("/repos/%s/pulls/%d/files?per_page=100" % (repo, num))]
+
 
 LABEL_META = {
     "cluster-observer": ("0e8a16", "Filed by cluster-observer from a cluster signal; it closes the issue when the signal clears"),
@@ -894,8 +1090,12 @@ def evidence_digest(f):
 
 
 def render_body(f, first_seen, now, previous=None):
+    sec = SECTIONS.get(f.fp.split("/", 1)[0], "findings")
     lines = [
         "**Signal:** `%s`" % f.fp, "",
+        "**Read first:** the cluster report [`reports/latest.md`, section \"%s\"](%s#%s) in tuna-os/cluster has "
+        "this signal's current numbers in context (`reports/latest.json`: the same data; `reports/daily/`: one per day)."
+        % (SECTION_TITLES[sec], REPORT_URL, sec), "",
         "_Filed by cluster-observer (a read-only CronJob in the `cluster-observer` namespace of the tuna-os k3s cluster; "
         "code and thresholds in [tuna-os/cluster `infrastructure/cluster-observer/`](https://github.com/tuna-os/cluster/tree/main/infrastructure/cluster-observer))._",
         "",
@@ -914,9 +1114,11 @@ def render_body(f, first_seen, now, previous=None):
     return "\n".join(lines)
 
 
-def reconcile(gh, findings, state, ok_collectors, cfg, now, dry):
+def reconcile(gh, findings, state, ok_collectors, cfg, now, dry, links=None):
     """One open issue per fingerprint: create, refresh, or close after the
-    signal has been clear for close_after_clear_runs runs."""
+    signal has been clear for close_after_clear_runs runs. `links` collects
+    fingerprint -> (repo, issue number) for the report."""
+    links = {} if links is None else links
     g = cfg["github"]
     label = "cluster-observer"
     labels = [label] + g["labels"]
@@ -957,6 +1159,7 @@ def reconcile(gh, findings, state, ok_collectors, cfg, now, dry):
             continue
         if fp in open_issues:
             repo, i = open_issues[fp]
+            links[fp] = (repo, i["number"])
             digest = evidence_digest(f)
             if state.data.setdefault("digest", {}).get(fp) == digest:
                 actions.append(("unchanged", repo, "#%d %s" % (i["number"], f.title)))
@@ -975,7 +1178,9 @@ def reconcile(gh, findings, state, ok_collectors, cfg, now, dry):
         actions.append(("create", f.repo, f.title, body))
         created += 1
         if not dry:
-            gh.create(f.repo, f.title, body, labels)
+            res = gh.create(f.repo, f.title, body, labels)
+            if res and res.get("number"):
+                links[fp] = (f.repo, res["number"])
             state.data.setdefault("digest", {})[fp] = evidence_digest(f)
     for fp, (repo, i) in sorted(open_issues.items()):
         if fp in by_fp:
@@ -1005,6 +1210,362 @@ def reconcile(gh, findings, state, ok_collectors, cfg, now, dry):
     return actions
 
 
+# ----------------------------------------------------------------- report
+
+REPORT_URL = "https://github.com/tuna-os/cluster/blob/main/reports/latest.md"
+SECTION_TITLES = {
+    "findings": "Open findings", "pac-queue": "PaC queue", "pac-runs": "PaC runs",
+    "pending-pods": "Pending pods", "nodes": "Nodes", "quota": "Quota", "pvcs": "PVCs", "pods": "Pods",
+    "flux": "Flux", "k3s-restarts": "k3s restarts", "host": "Host", "ci-cost": "CI cost",
+}
+# fingerprint prefix -> report section (the anchor an issue links to)
+SECTIONS = {"pac-queue": "pac-queue", "pac-pending": "pending-pods", "node-cpu": "nodes", "quota": "quota",
+            "pac-red": "pac-runs", "pac-push-red": "pac-runs", "pod-stuck": "pods", "oom": "pods", "restarts": "pods",
+            "flux": "flux", "pvc": "pvcs", "node-restart": "k3s-restarts", "node-condition": "nodes"}
+SYSTEM_NAMESPACES = {"default", "kube-system", "kube-public", "kube-node-lease"}
+
+
+def load_host(path, now, stale_minutes):
+    """Host-side data (headroom, CI cost) from the ConfigMap the karnataka
+    timer writes (host/report-host.py). Missing or unreadable: None."""
+    try:
+        with open(path) as f:
+            h = json.load(f)
+    except (OSError, ValueError):
+        return None
+    t = ts(h.get("generated_at"))
+    h["stale"] = not t or now - t > dt.timedelta(minutes=stale_minutes)
+    return h
+
+
+def scrub(obj, private):
+    """Last line of defence before anything leaves the cluster: redact
+    secrets and e-mail addresses in every string, and blank any non-public
+    namespace name that slipped into a value or key."""
+    pat = re.compile(r"(?<![\w.-])(%s)(?![\w.-])" % "|".join(
+        re.escape(n) for n in sorted(private, key=len, reverse=True))) if private else None
+
+    def s(x):
+        x = redact(x)
+        return pat.sub("[private]", x) if pat else x
+
+    if isinstance(obj, dict):
+        return {s(k) if isinstance(k, str) else k: scrub(v, private) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [scrub(v, private) for v in obj]
+    return s(obj) if isinstance(obj, str) else obj
+
+
+def build_report(obs, findings, links, host, private, now):
+    """The report as data: public namespaces only, scrubbed."""
+    fl = []
+    for f in sorted(findings, key=lambda f: (priority(f.fp), f.fp)):
+        if not obs.public(f.namespace):
+            continue
+        sec = SECTIONS.get(f.fp.split("/", 1)[0], "findings")
+        repo, num = links.get(f.fp, (f.repo, None))
+        fl.append({"fp": f.fp, "title": f.title, "repo": repo, "section": sec,
+                   "issue": "https://github.com/%s/issues/%d" % (repo, num) if num else None})
+    m = obs.m
+    r = {
+        "schema": 1,
+        "generated_at": iso(now),
+        "collectors": {"ok": sorted(obs.ok), "failed": dict(sorted(obs.errors.items()))},
+        "notes": list(obs.notes),
+        "findings": fl,
+        "pac_queue": m.get("pac_queue"),
+        "pac_runs_24h": m.get("pac_runs_24h"),
+        "pending": m.get("pending"),
+        "nodes": m.get("nodes"),
+        "quota": m.get("quota"),
+        "pvc": sorted(m.get("pvc") or [], key=lambda p: (-p["used_pct"], p["namespace"], p["name"])) if "pvc" in m else None,
+        "pods": m.get("pods"),
+        "flux": m.get("flux"),
+        "k3s": m.get("k3s"),
+        "host": None,
+    }
+    if host:
+        r["host"] = {"generated_at": host.get("generated_at"), "stale": host.get("stale"),
+                     "headroom": host.get("headroom"), "ci_cost": host.get("ci_cost")}
+    return scrub(r, private)
+
+
+def _n(v, d=1):
+    if v is None:
+        return "-"
+    return ("%%.%df" % d) % v if isinstance(v, float) else str(v)
+
+
+def _pct(v):
+    return "-" if v is None else "%s%%" % v
+
+
+def _qty_h(res, v):
+    """Quota amounts as people read them: memory and storage in GiB."""
+    if any(x in res for x in ("memory", "storage")) and re.fullmatch(r"[\d.]+[a-zA-Z]*", str(v)):
+        return "%.1f GiB" % (qty(v) / 2**30)
+    return str(v)
+
+
+def _table(head, rows):
+    out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    out += ["| " + " | ".join(str(c).replace("|", "/").replace("\n", " ") for c in row) + " |" for row in rows]
+    return out
+
+
+def render_report_md(r, cfg):
+    sec = lambda key: ["", "## " + SECTION_TITLES[key], ""]
+    L = ["# Cluster report", "",
+         "Generated %s by [cluster-observer](https://github.com/tuna-os/cluster/tree/main/infrastructure/cluster-observer). "
+         "Read this first when diagnosing the cluster: current findings, then the numbers behind them. "
+         "Same data: [`latest.json`](latest.json). One per day: [`daily/`](daily/). "
+         "Scope: tuna-os infrastructure namespaces only." % r["generated_at"]]
+    if r["collectors"]["failed"]:
+        L += ["", "Collectors that failed this run (their sections may be missing): " +
+              ", ".join("`%s` (%s)" % (k, short(v, 80)) for k, v in r["collectors"]["failed"].items())]
+    L += sec("findings")
+    if r["findings"]:
+        L += _table(["finding", "issue", "section"],
+                    [[f["title"], "[%s#%s](%s)" % (f["repo"], f["issue"].rsplit("/", 1)[1], f["issue"]) if f["issue"] else "not filed yet",
+                      "[%s](#%s)" % (SECTION_TITLES[f["section"]], f["section"])] for f in r["findings"]])
+    else:
+        L.append("None.")
+
+    L += sec("pac-queue")
+    L.append("TaskRun queue time: creation to first step, minutes. TaskRuns still waiting count with their wait so far.")
+    for ns, q in sorted((r["pac_queue"] or {}).items()):
+        L += ["", "`%s`: %d waiting now%s." % (ns, q["waiting_now"],
+                                                "; history since %s" % q["history_from_at"] if q.get("history_from_at") else "")]
+        L += [""] + _table(["window", "n", "p50", "p90", "max"],
+                           [[w, q[k]["n"], _n(q[k]["p50"]), _n(q[k]["p90"]), _n(q[k]["max"])]
+                            for w, k in (("last 1 h", "last_1h"), ("last 24 h", "last_24h"))])
+    if r["pac_queue"] is None:
+        L.append("Not collected this run.")
+
+    L += sec("pac-runs")
+    runs = r["pac_runs_24h"]
+    if runs:
+        L.append("Completed PaC PipelineRuns, last 24 h, with queue time per repo. Rates are of non-cancelled runs.")
+        qrep = {}
+        for q in (r["pac_queue"] or {}).values():
+            qrep.update(q.get("by_repo_24h") or {})
+        L += [""] + _table(["repo", "runs", "ok %", "failed %", "timeout %", "cancelled", "queue p50/p90 min"],
+                           [[repo, e["runs"], _n(e["ok_pct"]), _n(e["failed_pct"]), _n(e["timeout_pct"]), e["cancelled"],
+                             "%s/%s" % (_n(qrep[repo]["p50"]), _n(qrep[repo]["p90"])) if repo in qrep else "-"]
+                            for repo, e in runs.items()])
+    else:
+        L.append("No completed runs recorded." if runs == {} else "Not collected this run.")
+
+    L += sec("pending-pods")
+    pend = r["pending"]
+    if pend:
+        L += _table(["namespace", "reason", "pods", "oldest min"],
+                    [[ns, why, e["pods"], e["oldest_min"]] for ns, d in sorted(pend.items()) for why, e in sorted(d.items())])
+    else:
+        L.append("None." if pend == {} else "Not collected this run.")
+
+    L += sec("nodes")
+    nodes = r["nodes"]
+    if nodes:
+        L += _table(["node", "CPU alloc", "CPU req", "CPU used now", "CPU used mean", "mem alloc GiB", "mem req", "mem used"],
+                    [[n, _n(d["cpu_alloc_cores"]), "%s (%s)" % (_n(d["cpu_requested_cores"]), _pct(d["cpu_requested_pct"])),
+                      _pct(d["cpu_used_pct"]), "%s (%d min)" % (_pct(d["cpu_used_mean_pct"]), d["cpu_used_window_min"]),
+                      _n(d["mem_alloc_gib"]), "%s (%s)" % (_n(d["mem_requested_gib"]), _pct(d["mem_requested_pct"])),
+                      "%s (%s)" % (_n(d["mem_used_gib"]), _pct(d["mem_used_pct"]))] for n, d in sorted(nodes.items())])
+        if any(d["cpu_used_pct"] is None for d in nodes.values()):
+            L += ["", "`-`: the metrics API had no sample (usual for a few minutes after a k3s restart)."]
+        L += ["", "CPU requests by namespace (cores): " + "; ".join(
+            "%s: %s" % (n, ", ".join("`%s` %s" % kv for kv in d["cpu_requests_by_namespace"].items())) for n, d in sorted(nodes.items()))]
+    else:
+        L.append("Not collected this run.")
+
+    L += sec("quota")
+    if r["quota"]:
+        L.append("requests.cpu, requests.memory and pods, plus any resource at 80% or more; all of them are in `latest.json`.")
+        L += [""] + _table(["quota", "resource", "used", "hard", "%"],
+                           [["%s/%s" % (q["namespace"], q["name"]), res, _qty_h(res, v["used"]), _qty_h(res, v["hard"]), _n(v["pct"])]
+                            for q in r["quota"] for res, v in q["resources"].items()
+                            if res in ("requests.cpu", "requests.memory", "pods") or (v["pct"] or 0) >= 80])
+    else:
+        L.append("No ResourceQuota in scope." if r["quota"] == [] else "Not collected this run.")
+
+    L += sec("pvcs")
+    if r["pvc"]:
+        L.append("Highest use first; top 15 of %d." % len(r["pvc"]) if len(r["pvc"]) > 15 else "Highest use first.")
+        L += [""] + _table(["PVC", "node", "used GiB", "size GiB", "%", "inodes %"],
+                           [["%s/%s" % (p["namespace"], p["name"]), p["node"], _n(p["used_gib"]), _n(p["capacity_gib"]),
+                             p["used_pct"], p["inodes_pct"]] for p in r["pvc"][:15]])
+    else:
+        L.append("No PVC stats." if r["pvc"] == [] else "Not collected this run.")
+
+    L += sec("pods")
+    if r["pods"]:
+        L.append("Containers waiting in a bad state now, OOMKilled in the last 24 h, or restarted in the last hour.")
+        L += [""] + _table(["namespace", "workload", "container", "pods", "waiting", "restarts 1 h", "restarts total", "last OOMKill"],
+                           [[p["namespace"], p["workload"], p["container"], p["pods"], ", ".join(p["waiting"]) or "-",
+                             p["restarts_1h"], p["restarts_total"], p["oom_last_at"] or "-"] for p in r["pods"][:20]])
+    else:
+        L.append("None." if r["pods"] == [] else "Not collected this run.")
+
+    L += sec("flux")
+    fx = r["flux"]
+    if fx:
+        L.append("%d Ready, %d not Ready, %d suspended (private-repository objects not counted)." % (fx["ready"], fx["not_ready"], fx["suspended"]))
+        if fx["not_ready_objects"]:
+            L += [""] + _table(["object", "reason", "not Ready for (min)"],
+                               [["%s %s/%s" % (o["kind"], o["namespace"], o["name"]), o["reason"], o["minutes"]] for o in fx["not_ready_objects"]])
+    else:
+        L.append("Not collected this run.")
+
+    L += sec("k3s-restarts")
+    if r["k3s"]:
+        L.append("k3s starts per node (kubelet `Starting` events, kept in observer state). Why it restarted is in the host journal.")
+        L += [""] + _table(["node", "starts 24 h", "last start", "bad conditions"],
+                           [[n, d["starts_24h"], d["last_start_at"] or "-", ", ".join(d["conditions_bad"]) or "-"] for n, d in sorted(r["k3s"].items())])
+    else:
+        L.append("Not collected this run.")
+
+    host = r["host"] or {}
+    L += sec("host")
+    hr = host.get("headroom")
+    if hr:
+        L.append("karnataka, from `headroom.log` at %s%s." % (hr.get("measured_at"), " (STALE)" if host.get("stale") else ""))
+        L += [""] + _table(["metric", "value"], [[k, ", ".join(v) or "-" if isinstance(v, list) else v]
+                                                 for k, v in hr.items() if k != "measured_at"])
+    else:
+        L.append("No host data: the ConfigMap `cluster-observer-host` is missing (karnataka timer, see the observer README).")
+
+    L += sec("ci-cost")
+    cc = host.get("ci_cost")
+    if cc and cc.get("rows"):
+        L.append("Per repo, GitHub Actions vs the PaC cluster, from `ci-cost.md` generated %s. Column meanings are in that file's header." % cc.get("generated_at"))
+        L += [""] + _table(cc["columns"], [[row.get(c, "") for c in cc["columns"]] for row in cc["rows"]])
+    else:
+        L.append("Not available yet (the hourly ci-cost collector on karnataka has not written `ci-cost.md`).")
+    return "\n".join(L) + "\n"
+
+
+def material_digest(r):
+    """Digest of the report without timestamps: an unchanged cluster is not a
+    change because the clock moved."""
+    def strip(o):
+        if isinstance(o, dict):
+            return {k: strip(v) for k, v in o.items() if not (k.endswith("_at") or k == "stale")}
+        if isinstance(o, list):
+            return [strip(v) for v in o]
+        return o
+    return hashlib.sha256(json.dumps(strip(r), sort_keys=True).encode()).hexdigest()[:16]
+
+
+def should_publish(prev, r, now, min_hours):
+    """(publish?, why). At most every min_hours, sooner when the set of open
+    findings changes; never when nothing but timestamps changed."""
+    fps = sorted(f["fp"] for f in r["findings"])
+    dig = material_digest(r)
+    if not prev:
+        return True, "first report"
+    if fps != prev.get("findings"):
+        return True, "open findings changed"
+    if dig == prev.get("digest"):
+        return False, "nothing material changed"
+    age = now - ts(prev["at"])
+    if age < dt.timedelta(hours=min_hours):
+        return False, "numbers changed, but the last report PR is %s old (< %d h)" % (_age(age), min_hours)
+    return True, "numbers changed, last report PR %s ago" % _age(age)
+
+
+def report_files(rc, md, js, existing_daily, now):
+    """path -> content (None deletes): latest.md/json, today's daily file,
+    and daily files past daily_keep_days."""
+    d = rc["dir"]
+    files = {"%s/latest.md" % d: md, "%s/latest.json" % d: js, "%s/daily/%s.md" % (d, now.strftime("%Y-%m-%d")): md}
+    cutoff = (now - dt.timedelta(days=rc["daily_keep_days"])).strftime("%Y-%m-%d")
+    for name in existing_daily:
+        mm = re.fullmatch(r"(\d{4}-\d{2}-\d{2})\.md", name)
+        if mm and mm.group(1) <= cutoff:
+            files["%s/daily/%s" % (d, name)] = None
+    return files
+
+
+def only_reports(paths, rc):
+    return bool(paths) and all(p.startswith(rc["dir"] + "/") for p in paths)
+
+
+def try_merge(gh, rc, log, quiet_pending=False):
+    """Squash-merge the open report PR once cluster-validate passed on its
+    head and it touches only reports/**. The token's owner can bypass the
+    ruleset, so the check is verified here, not left to GitHub."""
+    pr = gh.open_pr(rc["repo"], rc["branch"])
+    if not pr:
+        return None
+    sha, num = pr["head"]["sha"], pr["number"]
+    st = gh.check_state(rc["repo"], sha, rc["check_name"], rc["check_app_id"])
+    if st != "success":
+        if not (quiet_pending and st == "pending"):
+            log("report: PR #%d check %s on %s: %s, not merging%s" % (
+                num, rc["check_name"], sha[:12], st, "; the next run retries" if st == "pending" else ""))
+        return st
+    files = gh.pr_files(rc["repo"], num)
+    if not only_reports(files, rc):
+        log("report: PR #%d touches more than %s/ (%s): not merging" % (num, rc["dir"], ", ".join(files[:5])))
+        return "refused"
+    try:
+        gh.call("PUT", "/repos/%s/pulls/%d/merge" % (rc["repo"], num),
+                {"merge_method": "squash", "sha": sha, "commit_title": "%s (#%d)" % (pr["title"], num)})
+    except urllib.error.HTTPError as e:
+        log("report: merging PR #%d failed: HTTP %s %s" % (num, e.code, short(e.read().decode("utf-8", "replace"), 200)))
+        return "error"
+    log("report: merged PR #%d (%s)" % (num, pr["html_url"]))
+    return "merged"
+
+
+def publish_report(gh, rc, md, js, r, now, log, sleep=None):
+    """Write reports/** on branch rc.branch (rebuilt from main each time),
+    open or refresh its PR, and merge it once the check passes."""
+    import time
+    sleep = sleep or time.sleep
+    existing = gh.list_dir(rc["repo"], rc["dir"] + "/daily", rc["base"])
+    files = report_files(rc, md, js, existing, now)
+    n = len(r["findings"])
+    title = "📊 cluster report: %d finding%s (%s)" % (n, "" if n == 1 else "s", now.strftime("%Y-%m-%d %H:%M UTC"))
+    sha, changed = gh.commit_files(rc["repo"], rc["base"], files, title + "\n\nWritten by cluster-observer; reports/** only.")
+    if not changed:
+        log("report: %s on %s already matches; no PR" % (rc["dir"], rc["base"]))
+        return "unchanged"
+    gh.force_branch(rc["repo"], rc["branch"], sha)
+    body = "\n".join([
+        "Bot-written by cluster-observer (`infrastructure/cluster-observer/`). Touches only `%s/**`; squash-merged by the "
+        "observer once **%s** passes. Do not edit this branch: it is rebuilt from `%s` on every report." % (rc["dir"], rc["check_name"], rc["base"]),
+        "", "Open findings: %d." % n] + ["- %s%s" % (f["title"], " (%s)" % f["issue"] if f["issue"] else "") for f in r["findings"]])
+    pr = gh.open_pr(rc["repo"], rc["branch"])
+    if pr:
+        gh.call("PATCH", "/repos/%s/pulls/%d" % (rc["repo"], pr["number"]), {"title": title, "body": body})
+    else:
+        pr = gh.call("POST", "/repos/%s/pulls" % rc["repo"], {"title": title, "head": rc["branch"], "base": rc["base"], "body": body})[0]
+    log("report: PR #%d %s at %s" % (pr["number"], pr["html_url"], sha[:12]))
+    deadline, waited = rc.get("merge_wait_seconds", 0), 0
+    while True:
+        last = waited >= deadline
+        st = try_merge(gh, rc, log, quiet_pending=not last)
+        if st != "pending" or last:
+            return st
+        sleep(15)
+        waited += 15
+
+
+def write_report_configmap(kube, md, js):
+    path = "/api/v1/namespaces/%s/configmaps" % kube.ns
+    body = {"apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": {"name": REPORT_NAME, "namespace": kube.ns, "labels": {"app.kubernetes.io/name": "cluster-observer"}},
+            "data": {"latest.md": md, "latest.json": js}}
+    try:
+        kube.request("PUT", path + "/" + REPORT_NAME, body)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        kube.request("POST", path, body)
+
+
 # ------------------------------------------------------------------ main
 
 def load_config(path):
@@ -1022,6 +1583,9 @@ def main(argv=None):
     ap.add_argument("--no-state-write", action="store_true")
     ap.add_argument("--json", action="store_true", help="print findings as JSON")
     ap.add_argument("--no-github", action="store_true", help="do not even read GitHub (offline dry run)")
+    ap.add_argument("--host-file", default=HOST_FILE, help="host-side data (headroom, CI cost) as written by host/report-host.py")
+    ap.add_argument("--report-dir", help="also write latest.md, latest.json and daily/<date>.md here")
+    ap.add_argument("--quiet-report", action="store_true", help="do not print latest.md to the log")
     a = ap.parse_args(argv)
 
     cfg = load_config(a.config)
@@ -1048,10 +1612,11 @@ def main(argv=None):
     if a.json:
         print(json.dumps([f.to_dict() for f in public], indent=1))
 
-    actions = []
+    actions, links = [], {}
+    gh = GitHub(token or None)
     if not a.no_github:
         try:
-            actions = reconcile(GitHub(token or None), public, state, obs.ok, cfg, obs.now, dry)
+            actions = reconcile(gh, public, state, obs.ok, cfg, obs.now, dry, links)
         except Exception as e:
             print("github: %s: %s" % (type(e).__name__, e), file=sys.stderr)
     for act in actions:
@@ -1063,10 +1628,58 @@ def main(argv=None):
             print("finding  %s %s" % (f.repo, f.title))
             print("    | " + render_body(f, state.data["first_seen"].get(f.fp, iso(obs.now)), obs.now).replace("\n", "\n    | "))
     try:
+        do_report(a, cfg, kube, obs, public, links, state, gh, dry)
+    except Exception as e:
+        print("report: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+    try:
         state.save()
     except Exception as e:
         print("state: could not save: %s" % e, file=sys.stderr)
     return 1 if obs.errors and not obs.ok else 0
+
+
+def do_report(a, cfg, kube, obs, public, links, state, gh, dry):
+    rc = cfg.get("report") or {}
+    if not rc.get("enabled"):
+        return
+    try:
+        nss = [n["metadata"]["name"] for n in kube.items("/api/v1/namespaces")]
+    except Exception as e:
+        # without the namespace list the scrub has nothing to match: refuse to publish
+        print("report: namespaces unreadable (%s); not publishing" % e, file=sys.stderr)
+        return
+    private = [n for n in nss if not obs.public(n) and n not in SYSTEM_NAMESPACES]
+    host = load_host(a.host_file, obs.now, rc.get("host_stale_minutes", 60))
+    r = build_report(obs, public, links, host, private, obs.now)
+    md = render_report_md(r, cfg)
+    js = json.dumps(r, indent=1, sort_keys=True) + "\n"
+    if not a.quiet_report:
+        print("---- %s/latest.md ----\n%s---- end of report ----" % (rc["dir"], md))
+    if a.report_dir:
+        os.makedirs(os.path.join(a.report_dir, "daily"), exist_ok=True)
+        for p, c in report_files(dict(rc, dir="."), md, js, [], obs.now).items():
+            with open(os.path.join(a.report_dir, p), "w") as f:
+                f.write(c)
+    if kube.incluster and state.write:
+        try:
+            write_report_configmap(kube, md, js)
+        except Exception as e:
+            print("report: ConfigMap %s: %s" % (REPORT_NAME, e), file=sys.stderr)
+    prev = state.data.get("report")
+    go, why = should_publish(prev, r, obs.now, rc.get("min_hours", 6))
+    if dry or a.no_github:
+        print("report: %s (%s); not opening a PR: %s" % ("would publish" if go else "no PR", why,
+                                                          "offline" if a.no_github else "dry run"))
+        return
+    log = lambda m: print(m)
+    if not go:
+        print("report: no PR (%s)" % why)
+        try_merge(gh, rc, log)  # a PR from an earlier run whose check has passed since
+        return
+    print("report: publishing (%s)" % why)
+    publish_report(gh, rc, md, js, r, obs.now, log)  # raises before the PR exists: state unchanged, next run retries
+    state.data["report"] = {"at": iso(obs.now), "digest": material_digest(r),
+                            "findings": sorted(f["fp"] for f in r["findings"])}
 
 
 if __name__ == "__main__":

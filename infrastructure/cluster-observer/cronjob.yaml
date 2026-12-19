@@ -1,7 +1,9 @@
-# Every 30 min: collect signals, then file, refresh or close GitHub issues.
-# The GitHub token is the Secret cluster-observer/github (key "token"),
-# created by a person (README.md); without it the run is a dry run that only
-# logs (kubectl -n cluster-observer logs job/<job>).
+# Every 30 min: collect signals, then file, refresh or close GitHub issues,
+# and render the cluster report (job log, ConfigMap cluster-observer-report,
+# and a squash-merged PR to reports/ in tuna-os/cluster). The GitHub token
+# is the Secret cluster-observer/github (key "token"), created by a person
+# (README.md); without it the run is a dry run that only logs and writes the
+# report ConfigMap (kubectl -n cluster-observer logs job/<job>).
 #
 # The image is built from src/ and imported into karnataka's containerd
 # (README.md "Build and roll out"): change the tag only after the import.
@@ -35,7 +37,7 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           containers:
             - name: observer
-              image: localhost/cluster-observer:e048371f1ed9
+              image: localhost/cluster-observer:0a755f975c8b
               imagePullPolicy: Never
               resources:
                 requests: {cpu: 50m, memory: 96Mi}
@@ -47,8 +49,13 @@ spec:
               volumeMounts:
                 - {name: config, mountPath: /etc/cluster-observer, readOnly: true}
                 - {name: github, mountPath: /var/run/secrets/github, readOnly: true}
+                - {name: host, mountPath: /etc/cluster-observer-host, readOnly: true}
           volumes:
             - name: config
               configMap: {name: cluster-observer-config}
             - name: github
               secret: {secretName: github, optional: true, items: [{key: token, path: token}]}
+            # headroom and CI cost from karnataka (host/report-host.py, a user
+            # timer there); missing: the report says "no host data"
+            - name: host
+              configMap: {name: cluster-observer-host, optional: true}

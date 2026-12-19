@@ -167,5 +167,277 @@ class Reconcile(unittest.TestCase):
         self.assertEqual(acts[0][0], "create")
 
 
+# ----------------------------------------------------------------- report
+
+PRIVATE = "life"   # a personal namespace: must never reach the report
+
+
+def _pod(ns, name, node="karnataka", phase="Running", cpu="1", mem="1Gi", statuses=None, conds=None, labels=None, owner=None,
+         created="2026-12-19T20:00:00Z"):
+    return {"metadata": {"namespace": ns, "name": name, "creationTimestamp": created, "labels": labels or {},
+                         "ownerReferences": [owner] if owner else []},
+            "spec": {"nodeName": node, "containers": [{"name": "c", "resources": {"requests": {"cpu": cpu, "memory": mem}}}]},
+            "status": {"phase": phase, "containerStatuses": statuses or [], "conditions": conds or []}}
+
+
+def _crashing(restarts=9):
+    return [{"name": "c", "restartCount": restarts, "state": {"waiting": {"reason": "CrashLoopBackOff"}},
+             "lastState": {"terminated": {"reason": "OOMKilled", "finishedAt": "2026-12-19T22:00:00Z"}}}]
+
+
+PAC = {"pipelinesascode.tekton.dev/url-org": "tuna-os", "pipelinesascode.tekton.dev/url-repository": "tunaOS",
+       "pipelinesascode.tekton.dev/original-prname": "unit", "pipelinesascode.tekton.dev/event-type": "pull_request",
+       "pipelinesascode.tekton.dev/pull-request": "1"}
+UNSCHED = [{"type": "PodScheduled", "status": "False", "message": "0/2 nodes are available: 2 Insufficient cpu."}]
+
+
+def _taskrun(name, created, first_step):
+    return {"metadata": {"name": name, "uid": name + "-uid-000000", "creationTimestamp": created, "labels": PAC},
+            "status": {"steps": [{"terminated": {"startedAt": first_step}}] if first_step else [],
+                       "conditions": [{"type": "Succeeded", "status": "True" if first_step else "Unknown"}]}}
+
+
+def _prun(name, reason, done="2026-12-19T21:00:00Z"):
+    return {"metadata": {"name": name, "labels": PAC, "annotations": {}},
+            "status": {"completionTime": done, "conditions": [{"type": "Succeeded", "status": "False" if reason != "Succeeded" else "True",
+                                                               "reason": reason}]}}
+
+
+def _quota(ns):
+    return {"metadata": {"namespace": ns, "name": ns}, "status": {"hard": {"requests.cpu": "10"}, "used": {"requests.cpu": "5"}}}
+
+
+def _flux(ns, name, ready, source="flux-system"):
+    return {"metadata": {"namespace": ns, "name": name, "creationTimestamp": "2026-12-19T00:00:00Z"},
+            "spec": {"sourceRef": {"name": source}},
+            "status": {"conditions": [{"type": "Ready", "status": ready, "reason": "Failed" if ready != "True" else "Ok",
+                                       "lastTransitionTime": "2026-12-19T21:00:00Z", "message": "boom"}]}}
+
+
+def _vol(ns, name, used, cap=100 * 2**30):
+    return {"pvcRef": {"namespace": ns, "name": name}, "capacityBytes": cap, "usedBytes": used, "inodes": 100, "inodesUsed": 1}
+
+
+FIXTURE = {
+    "/api/v1/namespaces": [{"metadata": {"name": n}} for n in ("pac-tuna-os", "cluster-observer", "default", PRIVATE, "identity")],
+    "/api/v1/pods": [
+        _pod("pac-tuna-os", "build-1", node="bihar", phase="Pending", conds=UNSCHED, created="2026-12-19T22:00:00Z"),
+        _pod("cluster-observer", "obs-1", statuses=_crashing(), owner={"kind": "ReplicaSet", "name": "obs-5d9"},
+             labels={"pod-template-hash": "5d9"}),
+        _pod(PRIVATE, "life-web-1", statuses=_crashing(), owner={"kind": "ReplicaSet", "name": "life-web-7f8"}),
+        _pod(PRIVATE, "life-q-1", phase="Pending", conds=UNSCHED),
+    ],
+    "/api/v1/nodes": [{"metadata": {"name": "karnataka"}, "status": {"allocatable": {"cpu": "32", "memory": "64Gi"}, "conditions": []}},
+                      {"metadata": {"name": "bihar"}, "status": {"allocatable": {"cpu": "16", "memory": "32Gi"}, "conditions": []}}],
+    "/apis/metrics.k8s.io/v1beta1/nodes": {"items": [{"metadata": {"name": "karnataka"}, "usage": {"cpu": "8", "memory": "16Gi"}},
+                                                     {"metadata": {"name": "bihar"}, "usage": {"cpu": "4", "memory": "8Gi"}}]},
+    "/apis/tekton.dev/v1/namespaces/pac-tuna-os/taskruns": [
+        _taskrun("tr-a", "2026-12-19T22:00:00Z", "2026-12-19T22:04:00Z"),
+        _taskrun("tr-b", "2026-12-19T22:10:00Z", "2026-12-19T22:12:00Z"),
+        _taskrun("tr-c", "2026-12-19T10:00:00Z", "2026-12-19T10:30:00Z"),
+        _taskrun("tr-d", "2026-12-19T22:20:00Z", None)],
+    "/apis/tekton.dev/v1/namespaces/pac-tuna-os/pipelineruns": [
+        _prun("pr-1", "Succeeded"), _prun("pr-2", "Failed"), _prun("pr-3", "PipelineRunTimeout"), _prun("pr-4", "Cancelled")],
+    "/api/v1/resourcequotas": [_quota("pac-tuna-os"), _quota(PRIVATE)],
+    "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations": [
+        _flux("flux-system", "infra-build-cache", "True"), _flux("flux-system", "infra-broken", "False"),
+        _flux("flux-system", "home-cluster", "False", source="home-cluster"),
+        _flux(PRIVATE, "life-app", "False")],
+    "/api/v1/nodes/karnataka/proxy/stats/summary": {"pods": [{"volume": [_vol("pac-tuna-os", "cache", 90 * 2**30),
+                                                                          _vol(PRIVATE, "life-db", 99 * 2**30)]}]},
+    "/api/v1/nodes/bihar/proxy/stats/summary": {"pods": []},
+    "/api/v1/events": [],
+}
+
+
+class FakeKube:
+    incluster = False
+
+    def __init__(self, fixture=FIXTURE):
+        self.f = fixture
+
+    def items(self, path):
+        p = path.split("?")[0]
+        if p not in self.f:
+            raise RuntimeError("404 the server could not find the requested resource")
+        return list(self.f[p])
+
+    def get(self, path, raw=False):
+        v = self.f.get(path.split("?")[0])
+        if v is None:
+            raise RuntimeError("404 not found")
+        return v if isinstance(v, dict) else {"items": v}
+
+
+HOST = {"generated_at": "2026-12-19T22:25:00Z",
+        "headroom": {"measured_at": "2026-12-19T22:24:00Z", "swap_used_mib": "7794", "warnings": ["swap>=80%"]},
+        "ci_cost": {"generated_at": "2026-12-19T22:00:00Z", "columns": ["repo", "rec", "why"],
+                    "rows": [{"repo": "tunaOS", "rec": "PaC", "why": "frequent; mail ops@example.org"}]}}
+
+
+def observed():
+    st = FakeState()
+    ob = o.Observer(FakeKube(), CFG, st, NOW)
+    ob.run()
+    return ob, st
+
+
+def build(ob, links=None, host=HOST):
+    nss = [n["metadata"]["name"] for n in FIXTURE["/api/v1/namespaces"]]
+    private = [n for n in nss if not ob.public(n) and n not in o.SYSTEM_NAMESPACES]
+    public = [f for f in ob.findings if ob.public(f.namespace)]
+    r = o.build_report(ob, public, links or {}, host, private, NOW)
+    return r, o.render_report_md(r, CFG), json.dumps(r)
+
+
+class Report(unittest.TestCase):
+    def test_collectors_all_ran(self):
+        ob, _ = observed()
+        self.assertEqual(ob.errors, {})
+
+    def test_render_numbers(self):
+        ob, st = observed()
+        r, md, js = build(ob, {"pods-x": ("tuna-os/cluster", 1)})
+        q = r["pac_queue"]["pac-tuna-os"]
+        # waits: 4 and 2 min in the last hour, 30 min at 10:30, tr-d waiting 10 min now
+        self.assertEqual(q["last_1h"]["n"], 3)
+        self.assertEqual(q["last_24h"]["n"], 4)
+        self.assertEqual(q["last_24h"]["max"], 30.0)
+        self.assertEqual(q["waiting_now"], 1)
+        runs = r["pac_runs_24h"]["tuna-os/tunaOS"]
+        self.assertEqual((runs["runs"], runs["ok"], runs["failed"], runs["timeout"], runs["cancelled"]), (4, 1, 1, 1, 1))
+        self.assertEqual(runs["ok_pct"], 33)
+        self.assertEqual(r["nodes"]["karnataka"]["cpu_used_pct"], 25)
+        self.assertEqual(r["nodes"]["karnataka"]["mem_used_gib"], 16.0)
+        self.assertEqual(r["pending"]["pac-tuna-os"]["insufficient-cpu"]["pods"], 1)
+        self.assertEqual(r["flux"]["not_ready"], 1)
+        self.assertEqual([p["workload"] for p in r["pods"]], ["deployment/obs"])
+        self.assertEqual(r["pvc"][0]["used_pct"], 90)
+        for h in ("## Open findings", "## PaC queue", "## PaC runs", "## Pending pods", "## Nodes", "## Quota", "## PVCs",
+                  "## Pods", "## Flux", "## k3s restarts", "## Host", "## CI cost"):
+            self.assertIn(h, md)
+        self.assertIn("| tuna-os/tunaOS | 4 | 33 | 33 | 33 | 1 |", md)
+        self.assertIn("| pac-tuna-os/cache | karnataka | 90.0 | 100.0 | 90 | 1 |", md)
+        self.assertIn("PVC pac-tuna-os/cache 90% full", md)
+        self.assertEqual(json.loads(js)["schema"], 1)
+        # state carries the 24 h windows past PaC's pruning
+        self.assertEqual(len(st.data["queue"]["pac-tuna-os"]), 3)
+        self.assertEqual(len(st.data["runs24"]), 4)
+
+    def test_issue_links_and_sections(self):
+        ob, _ = observed()
+        pvc = [f for f in ob.findings if f.fp.startswith("pvc/")][0]
+        r, md, _ = build(ob, {pvc.fp: ("tuna-os/cluster", 42)})
+        f = [x for x in r["findings"] if x["fp"] == pvc.fp][0]
+        self.assertEqual(f["issue"], "https://github.com/tuna-os/cluster/issues/42")
+        self.assertEqual(f["section"], "pvcs")
+        self.assertIn("[tuna-os/cluster#42](https://github.com/tuna-os/cluster/issues/42) | [PVCs](#pvcs)", md)
+
+    def test_issue_body_points_at_report_section(self):
+        body = o.render_body(o.Finding("pac-queue/pac-tuna-os", "t", "tuna-os/cluster", ["ev"], "done"), "x", NOW)
+        self.assertIn(o.REPORT_URL + "#pac-queue", body)
+        self.assertIn('section "PaC queue"', body)
+        body = o.render_body(o.Finding("oom/a/b/c", "t", "tuna-os/x", ["ev"], "done"), "x", NOW)
+        self.assertIn(o.REPORT_URL + "#pods", body)
+
+    def test_personal_namespace_never_appears(self):
+        ob, _ = observed()
+        self.assertTrue(any(f.namespace == PRIVATE for f in ob.findings))  # it was seen...
+        r, md, js = build(ob)
+        for text in (md, js):  # ...and is nowhere in the output
+            self.assertNotIn(PRIVATE, text)
+            self.assertNotIn("home-cluster", text)
+            self.assertNotIn("identity", text)
+            self.assertNotIn("ops@example.org", text)
+        self.assertEqual([q["namespace"] for q in r["quota"]], ["pac-tuna-os"])
+
+    def test_scrub_catches_a_leaked_name(self):
+        out = o.scrub({"x": ["deployment in life/web", "lifetime ok", "life-web ok"], "life": 1}, ["life"])
+        self.assertEqual(out, {"x": ["deployment in [private]/web", "lifetime ok", "life-web ok"], "[private]": 1})
+
+    def test_missing_host_data(self):
+        ob, _ = observed()
+        _, md, _ = build(ob, host=None)
+        self.assertIn("No host data", md)
+        self.assertIn("CI cost", md)
+
+
+class ChangeDetection(unittest.TestCase):
+    def report(self, fps=("a/1",), q=5.0, at="2026-12-19T22:30:00Z"):
+        return {"generated_at": at, "findings": [{"fp": f} for f in fps],
+                "pac_queue": {"ns": {"last_1h": {"p90": q}, "history_from_at": at}}}
+
+    def prev(self, r, at):
+        return {"at": at, "digest": o.material_digest(r), "findings": sorted(f["fp"] for f in r["findings"])}
+
+    def test_first_report(self):
+        self.assertTrue(o.should_publish(None, self.report(), NOW, 6)[0])
+
+    def test_timestamps_alone_are_not_a_change(self):
+        prev = self.prev(self.report(at="2026-12-18T00:00:00Z"), "2026-12-18T00:00:00Z")
+        go, why = o.should_publish(prev, self.report(), NOW, 6)
+        self.assertFalse(go)
+        self.assertEqual(why, "nothing material changed")
+
+    def test_numbers_wait_for_six_hours(self):
+        prev = self.prev(self.report(q=5.0), "2026-12-19T20:00:00Z")
+        self.assertFalse(o.should_publish(prev, self.report(q=9.0), NOW, 6)[0])
+        prev["at"] = "2026-12-19T16:00:00Z"
+        self.assertTrue(o.should_publish(prev, self.report(q=9.0), NOW, 6)[0])
+
+    def test_findings_change_publishes_now(self):
+        prev = self.prev(self.report(), "2026-12-19T22:29:00Z")
+        go, why = o.should_publish(prev, self.report(fps=("a/1", "b/2")), NOW, 6)
+        self.assertTrue(go)
+        self.assertEqual(why, "open findings changed")
+        self.assertTrue(o.should_publish(prev, self.report(fps=()), NOW, 6)[0])
+
+    def test_daily_retention(self):
+        rc = CFG["report"]
+        files = o.report_files(rc, "md", "{}", ["2026-12-04.md", "2026-12-05.md", "2026-12-18.md", "README.md"], NOW)
+        self.assertEqual(files["reports/daily/2026-12-19.md"], "md")
+        self.assertIsNone(files["reports/daily/2026-12-04.md"])     # 15 days old
+        self.assertIsNone(files["reports/daily/2026-12-05.md"])     # 14 days old: kept 14 days means 12-06..12-19
+        self.assertNotIn("reports/daily/2026-12-18.md", files)
+        self.assertNotIn("reports/daily/README.md", files)
+        self.assertTrue(all(p.startswith("reports/") for p in files))
+
+    def test_merge_refuses_non_report_paths(self):
+        self.assertTrue(o.only_reports(["reports/latest.md", "reports/daily/2026-12-19.md"], CFG["report"]))
+        self.assertFalse(o.only_reports(["reports/latest.md", "clusters/home/apps.yaml"], CFG["report"]))
+        self.assertFalse(o.only_reports([], CFG["report"]))
+
+
+class FakeGitHubPR:
+    def __init__(self, check="success", files=("reports/latest.md",)):
+        self.check, self.files, self.calls = check, list(files), []
+
+    def open_pr(self, repo, branch):
+        return {"number": 9, "title": "t", "html_url": "u", "head": {"sha": "abc"}}
+
+    def check_state(self, repo, sha, name, app):
+        return self.check
+
+    def pr_files(self, repo, num):
+        return self.files
+
+    def call(self, method, path, body=None):
+        self.calls.append((method, path))
+        return {}, ""
+
+
+class Merge(unittest.TestCase):
+    def test_merges_only_on_green_check(self):
+        for check, want in (("success", "merged"), ("pending", "pending"), ("failure", "failure")):
+            gh = FakeGitHubPR(check)
+            self.assertEqual(o.try_merge(gh, CFG["report"], lambda m: None), want)
+            self.assertEqual(bool(gh.calls), want == "merged")
+
+    def test_never_merges_outside_reports(self):
+        gh = FakeGitHubPR(files=["reports/latest.md", "infrastructure/x.yaml"])
+        self.assertEqual(o.try_merge(gh, CFG["report"], lambda m: None), "refused")
+        self.assertEqual(gh.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

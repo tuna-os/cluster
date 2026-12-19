@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the cluster-observer-host ConfigMap every 15 min
+
+[Timer]
+OnBootSec=3min
+OnCalendar=*:02/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target
