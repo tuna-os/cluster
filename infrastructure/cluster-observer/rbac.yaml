@@ -1,6 +1,7 @@
 # cluster-observer reads the cluster and writes nothing to it, except its own
-# state ConfigMap in its own namespace. No Secret is readable: Secrets are
-# not listed anywhere below, and resources are named one by one (no "*").
+# state and report ConfigMaps in its own namespace. No Secret is readable:
+# Secrets are not listed anywhere below, and resources are named one by one
+# (no "*").
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -77,8 +78,11 @@ subjects:
   - {kind: ServiceAccount, name: cluster-observer, namespace: cluster-observer}
 ---
 # Its own state between runs (clear streaks, restart and CPU samples, PaC run
-# history): ConfigMap cluster-observer-state, created by the observer, not in
-# git.
+# history) in ConfigMap cluster-observer-state, and the latest cluster report
+# (latest.md, latest.json) in ConfigMap cluster-observer-report. Both are
+# created by the observer, not in git, and in this namespace only. The host
+# data ConfigMap cluster-observer-host is written from karnataka and only
+# mounted by the CronJob: no API access to it is needed.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -90,7 +94,7 @@ rules:
     verbs: [create]
   - apiGroups: [""]
     resources: [configmaps]
-    resourceNames: [cluster-observer-state]
+    resourceNames: [cluster-observer-state, cluster-observer-report]
     verbs: [get, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

@@ -111,5 +111,18 @@
   },
   "pvc": {
     "used_pct": 85
+  },
+  "report": {
+    "enabled": true,
+    "repo": "tuna-os/cluster",
+    "base": "main",
+    "branch": "cluster-observer/report",
+    "dir": "reports",
+    "min_hours": 6,
+    "daily_keep_days": 14,
+    "check_name": "Pipelines as Code CI / cluster-validate",
+    "check_app_id": 6177391,
+    "merge_wait_seconds": 300,
+    "host_stale_minutes": 60
   }
 }

@@ -47,6 +47,9 @@ restarted), host disk outside PVCs, containerd's image store.
 - One open issue per fingerprint, found by the marker
   `<!-- cluster-observer fingerprint: ... -->` in its body. Never duplicated:
   if a repository's issues cannot be listed, the run writes nothing there.
+- Every body starts with a link to the finding's section of the cluster
+  report (`reports/latest.md#<section>`, below), so the worker that picks
+  the issue up reads the surrounding numbers first.
 - A fresh finding refreshes the issue body (quietly: an edit, not a comment)
   when its evidence changed.
 - Labels on creation: `cluster-observer`, `stage/010-actionable`,
@@ -71,20 +74,100 @@ Tekton runs and Flux objects; metrics.k8s.io; `pods/log` in `pac-tuna-os`
 only; `nodes/proxy` get (kubelet stats for PVC usage; its own ClusterRole,
 because nodes/proxy reaches every kubelet endpoint: delete that role and
 binding to drop the PVC check); create/update of its own state ConfigMap
-`cluster-observer-state`. No Secret access.
+`cluster-observer-state` and its report ConfigMap `cluster-observer-report`
+(a namespaced Role, its own namespace only). No Secret access, no hostPath,
+not privileged.
+
+## Cluster report (`reports/` in tuna-os/cluster)
+
+Every run renders one report: the open findings with links to their issues,
+then the numbers behind them. It is what a hive-lite worker reads first;
+every issue body links to its section of `reports/latest.md`.
+
+| Section (anchor) | Content | Source |
+|---|---|---|
+| Open findings (`#open-findings`) | every public finding, its issue, its section | this run |
+| PaC queue (`#pac-queue`) | TaskRun queue p50/p90/max, last 1 h and 24 h, waiting now | TaskRuns; 24 h kept in state |
+| PaC runs (`#pac-runs`) | per repo: runs, ok/failed/timeout %, cancelled, queue p50/p90, last 24 h | PipelineRuns; kept in state |
+| Pending pods (`#pending-pods`) | Pending pods per namespace and scheduler reason, oldest | pods |
+| Nodes (`#nodes`) | CPU and memory: allocatable, requested, used; CPU requests by namespace | pods, metrics API |
+| Quota (`#quota`) | ResourceQuota use in public namespaces | quotas |
+| PVCs (`#pvcs`) | PVC bytes and inodes used | kubelet stats/summary |
+| Pods (`#pods`) | containers crash-looping or stuck, OOMKilled in 24 h, restarted in the last hour | pods |
+| Flux (`#flux`) | Ready / not Ready / suspended, and the not-Ready ones | Flux objects |
+| k3s restarts (`#k3s-restarts`) | k3s starts per node in 24 h, bad node conditions | kubelet events; kept in state |
+| Host (`#host`) | karnataka memory, swap, PSI, /tmp, /var | host data ConfigMap |
+| CI cost (`#ci-cost`) | per-repo GitHub-vs-cluster CI cost table | host data ConfigMap |
+
+Where it goes:
+
+- Always: the job log (between `---- reports/latest.md ----` and
+  `---- end of report ----`), and the ConfigMap `cluster-observer-report`
+  (`latest.md`, `latest.json`):
+  `kubectl -n cluster-observer get cm cluster-observer-report -o jsonpath='{.data.latest\.md}'`
+- With the token: `reports/latest.md`, `reports/latest.json` and
+  `reports/daily/<UTC date>.md` on `main`. The observer rebuilds branch
+  `cluster-observer/report` from `main` with one commit that touches only
+  `reports/**`, opens or refreshes its one PR, waits up to 5 minutes for
+  cluster-validate, and squash-merges it. A PR still pending is merged by a
+  later run. Daily files older than 14 days are deleted in the same commit.
+- How often: at most every 6 hours, sooner when the set of open findings
+  changes, and never when nothing but timestamps changed (fields ending in
+  `_at` are ignored when comparing with the last published report).
+
+Scope: the same `public_namespaces` / `public_namespace_prefixes` as issues.
+Personal namespaces are left out by every section, Flux objects from the
+private repository are not counted, and before anything leaves the cluster
+the whole report is scrubbed: secrets and e-mail addresses are redacted and
+the name of every non-public namespace is replaced by `[private]` wherever it
+appears. If the namespace list cannot be read, nothing is published.
+
+Settings are under `"report"` in `config.json` (`min_hours`,
+`daily_keep_days`, `merge_wait_seconds`, the check name and app id).
+
+### Host data (karnataka)
+
+Memory, swap, PSI and /var free (`headroom.log`) and the CI cost table
+(`ci-cost.md`, hourly) exist only on karnataka. `host/report-host.py` packs
+the latest of each into the ConfigMap `cluster-observer/cluster-observer-host`
+(key `host.json`) every 15 minutes; the CronJob mounts it read-only (optional:
+without it the report says so). The observer gets no RBAC for it and no
+hostPath. Install or update, as james on karnataka:
+
+```sh
+install -m 0755 host/report-host.py ~/.local/share/hive-lite/cluster-observer-host.py
+install -m 0644 host/cluster-observer-host.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now cluster-observer-host.timer
+python3 host/report-host.py --print     # what would be sent
+```
+
+The ConfigMap is not in git: Flux neither manages nor prunes it.
 
 ## GitHub token (a person creates it)
 
-The observer writes issues with a token in the Secret `cluster-observer/github`,
-key `token`. Without it every run is a dry run that only logs.
+The observer writes issues and the `reports/` pull request with one token, in
+the Secret `cluster-observer/github`, key `token`. Without it every run is a
+dry run: it logs the findings and the report and writes the report ConfigMap,
+nothing on GitHub.
 
 1. GitHub, Settings, Developer settings, Fine-grained tokens, Generate:
    - Resource owner: `tuna-os`
    - Repository access: All repositories (CI findings go to the app repo whose
      check is red), or select `cluster` plus every repo with a `.tekton/`
      PaC pipeline
-   - Repository permissions: **Issues: Read and write** (also covers labels).
-     Metadata: Read is added automatically. Nothing else.
+   - Repository permissions, exactly these:
+
+     | Permission | Access | Used for |
+     |---|---|---|
+     | Issues | Read and write | file, refresh and close finding issues; labels |
+     | Contents | Read and write | the `cluster-observer/report` branch and its commit (reports/** only) |
+     | Pull requests | Read and write | open, refresh and squash-merge the report PR |
+     | Checks | Read | see that **Pipelines as Code CI / cluster-validate** passed before merging |
+     | Metadata | Read | added automatically |
+
+     Nothing else. Contents and Pull requests are only used on tuna-os/cluster;
+     scope them there if the token is per repository (GitHub fine-grained
+     tokens apply one permission set to every selected repo).
    - Expiry: the longest the org allows; note the date.
 2. If the org requires approval for fine-grained tokens, approve it under
    tuna-os, Settings, Personal access tokens, Pending requests.
@@ -100,7 +183,15 @@ key `token`. Without it every run is a dry run that only logs.
    again. The Secret is never in git.
 
 To stop filing without removing anything, set `"mode": "dry-run"` in
-`config.json` (PR), or delete the Secret.
+`config.json` (PR), or delete the Secret. To stop only the report PRs, set
+`"report": {"enabled": false, ...}`.
+
+The token's owner is a repository admin, and admins bypass the `main`
+ruleset: GitHub would merge the report PR before its check ran. So the
+observer checks itself, and merges only when the check run
+`Pipelines as Code CI / cluster-validate` from the PaC app (id 6177391)
+concluded `success` on the PR's head commit and every changed file is under
+`reports/`.
 
 ## Build and roll out
 
@@ -124,6 +215,9 @@ change to `config.json` alone needs no rebuild.
 # from a workstation with kubectl: findings and issue bodies, nothing written
 python3 src/observer.py --dry-run --state-file /tmp/observer-state.json
 python3 src/observer.py --dry-run --no-github --json      # findings only, offline
+# the report, rendered to files (host data from karnataka's report-host.py)
+python3 host/report-host.py --print > /tmp/host.json
+python3 src/observer.py --dry-run --state-file /tmp/observer-state.json --host-file /tmp/host.json --report-dir /tmp/reports
 
 # in the cluster, now
 kubectl -n cluster-observer create job --from=cronjob/cluster-observer observe-now

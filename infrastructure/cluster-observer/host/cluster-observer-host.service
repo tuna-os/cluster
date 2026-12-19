@@ -1,0 +1,10 @@
+# Installed on karnataka as a user unit (james); see ../README.md "Host data".
+[Unit]
+Description=Pack host headroom and CI cost into the cluster-observer-host ConfigMap
+
+[Service]
+Type=oneshot
+Environment=PATH=/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/.local/share/hive-lite/cluster-observer-host.py
+TimeoutStartSec=60
+Nice=10
