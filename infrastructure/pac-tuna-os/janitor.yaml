@@ -1,0 +1,76 @@
+# Janitor for finished PipelineRuns in pac-tuna-os (tuna-os/ci#67 item 6).
+# Tekton Pipelines here (v1.6.0, installed by Konflux, no TektonConfig) has
+# no built-in pruner, and tektoncd/pruner has one TTL for all runs, so this
+# job deletes, by name:
+#   succeeded runs that finished more than 48 hours ago,
+#   failed, timed-out and cancelled runs that finished more than 7 days ago.
+# Their TaskRuns, pods and Kueue Workloads go with them (owner references).
+# Running and pending runs have no completionTime and are never touched.
+# PaC's max-keep-runs (5 per pipeline, in every .tekton) prunes by count on
+# top of this.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: pac-janitor, namespace: pac-tuna-os}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: pac-janitor, namespace: pac-tuna-os}
+rules:
+  - apiGroups: [tekton.dev]
+    resources: [pipelineruns]
+    verbs: [get, list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: pac-janitor, namespace: pac-tuna-os}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: pac-janitor}
+subjects:
+  - {kind: ServiceAccount, name: pac-janitor, namespace: pac-tuna-os}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: pac-janitor, namespace: pac-tuna-os}
+spec:
+  schedule: "41 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 86400
+      template:
+        spec:
+          serviceAccountName: pac-janitor
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: janitor
+              # alpine/k8s 1.36.5: kubectl and busybox sh/date.
+              image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  now=$(date -u +%s)
+                  ok_cut=$(date -u -d "@$((now - 48*3600))" +%Y-%m-%dT%H:%M:%SZ)
+                  bad_cut=$(date -u -d "@$((now - 7*24*3600))" +%Y-%m-%dT%H:%M:%SZ)
+                  echo "deleting succeeded runs finished before $ok_cut, others before $bad_cut"
+                  kubectl get pipelineruns -n pac-tuna-os -o jsonpath='{range .items[?(@.status.completionTime)]}{.metadata.name} {.status.completionTime} {.status.conditions[?(@.type=="Succeeded")].status}{"\n"}{end}' |
+                  while read -r name done ok; do
+                    if [ "$ok" = True ]; then cut=$ok_cut; else cut=$bad_cut; fi
+                    if [ "$done" \< "$cut" ]; then
+                      kubectl delete pipelinerun -n pac-tuna-os "$name" --ignore-not-found --wait=false
+                    fi
+                  done
