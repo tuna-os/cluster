@@ -92,3 +92,4 @@ spec:
               command: ["sh", "-c", "find /data -type f -atime +21 -delete; find /data -mindepth 1 -type d -empty -delete; du -sh /data"]
               volumeMounts: [{name: data, mountPath: /data}]
           volumes: [{name: data, persistentVolumeClaim: {claimName: sccache}}]
+
