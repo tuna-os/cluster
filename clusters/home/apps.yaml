@@ -6,7 +6,7 @@ metadata:
   name: apps-hive-lite-reef
   namespace: flux-system
 spec:
-  suspend: true
+  suspend: false
   interval: 10m
   retryInterval: 2m
   timeout: 5m
