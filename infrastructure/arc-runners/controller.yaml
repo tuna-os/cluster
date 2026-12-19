@@ -1,0 +1,19 @@
+# ARC controller (Helm release arc in arc-systems), watching namespace tuna-ci.
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: arc
+  namespace: arc-systems
+spec:
+  # Suspended until a person adopts it: see README.md "ARC runner sets".
+  suspend: true
+  interval: 30m
+  releaseName: arc
+  chartRef: {kind: OCIRepository, name: gha-runner-scale-set-controller, namespace: flux-system}
+  upgrade:
+    # Existing release installed with the helm CLI; take it over in place.
+    force: false
+  values:
+    flags:
+      watchSingleNamespace: tuna-ci

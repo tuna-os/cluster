@@ -1,0 +1,12 @@
+# Pipelines-as-Code for tuna-os/cluster (this repository): the required PR
+# check "Pipelines as Code CI / cluster-validate" (.tekton/pull-request.yaml:
+# kustomize build, kubeconform, secret scan).
+# No concurrency_limit: it disables cancel-in-progress.
+apiVersion: pipelinesascode.tekton.dev/v1alpha1
+kind: Repository
+metadata: {name: cluster, namespace: pac-tuna-os}
+spec:
+  url: https://github.com/tuna-os/cluster
+  settings:
+    # PR checks use main's .tekton, so a PR cannot rewrite its own CI.
+    pipelinerun_provenance: default_branch

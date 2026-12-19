@@ -1,0 +1,452 @@
+# Runner scale sets in tuna-ci (Helm releases, gha-runner-scale-set 0.15.1).
+# Values are the releases' Helm values with minRunners/maxRunners set to
+# what runs now: those were changed with kubectl patch after the last
+# helm upgrade. githubConfigSecret names a live Secret, never in git.
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: tuna-ci-24-04
+  namespace: tuna-ci
+spec:
+  # Suspended until a person adopts it: see README.md "ARC runner sets".
+  suspend: true
+  interval: 30m
+  releaseName: tuna-ci-24-04
+  chartRef: {kind: OCIRepository, name: gha-runner-scale-set, namespace: flux-system}
+  upgrade:
+    # Existing release installed with the helm CLI; take it over in place.
+    force: false
+  values:
+    controllerServiceAccount:
+      name: arc-gha-rs-controller
+      namespace: arc-systems
+    githubConfigSecret: tuna-ci-github
+    githubConfigUrl: https://github.com/tuna-os
+    listenerTemplate:
+      spec:
+        containers:
+          - name: listener
+            resources:
+              limits:
+                memory: 256Mi
+              requests:
+                cpu: 50m
+                memory: 64Mi
+    maxRunners: 2
+    minRunners: 0
+    runnerGroup: tuna-desktop-karnataka
+    runnerScaleSetName: tuna-ci-24.04
+    template:
+      spec:
+        automountServiceAccountToken: false
+        containers:
+          - command:
+              - /home/runner/run.sh
+            image: localhost/tuna-ci-runner:24.04-2.338.2-202611271126
+            imagePullPolicy: Never
+            name: runner
+            resources:
+              limits:
+                cpu: "4"
+                devices.kubevirt.io/tun: "1"
+                ephemeral-storage: 45Gi
+                memory: 24Gi
+              requests:
+                cpu: 1500m
+                ephemeral-storage: 20Gi
+                memory: 5Gi
+            securityContext:
+              capabilities:
+                add:
+                  - SYS_ADMIN
+              procMount: Unmasked
+            volumeMounts:
+              - mountPath: /dev/shm
+                name: dshm
+              - mountPath: /home/runner/work
+                name: work
+              - mountPath: /var/lib/containers
+                name: containers-root
+              - mountPath: /home/runner/.local/share/containers
+                name: containers-runner
+            workingDir: /home/runner/work
+        enableServiceLinks: false
+        hostUsers: false
+        priorityClassName: tuna-ci-runner
+        restartPolicy: Never
+        volumes:
+          - emptyDir:
+              medium: Memory
+              sizeLimit: 2Gi
+            name: dshm
+          - ephemeral:
+              volumeClaimTemplate:
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  resources:
+                    requests:
+                      storage: 40Gi
+                  storageClassName: tuna-ci-scratch
+            name: work
+          - ephemeral:
+              volumeClaimTemplate:
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  resources:
+                    requests:
+                      storage: 10Gi
+                  storageClassName: tuna-ci-scratch
+            name: containers-root
+          - ephemeral:
+              volumeClaimTemplate:
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  resources:
+                    requests:
+                      storage: 10Gi
+                  storageClassName: tuna-ci-scratch
+            name: containers-runner
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: tuna-ci-26-04
+  namespace: tuna-ci
+spec:
+  # Suspended until a person adopts it: see README.md "ARC runner sets".
+  suspend: true
+  interval: 30m
+  releaseName: tuna-ci-26-04
+  chartRef: {kind: OCIRepository, name: gha-runner-scale-set, namespace: flux-system}
+  upgrade:
+    # Existing release installed with the helm CLI; take it over in place.
+    force: false
+  values:
+    controllerServiceAccount:
+      name: arc-gha-rs-controller
+      namespace: arc-systems
+    githubConfigSecret: tuna-ci-github
+    githubConfigUrl: https://github.com/tuna-os
+    listenerTemplate:
+      spec:
+        containers:
+          - name: listener
+            resources:
+              limits:
+                memory: 256Mi
+              requests:
+                cpu: 50m
+                memory: 64Mi
+    maxRunners: 2
+    minRunners: 0
+    runnerGroup: tuna-desktop-karnataka
+    runnerScaleSetName: tuna-ci-26.04
+    template:
+      spec:
+        automountServiceAccountToken: false
+        containers:
+          - command:
+              - /home/runner/run.sh
+            image: localhost/tuna-ci-runner:26.04-2.338.2-202611070451
+            imagePullPolicy: Never
+            name: runner
+            resources:
+              limits:
+                cpu: "4"
+                devices.kubevirt.io/tun: "1"
+                ephemeral-storage: 45Gi
+                memory: 24Gi
+              requests:
+                cpu: 1500m
+                ephemeral-storage: 20Gi
+                memory: 5Gi
+            securityContext:
+              capabilities:
+                add:
+                  - SYS_ADMIN
+              procMount: Unmasked
+            volumeMounts:
+              - mountPath: /dev/shm
+                name: dshm
+              - mountPath: /home/runner/work
+                name: work
+              - mountPath: /var/lib/containers
+                name: containers-root
+              - mountPath: /home/runner/.local/share/containers
+                name: containers-runner
+            workingDir: /home/runner/work
+        enableServiceLinks: false
+        hostUsers: false
+        priorityClassName: tuna-ci-runner
+        restartPolicy: Never
+        volumes:
+          - emptyDir:
+              medium: Memory
+              sizeLimit: 2Gi
+            name: dshm
+          - ephemeral:
+              volumeClaimTemplate:
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  resources:
+                    requests:
+                      storage: 40Gi
+                  storageClassName: tuna-ci-scratch
+            name: work
+          - ephemeral:
+              volumeClaimTemplate:
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  resources:
+                    requests:
+                      storage: 10Gi
+                  storageClassName: tuna-ci-scratch
+            name: containers-root
+          - ephemeral:
+              volumeClaimTemplate:
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  resources:
+                    requests:
+                      storage: 10Gi
+                  storageClassName: tuna-ci-scratch
+            name: containers-runner
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: tuna-ci-bihar
+  namespace: tuna-ci
+spec:
+  # Suspended until a person adopts it: see README.md "ARC runner sets".
+  suspend: true
+  interval: 30m
+  releaseName: tuna-ci-bihar
+  chartRef: {kind: OCIRepository, name: gha-runner-scale-set, namespace: flux-system}
+  upgrade:
+    # Existing release installed with the helm CLI; take it over in place.
+    force: false
+  values:
+    controllerServiceAccount:
+      name: arc-gha-rs-controller
+      namespace: arc-systems
+    githubConfigSecret: tuna-ci-github
+    githubConfigUrl: https://github.com/tuna-os
+    maxRunners: 4
+    minRunners: 0
+    runnerGroup: tuna-ci-bihar
+    runnerScaleSetName: tuna-ci-bihar
+    template:
+      spec:
+        automountServiceAccountToken: false
+        containers:
+          - command:
+              - /home/runner/run.sh
+            image: ghcr.io/tuna-os/ci-runner-bihar@sha256:663932f5a8b2242feefba6dab2227ac5dae8e0efaf010d15e10756139fa4553d
+            imagePullPolicy: IfNotPresent
+            name: runner
+            resources:
+              limits:
+                cpu: "6"
+                ephemeral-storage: 120Gi
+                memory: 14Gi
+              requests:
+                cpu: "2"
+                ephemeral-storage: 40Gi
+                memory: 8Gi
+            securityContext:
+              capabilities:
+                add:
+                  - SYS_ADMIN
+              procMount: Unmasked
+            volumeMounts:
+              - mountPath: /dev/shm
+                name: dshm
+              - mountPath: /home/runner/work
+                name: work
+              - mountPath: /var/lib/containers
+                name: containers-root
+              - mountPath: /home/runner/.local/share/containers
+                name: containers-runner
+            workingDir: /home/runner/work
+        enableServiceLinks: false
+        hostUsers: false
+        nodeSelector:
+          kubernetes.io/hostname: bihar
+        restartPolicy: Never
+        tolerations:
+          - effect: NoSchedule
+            key: tuna-os/slow-link
+            operator: Exists
+        volumes:
+          - emptyDir:
+              medium: Memory
+              sizeLimit: 2Gi
+            name: dshm
+          - ephemeral:
+              volumeClaimTemplate:
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  resources:
+                    requests:
+                      storage: 40Gi
+            name: work
+          - ephemeral:
+              volumeClaimTemplate:
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  resources:
+                    requests:
+                      storage: 120Gi
+            name: containers-root
+          - ephemeral:
+              volumeClaimTemplate:
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  resources:
+                    requests:
+                      storage: 20Gi
+            name: containers-runner
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: tuna-iso-gpu
+  namespace: tuna-ci
+spec:
+  # Suspended until a person adopts it: see README.md "ARC runner sets".
+  suspend: true
+  interval: 30m
+  releaseName: tuna-iso-gpu
+  chartRef: {kind: OCIRepository, name: gha-runner-scale-set, namespace: flux-system}
+  upgrade:
+    # Existing release installed with the helm CLI; take it over in place.
+    force: false
+  values:
+    controllerServiceAccount:
+      name: arc-gha-rs-controller
+      namespace: arc-systems
+    githubConfigSecret: tuna-ci-github
+    githubConfigUrl: https://github.com/tuna-os
+    listenerTemplate:
+      spec:
+        containers:
+          - name: listener
+            resources:
+              limits:
+                memory: 256Mi
+              requests:
+                cpu: 50m
+                memory: 64Mi
+    maxRunners: 1
+    minRunners: 0
+    runnerGroup: tuna-desktop-karnataka
+    runnerScaleSetName: tuna-iso-gpu
+    template:
+      spec:
+        automountServiceAccountToken: false
+        containers:
+          - command:
+              - /bin/bash
+              - -c
+              - printf "%s" "$TUNA_ISO_JOB_STARTED_HOOK" > /tmp/tuna-iso-job-started.sh && chmod 555 /tmp/tuna-iso-job-started.sh && unset TUNA_ISO_JOB_STARTED_HOOK && exec /home/runner/run.sh
+            env:
+              - name: TBOX_E2E_RENDERNODE
+                value: /dev/dri/renderD128
+              - name: ACTIONS_RUNNER_HOOK_JOB_STARTED
+                value: /tmp/tuna-iso-job-started.sh
+              - name: TUNA_ISO_JOB_STARTED_HOOK
+                value: |
+                  #!/usr/bin/env bash
+                  # ACTIONS_RUNNER_HOOK_JOB_STARTED for the tuna-iso-gpu scale set: runs before
+                  # every job, out of reach of any workflow. iso-builder routes only
+                  # workflow_dispatch full-matrix cells here (runner=karnataka-gpu), so nothing
+                  # else from that repository, and nothing from any other repository, may run.
+                  set -euo pipefail
+                  repo=tuna-os/iso-builder
+                  deny() {
+                    echo "::error::tuna-iso-gpu runner refused this job: $*" >&2
+                    exit 1
+                  }
+                  [[ "${GITHUB_REPOSITORY:-}" == "$repo" ]] || deny "repository '${GITHUB_REPOSITORY:-}' is not $repo"
+                  [[ "${GITHUB_EVENT_NAME:-}" == "workflow_dispatch" ]] || deny "event '${GITHUB_EVENT_NAME:-}' is not workflow_dispatch"
+                  echo "tuna-iso-gpu runner admitted workflow_dispatch from ${GITHUB_REPOSITORY}@${GITHUB_REF:-}"
+            image: localhost/tuna-ci-runner:24.04-2.338.2-202611070451
+            imagePullPolicy: Never
+            name: runner
+            resources:
+              limits:
+                cpu: "8"
+                devices.kubevirt.io/kvm: "1"
+                devices.kubevirt.io/tun: "1"
+                ephemeral-storage: 60Gi
+                memory: 28Gi
+                tunaos.org/dri-render: "1"
+              requests:
+                cpu: "4"
+                ephemeral-storage: 20Gi
+                memory: 16Gi
+            securityContext:
+              capabilities:
+                add:
+                  - SYS_ADMIN
+              procMount: Unmasked
+            volumeMounts:
+              - mountPath: /dev/shm
+                name: dshm
+              - mountPath: /home/runner/work
+                name: work
+              - mountPath: /var/lib/containers
+                name: containers-root
+              - mountPath: /home/runner/.local/share/containers
+                name: containers-runner
+            workingDir: /home/runner/work
+        enableServiceLinks: false
+        hostUsers: false
+        priorityClassName: tuna-ci-runner
+        restartPolicy: Never
+        volumes:
+          - emptyDir:
+              medium: Memory
+              sizeLimit: 2Gi
+            name: dshm
+          - ephemeral:
+              volumeClaimTemplate:
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  resources:
+                    requests:
+                      storage: 150Gi
+                  storageClassName: tuna-ci-scratch
+            name: work
+          - ephemeral:
+              volumeClaimTemplate:
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  resources:
+                    requests:
+                      storage: 10Gi
+                  storageClassName: tuna-ci-scratch
+            name: containers-root
+          - ephemeral:
+              volumeClaimTemplate:
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  resources:
+                    requests:
+                      storage: 10Gi
+                  storageClassName: tuna-ci-scratch
+            name: containers-runner

@@ -1,0 +1,12 @@
+# Node-level wiring, guarded (GUARDED_PATHS.md): every node's containerd pulls
+# docker.io, ghcr.io, quay.io and mirror.gcr.io through 127.0.0.1:30500
+# (/etc/rancher/k3s/registries.yaml on each host, kept in hanthor/dotfiles
+# home-k3s/registry-cache/registries.yaml). Changing the port or type
+# breaks that mirror on every node; containerd then falls back to upstream.
+apiVersion: v1
+kind: Service
+metadata: {name: zot, namespace: registry-cache}
+spec:
+  type: NodePort
+  selector: {app: zot}
+  ports: [{port: 5000, targetPort: 5000, nodePort: 30500}]

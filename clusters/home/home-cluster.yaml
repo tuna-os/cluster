@@ -1,0 +1,36 @@
+# James's personal services (Life Hub, Stalwart, home-proxy, Beeper, corral)
+# live in the private repository hanthor/home-cluster. This is its only entry
+# point: Flux reads it with a read-only deploy key (Secret
+# flux-system/home-cluster-auth, created out of band, never in git) and
+# applies its clusters/home/, which defines the home-* Kustomizations.
+# Nothing else about it is in this public repository.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: home-cluster
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: ssh://git@github.com/hanthor/home-cluster
+  ref:
+    branch: main
+  secretRef:
+    name: home-cluster-auth
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: home-cluster
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./clusters/home
+  prune: true
+  wait: false
+  sourceRef:
+    kind: GitRepository
+    name: home-cluster
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age

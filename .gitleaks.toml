@@ -1,0 +1,10 @@
+# gitleaks configuration for scripts/validate.sh: the default rules, minus
+# vendored JSON schemas and the render output.
+title = "tuna-os/cluster"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "vendored schemas, render output, git internals"
+paths = ['''(^|/)schemas/''', '''(^|/)\.out/''', '''(^|/)\.git/''']

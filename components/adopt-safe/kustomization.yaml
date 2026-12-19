@@ -1,0 +1,34 @@
+# Included by every layer. Touches top-level metadata only, never pod
+# templates, so it cannot roll a workload.
+#
+# ssa: Merge  - Flux applies the fields in git but does not take over fields
+#               that kubectl (apply, patch, rollout restart, set image) owns.
+#               Without it Flux's first apply takes ownership of every
+#               "kubectl*" field and drops those missing from git: the
+#               restartedAt stamps would go and the pods would restart.
+#               Objects marked ssa: IfNotPresent (created once, never
+#               updated) keep that.
+# prune: disabled on Namespaces, PVs and PVCs: removing one from git, or
+#               turning prune on, never deletes state.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: ".*"
+      annotationSelector: "kustomize.toolkit.fluxcd.io/ssa notin (IfNotPresent,Ignore)"
+    patch: |-
+      apiVersion: v1
+      kind: _
+      metadata:
+        name: _
+        annotations:
+          kustomize.toolkit.fluxcd.io/ssa: Merge
+  - target:
+      kind: "^(Namespace|PersistentVolume|PersistentVolumeClaim)$"
+    patch: |-
+      apiVersion: v1
+      kind: _
+      metadata:
+        name: _
+        annotations:
+          kustomize.toolkit.fluxcd.io/prune: disabled

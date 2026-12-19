@@ -1,0 +1,84 @@
+# Pipelines-as-Code: the required check on main, reported as
+# "Pipelines as Code CI / cluster-validate". Runs scripts/validate.sh in three
+# steps: kustomize build of every directory (and layer wiring), kubeconform
+# against the vendored schemas in schemas/, then the secret scan (no plaintext
+# Secret, every *.sops.yaml encrypted, gitleaks). No cluster access: the
+# pod gets no ServiceAccount token. Namespace pac-tuna-os, Repository CR in
+# infrastructure/pac-tuna-os/repo-cluster.yaml (pipelinerun_provenance:
+# default_branch, so a PR runs main's copy of this file).
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: cluster-validate
+  annotations:
+    pipelinesascode.tekton.dev/on-event: "[pull_request, push]"
+    pipelinesascode.tekton.dev/on-target-branch: "[main]"
+    pipelinesascode.tekton.dev/cancel-in-progress: "true"
+    pipelinesascode.tekton.dev/max-keep-runs: "5"
+spec:
+  params:
+    - {name: repo_url, value: "{{ repo_url }}"}
+    - {name: revision, value: "{{ revision }}"}
+  taskRunTemplate:
+    serviceAccountName: pac-runner
+  timeouts:
+    pipeline: 10m
+  workspaces:
+    - name: source
+      emptyDir: {}
+  pipelineSpec:
+    params:
+      - {name: repo_url}
+      - {name: revision}
+    workspaces:
+      - {name: source}
+    tasks:
+      - name: validate
+        workspaces:
+          - {name: source, workspace: source}
+        params:
+          - {name: repo_url, value: $(params.repo_url)}
+          - {name: revision, value: $(params.revision)}
+        taskSpec:
+          params:
+            - {name: repo_url}
+            - {name: revision}
+          workspaces:
+            - {name: source}
+          stepTemplate:
+            workingDir: $(workspaces.source.path)
+            env:
+              - {name: OUT, value: .out}
+              - {name: HOME, value: /tmp}
+            computeResources:
+              requests: {cpu: 100m, memory: 128Mi}
+              limits: {cpu: "1", memory: 512Mi}
+          steps:
+            - name: clone
+              image: docker.io/alpine/git:v2.49.1@sha256:c0280cf9572316299b08544065d3bf35db65043d5e3963982ec50647d2746e26
+              env:
+                - {name: REPO, value: $(params.repo_url)}
+                - {name: REV, value: $(params.revision)}
+              script: |
+                set -eu
+                git init -q .
+                git fetch -q --depth 1 "$REPO" "$REV"
+                git checkout -q FETCH_HEAD
+                git log -1 --oneline
+            - name: render
+              image: registry.k8s.io/kustomize/kustomize:v5.8.0@sha256:98424842862ed35fa666dbaac02159623567e1e9e184d91382fa665e89023258
+              script: |
+                #!/bin/sh
+                exec sh scripts/validate.sh render
+            - name: schemas
+              image: ghcr.io/yannh/kubeconform:v0.7.0-alpine@sha256:8f0eeaaa96ba27ba1500b0e4b1c215acc358d159c62a7ecae58d7a03403287b0
+              env:
+                - {name: KUBECONFORM, value: /kubeconform}
+              script: |
+                #!/bin/sh
+                exec sh scripts/validate.sh schemas
+            - name: secrets
+              image: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+              script: |
+                #!/bin/sh
+                exec sh scripts/validate.sh secrets
