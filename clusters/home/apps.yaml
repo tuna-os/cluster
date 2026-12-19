@@ -11,7 +11,7 @@ spec:
   retryInterval: 2m
   timeout: 5m
   path: ./apps/hive-lite-reef
-  prune: false
+  prune: true
   wait: false
   sourceRef:
     kind: GitRepository

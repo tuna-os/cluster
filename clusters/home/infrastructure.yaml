@@ -12,7 +12,7 @@ spec:
   retryInterval: 2m
   timeout: 5m
   path: ./infrastructure/pac-tuna-os
-  prune: false
+  prune: true
   wait: false
   sourceRef:
     kind: GitRepository
@@ -33,7 +33,7 @@ spec:
   retryInterval: 2m
   timeout: 5m
   path: ./infrastructure/registry-cache
-  prune: false
+  prune: true
   wait: false
   sourceRef:
     kind: GitRepository
@@ -54,7 +54,7 @@ spec:
   retryInterval: 2m
   timeout: 5m
   path: ./infrastructure/build-cache
-  prune: false
+  prune: true
   wait: false
   sourceRef:
     kind: GitRepository

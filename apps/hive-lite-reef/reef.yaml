@@ -132,6 +132,8 @@ metadata:
     # to the tag in git. Until the daemon image is published to a registry,
     # edits to this Deployment in git do not reach the cluster.
     kustomize.toolkit.fluxcd.io/ssa: IfNotPresent
+    # Never deleted by Flux either: git does not own its state.
+    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     app.kubernetes.io/name: hive-lite
     app.kubernetes.io/part-of: hive-lite
