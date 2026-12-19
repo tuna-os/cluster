@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - rbac.yaml
+  - cronjob.yaml
+configMapGenerator:
+  # Thresholds and scope. Tune them here, by pull request: the next run
+  # (every 30 min) reads the new values; no image rebuild.
+  - name: cluster-observer-config
+    namespace: cluster-observer
+    files:
+      - config.json
+    options:
+      disableNameSuffixHash: true
+components:
+  - ../../components/adopt-safe

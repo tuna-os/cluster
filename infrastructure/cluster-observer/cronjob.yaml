@@ -1,0 +1,54 @@
+# Every 30 min: collect signals, then file, refresh or close GitHub issues.
+# The GitHub token is the Secret cluster-observer/github (key "token"),
+# created by a person (README.md); without it the run is a dry run that only
+# logs (kubectl -n cluster-observer logs job/<job>).
+#
+# The image is built from src/ and imported into karnataka's containerd
+# (README.md "Build and roll out"): change the tag only after the import.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cluster-observer
+  namespace: cluster-observer
+spec:
+  schedule: "7,37 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: cluster-observer}
+        spec:
+          serviceAccountName: cluster-observer
+          restartPolicy: Never
+          nodeSelector: {kubernetes.io/hostname: karnataka}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: observer
+              image: localhost/cluster-observer:e048371f1ed9
+              imagePullPolicy: Never
+              resources:
+                requests: {cpu: 50m, memory: 96Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: config, mountPath: /etc/cluster-observer, readOnly: true}
+                - {name: github, mountPath: /var/run/secrets/github, readOnly: true}
+          volumes:
+            - name: config
+              configMap: {name: cluster-observer-config}
+            - name: github
+              secret: {secretName: github, optional: true, items: [{key: token, path: token}]}

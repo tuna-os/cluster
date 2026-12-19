@@ -1,0 +1,115 @@
+{
+  "mode": "live",
+  "collectors": [
+    "pac-queue",
+    "pac-pending",
+    "node-cpu",
+    "quota",
+    "pac-red",
+    "pods",
+    "flux",
+    "pvc",
+    "nodes"
+  ],
+  "github": {
+    "cluster_repo": "tuna-os/cluster",
+    "app_orgs": [
+      "tuna-os"
+    ],
+    "labels": [
+      "stage/010-actionable",
+      "hive-lite/actionable"
+    ],
+    "max_new_issues_per_run": 5,
+    "close_after_clear_runs": 2
+  },
+  "public_namespaces": [
+    "pac-tuna-os",
+    "build-cache",
+    "registry-cache",
+    "tuna-ci",
+    "tuna-ci-storage",
+    "arc-systems",
+    "flux-system",
+    "hive-lite",
+    "cluster-observer",
+    "tunaos-e2e",
+    "pipelines-as-code",
+    "build-service",
+    "integration-service",
+    "release-service",
+    "enterprise-contract-service",
+    "default-tenant",
+    "kind-registry",
+    "namespace-lister",
+    "cert-manager"
+  ],
+  "public_namespace_prefixes": [
+    "tekton-",
+    "konflux-"
+  ],
+  "pac": {
+    "namespaces": [
+      "pac-tuna-os"
+    ],
+    "queue_window_minutes": 60,
+    "queue_p90_minutes": 10,
+    "queue_min_samples": 5,
+    "pending_min_age_minutes": 10,
+    "red_last_n": 5,
+    "red_min_distinct_prs": 3,
+    "push_red_consecutive": 2,
+    "default_branches": [
+      "main",
+      "master"
+    ],
+    "history_keep": 20,
+    "log_tail_lines": 400,
+    "log_lines": 8,
+    "log_match": "(FAIL|FAILED|ERROR|Error:|error:|error\\[|panic:|Traceback|AssertionError|exit status [1-9])",
+    "red_reasons": [
+      "Failed",
+      "PipelineRunTimeout"
+    ]
+  },
+  "nodes": {
+    "reserved_pct": 90,
+    "used_pct": 50,
+    "usage_window_minutes": 90,
+    "restart_window_hours": 24,
+    "restarts_threshold": 2
+  },
+  "quota": {
+    "namespaces": [
+      "pac-tuna-os",
+      "hive-lite",
+      "tuna-ci"
+    ],
+    "used_pct": 95
+  },
+  "pods": {
+    "exclude_namespaces": [
+      "kube-system"
+    ],
+    "stuck_reasons": [
+      "CrashLoopBackOff",
+      "ImagePullBackOff",
+      "ErrImagePull",
+      "CreateContainerConfigError",
+      "InvalidImageName"
+    ],
+    "stuck_min_minutes": 15,
+    "crashloop_min_restarts": 3,
+    "oom_window_minutes": 60,
+    "restarts_per_hour": 5
+  },
+  "flux": {
+    "not_ready_minutes": 15,
+    "private_sources": [
+      "home-cluster"
+    ]
+  },
+  "pvc": {
+    "used_pct": 85
+  }
+}
