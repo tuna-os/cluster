@@ -1,0 +1,64 @@
+# Applications. apps/beeper-mcp/ is a guarded path (see GUARDED_PATHS.md).
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-hive-lite-reef
+  namespace: flux-system
+spec:
+  suspend: true
+  interval: 10m
+  retryInterval: 2m
+  timeout: 5m
+  path: ./apps/hive-lite-reef
+  prune: false
+  wait: false
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-beeper-mcp
+  namespace: flux-system
+spec:
+  suspend: true
+  interval: 10m
+  retryInterval: 2m
+  timeout: 5m
+  path: ./apps/beeper-mcp
+  prune: false
+  wait: false
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-corral-web
+  namespace: flux-system
+spec:
+  suspend: true
+  interval: 10m
+  retryInterval: 2m
+  timeout: 5m
+  path: ./apps/corral-web
+  prune: false
+  wait: false
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age

@@ -1,0 +1,40 @@
+# Tailscale and Caddy state (certificates), static local PV on bihar, Retain.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  labels:
+    tuna-os/bihar-restore: 'true'
+  name: bihar-home-proxy-state
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 1Gi
+  claimRef:
+    namespace: home-proxy
+    name: state
+  local:
+    path: /var/lib/bihar-volumes/home-proxy_state
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - bihar
+  persistentVolumeReclaimPolicy: Retain
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: state
+  namespace: home-proxy
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  storageClassName: ''
+  volumeName: bihar-home-proxy-state

@@ -1,0 +1,17 @@
+# Guarded paths (GUARDED_PATHS.md): a person reviews and merges these.
+# The main ruleset requires a Code Owner review for them; paths not listed
+# here need no review, only the cluster-validate check.
+/personal/                                     @hanthor
+/apps/beeper-mcp/                              @hanthor
+/apps/corral-web/                              @hanthor
+/clusters/                                     @hanthor
+/components/                                   @hanthor
+/infrastructure/tekton-config/                 @hanthor
+/infrastructure/registry-cache/node-mirror.yaml @hanthor
+/.sops.yaml                                    @hanthor
+*.sops.yaml                                    @hanthor
+/.tekton/                                      @hanthor
+/scripts/                                      @hanthor
+/.gitleaks.toml                                @hanthor
+/.github/                                      @hanthor
+/GUARDED_PATHS.md                              @hanthor

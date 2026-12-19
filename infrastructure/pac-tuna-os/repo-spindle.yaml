@@ -1,0 +1,34 @@
+# Pipelines-as-Code for tuna-os/spindle: the required pull-request checks
+# ("Rust quality gate" from ci.yml; "debug-rigs" and "complement-suite" from
+# compliance.yml "Matrix compliance") and the Ratchet run here instead of on
+# GitHub-hosted runners. The pipelines are in the repository's .tekton/.
+# The Complement pipeline runs a privileged Docker daemon sidecar (Complement
+# drives homeserver containers through the Docker API).
+# No concurrency_limit: it disables cancel-in-progress.
+apiVersion: pipelinesascode.tekton.dev/v1alpha1
+kind: Repository
+metadata: {name: spindle, namespace: pac-tuna-os}
+spec:
+  url: https://github.com/tuna-os/spindle
+  settings:
+    # PR checks use main's .tekton, so branches created before a pipeline
+    # landed still get it (and a PR cannot rewrite its own CI).
+    pipelinerun_provenance: default_branch
+
+---
+# Git mirror, rustup toolchains, CARGO_HOME, pinned tool binaries, cargo
+# target slots and the Docker daemons' data roots (one slot per concurrent
+# daemon, taken under flock). Disposable: deleting it costs one cold run.
+# Rust compilation also goes to sccache (namespace build-cache).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: spindle-ci-cache
+  namespace: pac-tuna-os
+  # local-path: provision on bihar; karnataka's scratch disk is a QLC SSD
+  # that thrashes under heavy writes. The PVC pins every pod to bihar.
+  annotations: {volume.kubernetes.io/selected-node: bihar}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources: {requests: {storage: 250Gi}}

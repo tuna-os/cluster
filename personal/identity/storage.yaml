@@ -1,0 +1,80 @@
+# Static local PVs on bihar, Retain. Never pruned (components/adopt-safe).
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  labels:
+    tuna-os/bihar-restore: 'true'
+  name: bihar-identity-stalwart-config
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 1Gi
+  claimRef:
+    namespace: identity
+    name: stalwart-config
+  local:
+    path: /var/lib/bihar-volumes/identity_stalwart-config
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - bihar
+  persistentVolumeReclaimPolicy: Retain
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  labels:
+    tuna-os/bihar-restore: 'true'
+  name: bihar-identity-stalwart-data
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 20Gi
+  claimRef:
+    namespace: identity
+    name: stalwart-data
+  local:
+    path: /var/lib/bihar-volumes/identity_stalwart-data
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - bihar
+  persistentVolumeReclaimPolicy: Retain
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: stalwart-config
+  namespace: identity
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  storageClassName: ''
+  volumeName: bihar-identity-stalwart-config
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: stalwart-data
+  namespace: identity
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+  storageClassName: ''
+  volumeName: bihar-identity-stalwart-data

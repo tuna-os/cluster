@@ -1,0 +1,18 @@
+# Tekton's config-defaults belongs to the Konflux operator's Tekton install.
+# Only this one key is ours (it replaced pac-tuna-os/tekton-prefer-bihar.sh
+# in hanthor/dotfiles): every TaskRun pod, PaC and Konflux, tolerates bihar's
+# tuna-os/slow-link taint, with no node preference, so LeastAllocated spreads
+# unpinned pods and a run whose cache PVC is bound to a node lands there.
+# ssa: Merge (components/adopt-safe) leaves the operator's keys alone; never
+# pruned: deleting this object would delete the operator's ConfigMap.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-defaults
+  namespace: tekton-pipelines
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+data:
+  default-pod-template: |
+    tolerations:
+      - {key: tuna-os/slow-link, operator: Exists, effect: NoSchedule}

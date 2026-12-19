@@ -1,0 +1,27 @@
+# The cluster pulls this public repository over HTTPS: no deploy key, no
+# write access from the cluster. Written by hand (not `flux bootstrap`) so
+# nothing in the cluster holds GitHub credentials.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: flux-system
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: https://github.com/tuna-os/cluster
+  ref:
+    branch: main
+---
+# Root: applies Flux itself and the per-layer Kustomizations in clusters/home/.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: flux-system
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./clusters/home
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

@@ -1,0 +1,86 @@
+# home-proxy: Caddy (Cloudflare DNS-01) behind Tailscale, fronting the home
+# services. Imported from the live cluster on 2026-12-19.
+# NOT in git, live only: ConfigMaps caddyfile and agent-docs (they carry
+# contact email addresses; this repository is public) and Secrets
+# cloudflare, ts-authkey. The Deployment mounts them by name.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: home-proxy
+  namespace: home-proxy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: home-proxy
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: home-proxy
+    spec:
+      containers:
+      - env:
+        - name: TS_HOSTNAME
+          value: home-proxy
+        - name: TS_USERSPACE
+          value: 'true'
+        - name: TS_STATE_DIR
+          value: /state/tailscale
+        - name: TS_KUBE_SECRET
+        - name: TS_ACCEPT_DNS
+          value: 'false'
+        - name: TS_AUTH_ONCE
+          value: 'true'
+        - name: TS_AUTHKEY
+          valueFrom:
+            secretKeyRef:
+              key: TS_AUTHKEY
+              name: ts-authkey
+        image: docker.io/tailscale/tailscale:stable
+        name: tailscale
+        resources:
+          limits:
+            memory: 256Mi
+        volumeMounts:
+        - mountPath: /state
+          name: state
+      - env:
+        - name: CF_API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              key: CF_API_TOKEN
+              name: cloudflare
+        - name: XDG_DATA_HOME
+          value: /state
+        image: localhost/caddy-cloudflare:2
+        imagePullPolicy: Never
+        name: caddy
+        resources:
+          limits:
+            memory: 256Mi
+        volumeMounts:
+        - mountPath: /etc/caddy
+          name: caddyfile
+        - mountPath: /state
+          name: state
+        - mountPath: /srv/agent-docs
+          name: agent-docs
+          readOnly: true
+      nodeSelector:
+        kubernetes.io/hostname: bihar
+      tolerations:
+      - effect: NoSchedule
+        key: tuna-os/slow-link
+        operator: Exists
+      volumes:
+      - configMap:
+          name: caddyfile
+        name: caddyfile
+      - configMap:
+          name: agent-docs
+        name: agent-docs
+      - name: state
+        persistentVolumeClaim:
+          claimName: state

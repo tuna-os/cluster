@@ -1,0 +1,369 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: corral-web
+  name: corral-web
+  namespace: corral
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: corral-web
+  template:
+    metadata:
+      labels:
+        app: corral-web
+    spec:
+      containers:
+      - args:
+        - --metrics
+        env:
+        - name: CORRAL_DEFAULT_BACKEND
+          value: kubevirt
+        - name: CORRAL_NAMESPACE
+          value: corral-vms
+        - name: KUBECONFIG
+          value: /etc/corral/kube/config
+        image: ghcr.io/tuna-os/corral:latest
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8006
+          initialDelaySeconds: 2
+        name: corral-web
+        ports:
+        - containerPort: 8006
+          name: http
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 8006
+          initialDelaySeconds: 2
+          periodSeconds: 5
+        resources:
+          limits:
+            memory: 256Mi
+          requests:
+            cpu: 50m
+            memory: 64Mi
+        volumeMounts:
+        - mountPath: /etc/corral/kube
+          name: kubeconfig
+          readOnly: true
+      serviceAccountName: corral-web
+      volumes:
+      - configMap:
+          name: corral-web-kubeconfig
+        name: kubeconfig
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: corral-web-tailscale
+  name: corral-web-tailscale
+  namespace: corral
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: corral-web-tailscale
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: corral-web-tailscale
+    spec:
+      containers:
+      - env:
+        - name: TS_HOSTNAME
+          value: corral
+        - name: TS_KUBE_SECRET
+          value: corral-web-tailscale-state
+        - name: TS_USERSPACE
+          value: 'true'
+        - name: TS_AUTH_ONCE
+          value: 'true'
+        - name: TS_AUTHKEY
+          valueFrom:
+            secretKeyRef:
+              key: TS_AUTHKEY
+              name: corral-web-tailscale-auth
+              optional: true
+        - name: TS_BOOT_TIMEOUT
+          value: 24h
+        - name: TS_SERVE_CONFIG
+          value: /config/serve.json
+        - name: TS_LOCAL_ADDR_PORT
+          value: '[::]:9002'
+        - name: TS_ENABLE_HEALTH_CHECK
+          value: 'true'
+        image: ghcr.io/tailscale/tailscale:v1.104.4
+        name: tailscale
+        ports:
+        - containerPort: 9002
+          name: health
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 9002
+        resources:
+          limits:
+            memory: 256Mi
+          requests:
+            cpu: 10m
+            memory: 32Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+        volumeMounts:
+        - mountPath: /config
+          name: serve
+          readOnly: true
+      serviceAccountName: corral-web-tailscale
+      volumes:
+      - configMap:
+          name: corral-web-tailscale-serve
+        name: serve
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: corral-updater
+  namespace: corral
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 900
+      backoffLimit: 1
+      template:
+        spec:
+          containers:
+          - args:
+            - |
+              set -euo pipefail
+              ns=corral deploy=corral-web container=corral-web
+              image=$(kubectl -n "$ns" get deploy "$deploy" \
+                -o jsonpath="{.spec.template.spec.containers[?(@.name==\"$container\")].image}")
+              case "$image" in
+                ghcr.io/*:latest) ;;
+                *) echo "$image is pinned; not updating"; exit 0 ;;
+              esac
+              repo=${image#ghcr.io/}; repo=${repo%:latest}
+              token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token)
+              remote=$(curl -fsSI -H "Authorization: Bearer $token" \
+                -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+                "https://ghcr.io/v2/$repo/manifests/latest" \
+                | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" { print $2 }')
+              [[ $remote == sha256:* ]] || { echo "no registry digest for $image" >&2; exit 1; }
+              running=$(kubectl -n "$ns" get pods -l app=corral-web \
+                -o jsonpath="{.items[*].status.containerStatuses[?(@.name==\"$container\")].imageID}")
+              if [[ " $running " == *"@$remote "* ]]; then
+                echo "up to date: $remote"
+                exit 0
+              fi
+              echo "updating $image: running [$running], registry $remote"
+              kubectl -n "$ns" rollout restart deploy/"$deploy"
+              kubectl -n "$ns" rollout status deploy/"$deploy" --timeout=10m
+            command:
+            - bash
+            - -c
+            env:
+            - name: HOME
+              value: /tmp
+            image: docker.io/alpine/k8s@sha256:e2d95501b5718673ba67693154fabe6c618dbe1211a32947d6d5cf16285e019b
+            name: updater
+            resources:
+              limits:
+                memory: 128Mi
+              requests:
+                cpu: 10m
+                memory: 32Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+          restartPolicy: Never
+          securityContext:
+            runAsGroup: 65534
+            runAsNonRoot: true
+            runAsUser: 65534
+          serviceAccountName: corral-updater
+  schedule: 17 * * * *
+  successfulJobsHistoryLimit: 1
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: corral-web
+  namespace: corral
+spec:
+  ports:
+  - name: http
+    port: 80
+    targetPort: 8006
+  selector:
+    app: corral-web
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: corral-web-kubeconfig
+  namespace: corral
+data:
+  config: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+      - name: in-cluster
+        cluster:
+          server: https://kubernetes.default.svc
+          certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    users:
+      - name: corral-web
+        user:
+          tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    contexts:
+      - name: in-cluster
+        context:
+          cluster: in-cluster
+          user: corral-web
+          namespace: corral
+    current-context: in-cluster
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: corral-web-tailscale-serve
+  namespace: corral
+data:
+  serve.json: |
+    {
+      "TCP": {"443": {"HTTPS": true}},
+      "Web": {
+        "${TS_CERT_DOMAIN}:443": {
+          "Handlers": {"/": {"Proxy": "http://corral-web.corral.svc.cluster.local:80"}}
+        }
+      }
+    }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: corral-updater
+  namespace: corral
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: corral-web
+  namespace: corral
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: corral-web-tailscale
+  namespace: corral
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: corral-updater
+  namespace: corral
+rules:
+- apiGroups:
+  - apps
+  resourceNames:
+  - corral-web
+  resources:
+  - deployments
+  verbs:
+  - get
+  - list
+  - watch
+  - patch
+- apiGroups:
+  - ''
+  resources:
+  - pods
+  verbs:
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: corral-web-tailscale
+  namespace: corral
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - secrets
+  verbs:
+  - create
+- apiGroups:
+  - ''
+  resourceNames:
+  - corral-web-tailscale-state
+  resources:
+  - secrets
+  verbs:
+  - get
+  - update
+  - patch
+- apiGroups:
+  - ''
+  resources:
+  - events
+  verbs:
+  - get
+  - create
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: corral-updater
+  namespace: corral
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: corral-updater
+subjects:
+- kind: ServiceAccount
+  name: corral-updater
+  namespace: corral
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: corral-web-tailscale
+  namespace: corral
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: corral-web-tailscale
+subjects:
+- kind: ServiceAccount
+  name: corral-web-tailscale
+  namespace: corral
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: corral-web
+  namespace: corral
+spec:
+  defaultBackend:
+    service:
+      name: corral-web
+      port:
+        number: 80
+  ingressClassName: tailscale
+  tls:
+  - hosts:
+    - corral

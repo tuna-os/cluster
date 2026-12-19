@@ -1,0 +1,161 @@
+# Static local PVs on bihar (/var/lib/bihar-volumes/<ns>_<pvc>), Retain.
+# Never pruned (components/adopt-safe).
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  labels:
+    tuna-os/bihar-restore: 'true'
+  name: bihar-life-life-backups
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 20Gi
+  claimRef:
+    namespace: life
+    name: life-backups
+  local:
+    path: /var/lib/bihar-volumes/life_life-backups
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - bihar
+  persistentVolumeReclaimPolicy: Retain
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  labels:
+    tuna-os/bihar-restore: 'true'
+  name: bihar-life-life-db
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 20Gi
+  claimRef:
+    namespace: life
+    name: life-db
+  local:
+    path: /var/lib/bihar-volumes/life_life-db
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - bihar
+  persistentVolumeReclaimPolicy: Retain
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  labels:
+    tuna-os/bihar-restore: 'true'
+  name: bihar-life-life-sites
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 100Gi
+  claimRef:
+    namespace: life
+    name: life-sites
+  local:
+    path: /var/lib/bihar-volumes/life_life-sites
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - bihar
+  persistentVolumeReclaimPolicy: Retain
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  labels:
+    tuna-os/bihar-restore: 'true'
+  name: bihar-life-mcp-public-ts-state
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 64Mi
+  claimRef:
+    namespace: life
+    name: mcp-public-ts-state
+  local:
+    path: /var/lib/bihar-volumes/life_mcp-public-ts-state
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - bihar
+  persistentVolumeReclaimPolicy: Retain
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: life-backups
+  namespace: life
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+  storageClassName: ''
+  volumeName: bihar-life-life-backups
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: life-db
+  namespace: life
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+  storageClassName: ''
+  volumeName: bihar-life-life-db
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: life-sites
+  namespace: life
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 100Gi
+  storageClassName: ''
+  volumeName: bihar-life-life-sites
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mcp-public-ts-state
+  namespace: life
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 64Mi
+  storageClassName: ''
+  volumeName: bihar-life-mcp-public-ts-state

@@ -1,0 +1,70 @@
+# hive-lite namespace guardrails (tuna-os/hive#378): the namespace, its
+# quota and limits, and the daemon/session PriorityClasses. The reef daemon
+# itself is in reef.yaml.
+#
+# Quota: reef on karnataka, 32 cores/128Gi. Per-session 2 CPU / 4Gi (matches
+# hive-lite sandbox memory_mb=4096); limits capped near half the node's cores
+# so Konflux/CI keep the rest.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hive-lite
+  labels:
+    app.kubernetes.io/part-of: hive-lite
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: hive-lite
+  namespace: hive-lite
+spec:
+  hard:
+    # reef on karnataka: max_parallel = 8 sessions x (2 CPU / 8Gi limits),
+    # plus the daemon. Limits stay at half the node's 32 cores so
+    # Konflux/CI keep the rest; requests are what sessions really use.
+    requests.cpu: "8"
+    limits.cpu: "20"
+    requests.memory: 16Gi
+    limits.memory: 80Gi
+    # Pods beyond this stay Pending, which is the point: admission
+    # control instead of host load 100+ (2026-12-18).
+    pods: "12"
+    persistentvolumeclaims: "4"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: hive-lite
+  namespace: hive-lite
+spec:
+  limits:
+    - type: Container
+      # A session pod that forgets its limits gets these, never unbounded.
+      default:
+        cpu: "2"
+        memory: 4Gi
+      defaultRequest:
+        cpu: "500m"
+        memory: 512Mi
+      max:
+        cpu: "4"
+        memory: 8Gi
+---
+# Sessions are preemptible background work: below Konflux/CI and the
+# daemon, above nothing. The daemon itself must not be evicted by its
+# own sessions.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: hive-lite-daemon
+value: 1000
+globalDefault: false
+description: hive-lite daemon (reef/school control loop)
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: hive-lite-session
+value: -100
+globalDefault: false
+description: hive-lite agent sessions (preemptible, quota-bounded)

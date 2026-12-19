@@ -1,0 +1,80 @@
+# Stalwart: SSO (OIDC) for the life hub and spindle, at id.reilly.asia.
+# Imported from the live cluster on 2026-12-19. Secrets stay in the cluster:
+# stalwart-admin, stalwart-james, oidc-frappe-life, oidc-spindle.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stalwart
+  namespace: identity
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stalwart
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: stalwart
+    spec:
+      containers:
+      - env:
+        - name: STALWART_HOSTNAME
+          value: id.reilly.asia
+        - name: STALWART_PUBLIC_URL
+          value: https://id.reilly.asia
+        image: docker.io/stalwartlabs/stalwart:v1.3.1
+        name: stalwart
+        ports:
+        - containerPort: 8080
+          name: http
+        - containerPort: 8081
+          name: http-proxy
+        readinessProbe:
+          httpGet:
+            path: /healthz/live
+            port: 8080
+        resources:
+          limits:
+            memory: 2Gi
+          requests:
+            memory: 256Mi
+        volumeMounts:
+        - mountPath: /etc/stalwart
+          name: config
+        - mountPath: /var/lib/stalwart
+          name: data
+      nodeSelector:
+        kubernetes.io/hostname: bihar
+      securityContext:
+        fsGroup: 2000
+        runAsGroup: 2000
+        runAsUser: 2000
+      tolerations:
+      - effect: NoSchedule
+        key: tuna-os/slow-link
+        operator: Exists
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: stalwart-config
+      - name: data
+        persistentVolumeClaim:
+          claimName: stalwart-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stalwart
+  namespace: identity
+spec:
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080
+  - name: http-proxy
+    port: 8081
+    targetPort: 8081
+  selector:
+    app: stalwart

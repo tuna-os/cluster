@@ -1,0 +1,611 @@
+# Life Hub (Frappe: ERPNext, Gameplan, CRM, Drive, Wiki, Insights) on bihar.
+# Imported from the live cluster on 2026-12-19, restored onto bihar that day.
+# Secrets stay in the cluster, never in git: life-secrets, oidc-stalwart,
+# ts-authkey, backup-oci. The localhost/ images are built and imported on
+# bihar by hand; change a tag here only after the image is on bihar.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: db
+  namespace: life
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: life-db
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: life-db
+    spec:
+      containers:
+      - args:
+        - --character-set-server=utf8mb4
+        - --collation-server=utf8mb4_unicode_ci
+        - --skip-character-set-client-handshake
+        - --innodb-snapshot-isolation=OFF
+        env:
+        - name: MARIADB_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: db-root-password
+              name: life-secrets
+        image: docker.io/library/mariadb:11.8
+        name: mariadb
+        ports:
+        - containerPort: 3306
+        readinessProbe:
+          exec:
+            command:
+            - healthcheck.sh
+            - --connect
+            - --innodb_initialized
+          periodSeconds: 5
+        resources:
+          limits:
+            memory: 1Gi
+          requests:
+            memory: 256Mi
+        volumeMounts:
+        - mountPath: /var/lib/mysql
+          name: data
+      nodeSelector:
+        kubernetes.io/hostname: bihar
+      tolerations:
+      - effect: NoSchedule
+        key: tuna-os/slow-link
+        operator: Exists
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: life-db
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fern
+  namespace: life
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fern
+  template:
+    metadata:
+      labels:
+        app: fern
+    spec:
+      containers:
+      - image: localhost/fern:v0.2.0
+        imagePullPolicy: Never
+        name: nginx
+        ports:
+        - containerPort: 80
+        resources:
+          limits:
+            memory: 128Mi
+      nodeSelector:
+        kubernetes.io/hostname: bihar
+      tolerations:
+      - effect: NoSchedule
+        key: tuna-os/slow-link
+        operator: Exists
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frappe
+  namespace: life
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: life-frappe
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: life-frappe
+    spec:
+      containers:
+      - env:
+        - name: OIDC_SECRET
+          valueFrom:
+            secretKeyRef:
+              key: client-secret
+              name: oidc-stalwart
+        image: localhost/frappe-life:v16-1adbaf04-a275b696
+        imagePullPolicy: Never
+        name: backend
+        ports:
+        - containerPort: 8000
+        readinessProbe:
+          tcpSocket:
+            port: 8000
+        resources:
+          limits:
+            memory: 4Gi
+          requests:
+            memory: 512Mi
+        volumeMounts:
+        - mountPath: /home/frappe/frappe-bench/sites
+          name: sites
+      - args:
+        - nginx-entrypoint.sh
+        env:
+        - name: BACKEND
+          value: 127.0.0.1:8000
+        - name: SOCKETIO
+          value: 127.0.0.1:9000
+        - name: FRAPPE_SITE_NAME_HEADER
+          value: life
+        - name: UPSTREAM_REAL_IP_ADDRESS
+          value: 10.42.0.0/16
+        - name: TRUST_UPSTREAM_FORWARDED_PROTO
+          value: 'on'
+        - name: UPSTREAM_REAL_IP_HEADER
+          value: X-Forwarded-For
+        - name: UPSTREAM_REAL_IP_RECURSIVE
+          value: 'off'
+        - name: PROXY_READ_TIMEOUT
+          value: '300'
+        - name: CLIENT_MAX_BODY_SIZE
+          value: 500m
+        image: localhost/frappe-life:v16-1adbaf04-a275b696
+        imagePullPolicy: Never
+        name: frontend
+        ports:
+        - containerPort: 8080
+        volumeMounts:
+        - mountPath: /home/frappe/frappe-bench/sites
+          name: sites
+      - args:
+        - node
+        - /home/frappe/frappe-bench/apps/frappe/socketio.js
+        image: localhost/frappe-life:v16-1adbaf04-a275b696
+        imagePullPolicy: Never
+        name: websocket
+        volumeMounts:
+        - mountPath: /home/frappe/frappe-bench/sites
+          name: sites
+      - args:
+        - bench
+        - worker
+        - --queue
+        - long,default,short
+        image: localhost/frappe-life:v16-1adbaf04-a275b696
+        imagePullPolicy: Never
+        name: worker
+        volumeMounts:
+        - mountPath: /home/frappe/frappe-bench/sites
+          name: sites
+      - args:
+        - bench
+        - schedule
+        image: localhost/frappe-life:v16-1adbaf04-a275b696
+        imagePullPolicy: Never
+        name: scheduler
+        volumeMounts:
+        - mountPath: /home/frappe/frappe-bench/sites
+          name: sites
+      initContainers:
+      - args:
+        - bash
+        - -c
+        - |
+          set -e
+          ls -1 apps > sites/apps.txt
+          [ -f sites/common_site_config.json ] || echo '{}' > sites/common_site_config.json
+          bench set-config -g db_host db
+          bench set-config -gp db_port 3306
+          bench set-config -g redis_cache redis://redis:6379/0
+          bench set-config -g redis_queue redis://redis:6379/1
+          bench set-config -g redis_socketio redis://redis:6379/1
+          bench set-config -gp socketio_port 9000
+          # Socket.IO (Frappe >= 16.53) reaches the backend through these.
+          bench set-config -g webserver_host 127.0.0.1
+          bench set-config -gp webserver_port 8000
+          wait-for-it -t 300 db:3306
+          wait-for-it -t 120 redis:6379
+          if [ ! -d sites/life ]; then
+            bench new-site life --mariadb-user-host-login-scope='%' \
+              --db-root-username root --db-root-password "$DB_ROOT_PASSWORD" \
+              --admin-password "$ADMIN_PASSWORD" --set-default
+          fi
+          bench --site life set-config host_name "$HOST_NAME"
+          for app in erpnext gameplan drive insights crm wiki life_hub; do
+            bench --site life list-apps | grep -q "^$app " && continue
+            if ! bench --site life install-app "$app" && [ "$app" = drive ]; then
+              # Drive v0.4.5's after_install adds a FULLTEXT index inside a transaction, which Frappe
+              # v16 refuses (ImplicitCommitError). Its tables exist by then: add the index, retry.
+              echo 'ALTER TABLE `tabDrive File` ADD FULLTEXT INDEX drive_file_title_fts_idx (title);' \
+                | bench --site life mariadb
+              bench --site life install-app drive
+            fi
+          done
+          bench --site life set-config -p max_file_size 524288000
+          bench --site life migrate
+        env:
+        - name: HOST_NAME
+          value: https://life.home.reilly.asia
+        - name: DB_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: db-root-password
+              name: life-secrets
+        - name: ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: admin-password
+              name: life-secrets
+        image: localhost/frappe-life:v16-1adbaf04-a275b696
+        imagePullPolicy: Never
+        name: configure
+        volumeMounts:
+        - mountPath: /home/frappe/frappe-bench/sites
+          name: sites
+      nodeSelector:
+        kubernetes.io/hostname: bihar
+      securityContext:
+        fsGroup: 1000
+      tolerations:
+      - effect: NoSchedule
+        key: tuna-os/slow-link
+        operator: Exists
+      volumes:
+      - name: sites
+        persistentVolumeClaim:
+          claimName: life-sites
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-public
+  namespace: life
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mcp-public
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: mcp-public
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - image: docker.io/nginxinc/nginx-unprivileged:stable-alpine
+        name: nginx
+        ports:
+        - containerPort: 8080
+        readinessProbe:
+          tcpSocket:
+            port: 8080
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          runAsUser: 101
+        volumeMounts:
+        - mountPath: /etc/nginx/nginx.conf
+          name: conf
+          subPath: nginx.conf
+        - mountPath: /tmp
+          name: tmp
+      - env:
+        - name: TS_HOSTNAME
+          value: life-mcp
+        - name: TS_USERSPACE
+          value: 'true'
+        - name: TS_STATE_DIR
+          value: /state/tailscale
+        - name: TS_KUBE_SECRET
+        - name: TS_ACCEPT_DNS
+          value: 'false'
+        - name: TS_AUTH_ONCE
+          value: 'true'
+        - name: TS_SERVE_CONFIG
+          value: /config/serve.json
+        - name: TS_AUTHKEY
+          valueFrom:
+            secretKeyRef:
+              key: TS_AUTHKEY
+              name: ts-authkey
+        image: docker.io/tailscale/tailscale:stable
+        name: tailscale
+        volumeMounts:
+        - mountPath: /state
+          name: state
+        - mountPath: /config
+          name: conf
+      nodeSelector:
+        kubernetes.io/hostname: bihar
+      tolerations:
+      - effect: NoSchedule
+        key: tuna-os/slow-link
+        operator: Exists
+      volumes:
+      - name: state
+        persistentVolumeClaim:
+          claimName: mcp-public-ts-state
+      - configMap:
+          name: mcp-public
+        name: conf
+      - emptyDir: {}
+        name: tmp
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: life
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: life-redis
+  template:
+    metadata:
+      labels:
+        app: life-redis
+    spec:
+      containers:
+      - image: docker.io/library/redis:6.2-alpine
+        name: redis
+        ports:
+        - containerPort: 6379
+        resources:
+          limits:
+            memory: 256Mi
+      nodeSelector:
+        kubernetes.io/hostname: bihar
+      tolerations:
+      - effect: NoSchedule
+        key: tuna-os/slow-link
+        operator: Exists
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  namespace: life
+spec:
+  ports:
+  - port: 3306
+    targetPort: 3306
+  selector:
+    app: life-db
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fern
+  namespace: life
+spec:
+  ports:
+  - name: http
+    port: 80
+    targetPort: 80
+  selector:
+    app: fern
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: life
+  namespace: life
+spec:
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080
+  selector:
+    app: life-frappe
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: life-backend
+  namespace: life
+spec:
+  ports:
+  - port: 8000
+    targetPort: 8000
+  selector:
+    app: life-frappe
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-public
+  namespace: life
+spec:
+  ports:
+  - port: 8080
+    targetPort: 8080
+  selector:
+    app: mcp-public
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: life
+spec:
+  ports:
+  - port: 6379
+    targetPort: 6379
+  selector:
+    app: life-redis
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: life-backup
+  namespace: life
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 3600
+      backoffLimit: 2
+      template:
+        spec:
+          containers:
+          - args:
+            - |
+              set -eu
+              apk add --no-cache age curl >/dev/null
+              name="life-$(date -u +%Y%m%dT%H%M%SZ).tar.age"
+              tar -C /work/out -cf - . | age -r "$AGE_RECIPIENT" -o "/keep/$name"
+              # Prove the archive is complete age output before anything is pruned.
+              head -c 22 "/keep/$name" | grep -q '^age-encryption.org/v1'
+              size=$(stat -c %s "/keep/$name")
+              curl -fsS --retry 3 -X PUT -H 'Content-Type: application/octet-stream' \
+                --upload-file "/keep/$name" "${PAR_URL}${name}" >/dev/null
+              echo "uploaded $name ($size bytes)"
+              ls -1t /keep/life-*.tar.age | tail -n +$((KEEP_LOCAL + 1)) | xargs -r rm -f
+              ls -la /keep
+            command:
+            - sh
+            - -c
+            env:
+            - name: PAR_URL
+              valueFrom:
+                secretKeyRef:
+                  key: par_url
+                  name: backup-oci
+            envFrom:
+            - configMapRef:
+                name: life-backup
+            image: docker.io/library/alpine:3.21
+            name: ship
+            volumeMounts:
+            - mountPath: /work
+              name: work
+              readOnly: true
+            - mountPath: /keep
+              name: keep
+          initContainers:
+          - args:
+            - |
+              set -euo pipefail
+              bench --site life backup --with-files --backup-path /work/out
+              ls -la /work/out
+            command:
+            - bash
+            - -c
+            image: localhost/frappe-life:v16-1adbaf04-a275b696
+            imagePullPolicy: Never
+            name: dump
+            volumeMounts:
+            - mountPath: /home/frappe/frappe-bench/sites
+              name: sites
+            - mountPath: /work
+              name: work
+            workingDir: /home/frappe/frappe-bench
+          nodeSelector:
+            kubernetes.io/hostname: bihar
+          restartPolicy: OnFailure
+          securityContext:
+            fsGroup: 1000
+          tolerations:
+          - effect: NoSchedule
+            key: tuna-os/slow-link
+            operator: Exists
+          volumes:
+          - name: sites
+            persistentVolumeClaim:
+              claimName: life-sites
+          - emptyDir: {}
+            name: work
+          - name: keep
+            persistentVolumeClaim:
+              claimName: life-backups
+  schedule: 30 3 * * *
+  timeZone: Etc/UTC
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: life-backup
+  namespace: life
+data:
+  AGE_RECIPIENT: age1g00zh5xkh2pvw8vyqtz2gfqfkhlzlf9ucm5rx246ud3v4n3ez3mqsr89r4
+  KEEP_LOCAL: '7'
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mcp-public
+  namespace: life
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log stderr warn;
+    events {}
+    http {
+      access_log /dev/stdout;
+      server_tokens off;
+      client_body_temp_path /tmp/cb; proxy_temp_path /tmp/px; fastcgi_temp_path /tmp/fc;
+      uwsgi_temp_path /tmp/uw; scgi_temp_path /tmp/sc;
+      client_max_body_size 10m;
+
+      upstream frappe { server life-backend.life.svc.cluster.local:8000; }
+
+      map $upstream_http_www_authenticate $www_auth {
+        "~^(?<pre>.*)http://life-mcp\.manatee-basking\.ts\.net(?<post>.*)$" "${pre}https://life-mcp.manatee-basking.ts.net${post}";
+        default $upstream_http_www_authenticate;
+      }
+
+      proxy_http_version 1.1;
+      proxy_set_header Connection "";
+      proxy_set_header Host life-mcp.manatee-basking.ts.net;
+      proxy_set_header X-Frappe-Site-Name life;
+      proxy_set_header X-Forwarded-Proto https;
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header Cookie "";
+      proxy_set_header Accept-Encoding "";
+      proxy_hide_header Set-Cookie;
+      proxy_hide_header WWW-Authenticate;
+      proxy_read_timeout 300;
+      sub_filter_types application/json;
+      sub_filter_once off;
+
+      server {
+        listen 8080;
+        add_header WWW-Authenticate $www_auth always;
+        sub_filter 'http://life-mcp.manatee-basking.ts.net' 'https://life-mcp.manatee-basking.ts.net';
+
+        # Each upstream URI is the fixed literal ($uri of an exact match), never the raw request path.
+        location = /api/v2/mcp {
+          sub_filter_types text/x-none;   # stream MCP responses untouched
+          proxy_buffering off;
+          proxy_pass http://frappe$uri$is_args$args;
+        }
+        location = /.well-known/oauth-protected-resource                  { proxy_pass http://frappe$uri$is_args$args; }
+        location = /.well-known/oauth-protected-resource/api/v2/mcp       { proxy_pass http://frappe$uri$is_args$args; }
+        location = /.well-known/oauth-authorization-server                { proxy_pass http://frappe$uri$is_args$args; }
+        location = /api/method/frappe.integrations.oauth2.get_token       { proxy_pass http://frappe$uri$is_args$args; }
+        location = /api/method/frappe.integrations.oauth2.register_client { proxy_pass http://frappe$uri$is_args$args; }
+
+        location = /api/method/frappe.integrations.oauth2.authorize {
+          return 302 https://life.home.reilly.asia/api/method/frappe.integrations.oauth2.authorize$is_args$args;
+        }
+        location / { return 404; }
+      }
+    }
+  serve.json: |
+    {"TCP": {"443": {"HTTPS": true}},
+     "Web": {"${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8080"}}}},
+     "AllowFunnel": {"${TS_CERT_DOMAIN}:443": true}}

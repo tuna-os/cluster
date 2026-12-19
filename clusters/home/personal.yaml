@@ -1,0 +1,64 @@
+# James's personal services on bihar. Guarded: a person merges every change.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: personal-life
+  namespace: flux-system
+spec:
+  suspend: true
+  interval: 10m
+  retryInterval: 2m
+  timeout: 5m
+  path: ./personal/life
+  prune: false
+  wait: false
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: personal-identity
+  namespace: flux-system
+spec:
+  suspend: true
+  interval: 10m
+  retryInterval: 2m
+  timeout: 5m
+  path: ./personal/identity
+  prune: false
+  wait: false
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: personal-home-proxy
+  namespace: flux-system
+spec:
+  suspend: true
+  interval: 10m
+  retryInterval: 2m
+  timeout: 5m
+  path: ./personal/home-proxy
+  prune: false
+  wait: false
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
