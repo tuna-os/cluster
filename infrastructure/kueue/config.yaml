@@ -1,0 +1,45 @@
+# Kueue's configuration. Differences from upstream's default:
+# internalCertManagement off (cert.yaml), managedJobsNamespaceSelector,
+# frameworks reduced to batch/job (no Job here carries a queue-name label, so
+# none is managed) plus Tekton PipelineRuns as an external framework.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kueue-manager-config
+  namespace: kueue-system
+data:
+  controller_manager_config.yaml: |
+    apiVersion: config.kueue.x-k8s.io/v1beta2
+    kind: Configuration
+    health:
+      healthProbeBindAddress: :8081
+    metrics:
+      bindAddress: :8443
+    webhook:
+      port: 9443
+    leaderElection:
+      leaderElect: true
+      resourceName: c1f6bfd2.kueue.x-k8s.io
+    controller:
+      groupKindConcurrency:
+        Job.batch: 5
+        Pod: 5
+        Workload.kueue.x-k8s.io: 10
+        LocalQueue.kueue.x-k8s.io: 5
+        Cohort.kueue.x-k8s.io: 1
+        ClusterQueue.kueue.x-k8s.io: 5
+        ResourceFlavor.kueue.x-k8s.io: 1
+    clientConnection:
+      qps: 50
+      burst: 100
+    internalCertManagement:
+      enable: false
+    manageJobsWithoutQueueName: false
+    managedJobsNamespaceSelector:
+      matchLabels:
+        tunaos.org/admission: kueue
+    integrations:
+      frameworks:
+        - batch/job
+      externalFrameworks:
+        - pipelineruns.tekton.dev

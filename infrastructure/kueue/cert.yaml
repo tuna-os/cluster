@@ -1,0 +1,18 @@
+# The webhook and CRD-conversion serving certificate, from the cluster's
+# cert-manager (installed with Konflux). cainjector writes its CA into the
+# webhooks and the conversion CRDs (cert-manager.io/inject-ca-from).
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: kueue-selfsigned, namespace: kueue-system}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: kueue-serving-cert, namespace: kueue-system}
+spec:
+  secretName: kueue-webhook-server-cert
+  dnsNames:
+    - kueue-webhook-service.kueue-system.svc
+    - kueue-webhook-service.kueue-system.svc.cluster.local
+  issuerRef: {kind: Issuer, name: kueue-selfsigned}

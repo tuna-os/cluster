@@ -1,0 +1,60 @@
+# Removes the webhooks for workload kinds Kueue does not manage here (see
+# kustomization.yaml). Kept: clusterqueue, cohort, resourceflavor, workload.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata: {name: kueue-mutating-webhook-configuration}
+webhooks:
+  - {name: mappwrapper.kb.io, $patch: delete}
+  - {name: mdeployment.kb.io, $patch: delete}
+  - {name: mjaxjob.kb.io, $patch: delete}
+  - {name: mjob.kb.io, $patch: delete}
+  - {name: mjobset.kb.io, $patch: delete}
+  - {name: mleaderworkerset.kb.io, $patch: delete}
+  - {name: mmpijob.kb.io, $patch: delete}
+  - {name: mpaddlejob.kb.io, $patch: delete}
+  - {name: mpod.kb.io, $patch: delete}
+  - {name: mpytorchjob.kb.io, $patch: delete}
+  - {name: mraycluster.kb.io, $patch: delete}
+  - {name: mrayjob.kb.io, $patch: delete}
+  - {name: mrayservice.kb.io, $patch: delete}
+  - {name: msparkapplication.kb.io, $patch: delete}
+  - {name: mstatefulset.kb.io, $patch: delete}
+  - {name: mtfjob.kb.io, $patch: delete}
+  - {name: mtrainjob.kb.io, $patch: delete}
+  - {name: mxgboostjob.kb.io, $patch: delete}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata: {name: kueue-validating-webhook-configuration}
+webhooks:
+  - {name: vpod.kb.io, $patch: delete}
+  - {name: vappwrapper.kb.io, $patch: delete}
+  - {name: vdeployment.kb.io, $patch: delete}
+  - {name: vjaxjob.kb.io, $patch: delete}
+  - {name: vjob.kb.io, $patch: delete}
+  - {name: vjobset.kb.io, $patch: delete}
+  - {name: vleaderworkerset.kb.io, $patch: delete}
+  - {name: vmpijob.kb.io, $patch: delete}
+  - {name: vpaddlejob.kb.io, $patch: delete}
+  - {name: vpytorchjob.kb.io, $patch: delete}
+  - {name: vraycluster.kb.io, $patch: delete}
+  - {name: vrayjob.kb.io, $patch: delete}
+  - {name: vrayservice.kb.io, $patch: delete}
+  - {name: vsparkapplication.kb.io, $patch: delete}
+  - {name: vstatefulset.kb.io, $patch: delete}
+  - {name: vtfjob.kb.io, $patch: delete}
+  - {name: vtrainjob.kb.io, $patch: delete}
+  - {name: vxgboostjob.kb.io, $patch: delete}
+---
+# The on-demand visibility API (kubectl kueue list ...). An aggregated
+# APIService whose backend is down breaks API discovery for the whole
+# cluster (and with it namespace deletion); nothing here uses it.
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata: {name: v1beta1.visibility.kueue.x-k8s.io}
+$patch: delete
+---
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata: {name: v1beta2.visibility.kueue.x-k8s.io}
+$patch: delete

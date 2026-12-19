@@ -1,0 +1,70 @@
+# The admission cap (tuna-os/ci#67). tekton.dev/pipelineruns is the token
+# tekton-kueue puts on every PipelineRun: at most 16 run at once across all
+# opted-in namespaces (karnataka 28 CPU/128 GiB + bihar 24 CPU; ~40 at once
+# starved each other into timeouts). The pac-repo-* tokens (config.yaml) cap
+# each repository on top: 1 for the heavy ones (installer, tunaos), 3 for
+# gtk-office-suite, 2 otherwise. Raise or lower a number here; it applies
+# to runs not yet admitted.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata: {name: default-flavor}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata: {name: pipelines}
+spec:
+  namespaceSelector:
+    matchLabels:
+      tunaos.org/admission: kueue
+  # A run whose repository is at its limit does not block other repositories.
+  queueingStrategy: BestEffortFIFO
+  preemption:
+    withinClusterQueue: Never
+    reclaimWithinCohort: Never
+  resourceGroups:
+    - coveredResources:
+        - tekton.dev/pipelineruns
+        - pac-repo-cluster
+        - pac-repo-gtk-office-suite
+        - pac-repo-hive-lite
+        - pac-repo-installer
+        - pac-repo-spindle
+        - pac-repo-tuna-desktop
+        - pac-repo-tunaos
+        - pac-repo-tunaos-packages
+        - pac-repo-other
+        - pac-manual
+      flavors:
+        - name: default-flavor
+          resources:
+            - {name: tekton.dev/pipelineruns, nominalQuota: 16}
+            - {name: pac-repo-cluster, nominalQuota: 2}
+            - {name: pac-repo-gtk-office-suite, nominalQuota: 3}
+            - {name: pac-repo-hive-lite, nominalQuota: 2}
+            - {name: pac-repo-installer, nominalQuota: 1}
+            - {name: pac-repo-spindle, nominalQuota: 2}
+            - {name: pac-repo-tuna-desktop, nominalQuota: 2}
+            - {name: pac-repo-tunaos, nominalQuota: 1}
+            - {name: pac-repo-tunaos-packages, nominalQuota: 2}
+            - {name: pac-repo-other, nominalQuota: 2}
+            # PipelineRuns created by hand (agents' experiments, manual e2e).
+            - {name: pac-manual, nominalQuota: 4}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata: {name: pipelines-queue, namespace: pac-tuna-os}
+spec:
+  clusterQueue: pipelines
+---
+# Priorities (config.yaml). No release runs exist here.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
+metadata: {name: tuna-push}
+value: 1000
+description: Pipelines-as-Code push runs
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
+metadata: {name: tuna-pull-request}
+value: 100
+description: Pull-request, comment and hand-made runs
