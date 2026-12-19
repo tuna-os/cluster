@@ -85,6 +85,31 @@ spec:
     secretRef:
       name: sops-age
 ---
+# cluster-observer: read-only health checks that file GitHub issues for
+# hive-lite (infrastructure/cluster-observer/README.md). Needs the image
+# imported on karnataka; files issues only once a person creates the Secret
+# cluster-observer/github.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-cluster-observer
+  namespace: flux-system
+spec:
+  suspend: false
+  interval: 10m
+  retryInterval: 2m
+  timeout: 5m
+  path: ./infrastructure/cluster-observer
+  prune: false
+  wait: false
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+---
 # ARC (actions-runner-controller) and the tuna-ci runner sets: Helm releases
 # made with the helm CLI. Kept suspended until a person adopts them (README.md
 # "ARC runner sets"): taking them over runs a helm upgrade.

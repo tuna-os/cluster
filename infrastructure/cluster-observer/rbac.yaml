@@ -1,0 +1,103 @@
+# cluster-observer reads the cluster and writes nothing to it, except its own
+# state ConfigMap in its own namespace. No Secret is readable: Secrets are
+# not listed anywhere below, and resources are named one by one (no "*").
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cluster-observer
+rules:
+  - apiGroups: [""]
+    resources: [pods, nodes, events, resourcequotas, persistentvolumeclaims, namespaces]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes, pods]
+    verbs: [get, list]
+  - apiGroups: [tekton.dev]
+    resources: [pipelineruns, taskruns]
+    verbs: [get, list, watch]
+  - apiGroups: [kustomize.toolkit.fluxcd.io]
+    resources: [kustomizations]
+    verbs: [get, list, watch]
+  - apiGroups: [helm.toolkit.fluxcd.io]
+    resources: [helmreleases]
+    verbs: [get, list, watch]
+  - apiGroups: [source.toolkit.fluxcd.io]
+    resources: [gitrepositories, helmrepositories, ocirepositories]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cluster-observer
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-observer}
+subjects:
+  - {kind: ServiceAccount, name: cluster-observer, namespace: cluster-observer}
+---
+# PVC usage comes from the kubelet's stats/summary, reached through the API
+# server's node proxy. Kept in its own ClusterRole on purpose: GET on
+# nodes/proxy reaches every kubelet endpoint, not only stats (it can be
+# turned into exec over a WebSocket upgrade). Delete this role and binding to
+# drop the PVC check; the observer then notes "kubelet stats unavailable".
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cluster-observer-kubelet-stats
+rules:
+  - apiGroups: [""]
+    resources: [nodes/proxy]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cluster-observer-kubelet-stats
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-observer-kubelet-stats}
+subjects:
+  - {kind: ServiceAccount, name: cluster-observer, namespace: cluster-observer}
+---
+# The failing step's log of a red PaC check: pods/log in the PaC namespace
+# only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cluster-observer-ci-logs
+  namespace: pac-tuna-os
+rules:
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cluster-observer-ci-logs
+  namespace: pac-tuna-os
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cluster-observer-ci-logs}
+subjects:
+  - {kind: ServiceAccount, name: cluster-observer, namespace: cluster-observer}
+---
+# Its own state between runs (clear streaks, restart and CPU samples, PaC run
+# history): ConfigMap cluster-observer-state, created by the observer, not in
+# git.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cluster-observer-state
+  namespace: cluster-observer
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [cluster-observer-state]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cluster-observer-state
+  namespace: cluster-observer
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cluster-observer-state}
+subjects:
+  - {kind: ServiceAccount, name: cluster-observer, namespace: cluster-observer}

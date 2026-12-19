@@ -1,0 +1,8 @@
+# cluster-observer: stdlib-only Python, no packages installed.
+#   podman build -t localhost/cluster-observer:<tag> -f Containerfile .
+#   podman save localhost/cluster-observer:<tag> | sudo k3s ctr images import -
+FROM mirror.gcr.io/library/python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+COPY --chmod=0644 observer.py /app/observer.py
+USER 65534:65534
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENTRYPOINT ["python3", "/app/observer.py"]

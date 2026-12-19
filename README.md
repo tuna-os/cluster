@@ -26,6 +26,7 @@ infrastructure/
   build-cache/            sccache over rclone WebDAV on bihar, plus nightly eviction
   tekton-config/          the one key we own in Tekton's config-defaults (guarded)
   arc-runners/            ARC controller and tuna-ci runner sets as HelmReleases (not adopted yet)
+  cluster-observer/       read-only health checks every 30 min that file, refresh and close GitHub issues for hive-lite
 apps/
   hive-lite-reef/         hive-lite reef spoke: namespace guardrails, RBAC, fast NVMe PVs, daemon
 schemas/                  JSON schemas for kubeconform (core from yannh/kubernetes-json-schema v1.34.12, CRDs generated)
