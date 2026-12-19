@@ -16,11 +16,35 @@ spec:
 ---
 # apt archives, rustup toolchains, CARGO_HOME and the cargo target
 # directories (two slots per workspace, each taken under flock), shared by
-# this repository's runs. local-path: one node, so RWO is shared by every pod.
+# this repository's runs. RWO is shared by every pod on the one node.
+#
+# Static local PV on karnataka's NVMe (/var/lib/k3s-fast), not local-path:
+# local-path puts volumes on /var/lib/tuna-ci-scratch, which is a QLC SSD on
+# karnataka that thrashes under writes. Moved off bihar (2026-12-19) so the
+# gtk-office-suite runs use karnataka's idle CPU instead of queueing behind
+# bihar's other pinned caches. ~61G in use when moved. Disposable: deleting
+# the directory costs one cold run (compiles come back from sccache).
+# Create the directory first: ssh karnataka sudo mkdir -p /var/lib/k3s-fast/pac-gtk-office-suite-cache
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: karnataka-fast-pac-gtk-office-suite-cache}
+spec:
+  capacity: {storage: 100Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: pac-tuna-os, name: gtk-office-suite-cache}
+  local: {path: /var/lib/k3s-fast/pac-gtk-office-suite-cache}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [karnataka]}]
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: {name: gtk-office-suite-cache, namespace: pac-tuna-os}
 spec:
   accessModes: [ReadWriteOnce]
-  storageClassName: local-path
+  storageClassName: ""
+  volumeName: karnataka-fast-pac-gtk-office-suite-cache
   resources: {requests: {storage: 100Gi}}
