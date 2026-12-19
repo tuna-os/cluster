@@ -1,0 +1,15 @@
+# Pipelines-as-Code's global settings belong to the PaC install (kubectl
+# apply, with Konflux). Only this key is ours: a PipelineRun without a
+# pipelinesascode.tekton.dev/max-keep-runs annotation keeps its last 5
+# finished runs (tuna-os/ci#67 item 6; every .tekton in tuna-os sets 5
+# itself today). ssa: Merge leaves the other keys alone; never pruned:
+# deleting this object would delete PaC's ConfigMap.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pipelines-as-code
+  namespace: pipelines-as-code
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+data:
+  default-max-keep-runs: "5"
