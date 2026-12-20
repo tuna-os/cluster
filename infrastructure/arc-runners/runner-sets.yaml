@@ -239,6 +239,16 @@ spec:
       namespace: arc-systems
     githubConfigSecret: tuna-ci-github
     githubConfigUrl: https://github.com/tuna-os
+    listenerTemplate:
+      spec:
+        containers:
+          - name: listener
+            resources:
+              limits:
+                memory: 256Mi
+              requests:
+                cpu: 50m
+                memory: 64Mi
     maxRunners: 4
     minRunners: 0
     runnerGroup: tuna-ci-bihar
