@@ -88,6 +88,8 @@ spec:
     metadata: {labels: {app: zot-build-cache}}
     spec:
       nodeSelector: {kubernetes.io/hostname: bihar}
+      tolerations:
+        - {key: tuna-os/slow-link, operator: Exists, effect: NoSchedule}
       securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
       containers:
         - name: zot
