@@ -9,6 +9,25 @@ apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor
 metadata: {name: default-flavor}
 ---
+# One flavor per node, for repositories whose caches exist on both nodes
+# (a hostPath at the same path): the patched tekton-kueue controller
+# (flavor-node-selector.patch) copies the admitted flavor's nodeLabels and
+# tolerations into the run's pod template, so Kueue decides the node. A
+# resource group lists node-karnataka first and node-bihar second: a run
+# takes karnataka's quota while it has room and overflows to bihar.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata: {name: node-karnataka}
+spec:
+  nodeLabels: {kubernetes.io/hostname: karnataka}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata: {name: node-bihar}
+spec:
+  nodeLabels: {kubernetes.io/hostname: bihar}
+  tolerations: [{key: tuna-os/slow-link, operator: Exists, effect: NoSchedule}]
+---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ClusterQueue
 metadata: {name: pipelines}
@@ -29,7 +48,6 @@ spec:
         - pac-repo-hive-lite
         - pac-repo-installer
         - pac-repo-spindle
-        - pac-repo-tuna-desktop
         - pac-repo-tunaos
         - pac-repo-tunaos-packages
         - pac-repo-other
@@ -43,12 +61,20 @@ spec:
             - {name: pac-repo-hive-lite, nominalQuota: 2}
             - {name: pac-repo-installer, nominalQuota: 6}   # one PR runs 6 light pipelines; 1 serialized them (2026-12-20)
             - {name: pac-repo-spindle, nominalQuota: 2}
-            - {name: pac-repo-tuna-desktop, nominalQuota: 4}   # on bihar since 2026-12-20 evening; 6 cold cargo builds on karnataka starved etcd, k3s crashed 15:19 (2026-12-20); a single bihar link phase reached 56-78% IO pressure, so 4, not 6
             - {name: pac-repo-tunaos, nominalQuota: 8}   # 4 pipelines per PR, 2 PRs at once (38 queued 2026-12-20)
             - {name: pac-repo-tunaos-packages, nominalQuota: 3}
             - {name: pac-repo-other, nominalQuota: 2}
             # PipelineRuns created by hand (agents' experiments, manual e2e).
             - {name: pac-manual, nominalQuota: 4}
+    # tuna-check's cache is a hostPath on both nodes (tuna-desktop#2156).
+    # Runs created before that still mount the PVC on bihar, so bihar only
+    # until they drain; then node-karnataka (2, its root NVMe's IO pressure
+    # stays under 30% with about that many) goes first (2026-12-20).
+    - coveredResources: [pac-repo-tuna-desktop]
+      flavors:
+        - name: node-bihar
+          resources:
+            - {name: pac-repo-tuna-desktop, nominalQuota: 4}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
