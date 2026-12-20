@@ -298,8 +298,8 @@ class Observer:
 
     def run(self):
         for name in self.cfg.get("collectors", COLLECTORS):
-            fn = getattr(self, "c_" + name.replace("-", "_"))
             try:
+                fn = getattr(self, "c_" + name.replace("-", "_"))
                 fn()
                 self.ok.add(name)
             except Exception as e:

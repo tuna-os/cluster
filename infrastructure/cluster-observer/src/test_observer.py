@@ -295,6 +295,14 @@ class Disk(unittest.TestCase):
         ob.run()
         self.assertNotIn("disk", ob.ok)
 
+    def test_unknown_collector_is_recorded_not_fatal(self):
+        cfg = json.loads(json.dumps(CFG))
+        cfg["collectors"] = ["no-such-collector"] + [c for c in cfg["collectors"] if c != "disk"][:1]
+        ob = o.Observer(FakeKube(), cfg, FakeState(), NOW)
+        ob.run()
+        self.assertIn("no-such-collector", ob.errors)
+        self.assertIn("AttributeError", ob.errors["no-such-collector"])
+
 
 class FakeKube:
     incluster = False
