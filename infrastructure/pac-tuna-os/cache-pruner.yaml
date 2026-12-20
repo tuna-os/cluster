@@ -90,7 +90,7 @@ spec:
                   # A path is protected if it is, or is inside, one of these.
                   protected() {
                     case "$1" in
-                      */.git/*|*/mirror*|*/mirrors/*|*/rustup*|*/.rustup/*|*/.cargo/*|*/cargo-home*|*/registry/*|*/toolchains/*|*lock*) return 0 ;;
+                      */.git/*|*/mirror*|*/rustup*|*/.rustup/*|*/.cargo/*|*/cargo-home*|*/registry/*|*/toolchains/*|*lock*) return 0 ;;
                     esac
                     return 1
                   }
@@ -108,8 +108,12 @@ spec:
                     root=/caches/$pvc
                     [ -d "$root" ] || { echo "$pvc: not mounted, skipped"; continue; }
                     # $HOSTNAME is this pod, which mounts the claim too.
-                    busy=$(kubectl get pods -n pac-tuna-os -o jsonpath='{range .items[?(@.status.phase!="Succeeded")]}{.status.phase}{" "}{.metadata.name}{" "}{.spec.volumes[*].persistentVolumeClaim.claimName}{"\n"}{end}' |
-                      awk -v p="$pvc" -v me="$HOSTNAME" '$1!="Failed" && $1!="Succeeded" && $1!="Unknown" && $2!=me { for (i=3;i<=NF;i++) if ($i==p) print $2 }' | tr '\n' ' ')
+                    # Fail closed: if the pods cannot be listed, delete nothing.
+                    pods=$(kubectl get pods -n pac-tuna-os -o jsonpath='{range .items[?(@.status.phase!="Succeeded")]}{.status.phase}{" "}{.metadata.name}{" "}{.spec.volumes[*].persistentVolumeClaim.claimName}{"\n"}{end}') ||
+                      { echo "$pvc: cannot list pods, nothing deleted" >&2; exit 1; }
+                    # Unknown (node out of contact) may still be running: busy.
+                    busy=$(printf '%s\n' "$pods" |
+                      awk -v p="$pvc" -v me="$HOSTNAME" '$1!="Failed" && $1!="Succeeded" && $2!=me { for (i=3;i<=NF;i++) if ($i==p) print $2 }' | tr '\n' ' ')
                     if [ -n "$busy" ]; then echo "$pvc: in use by $busy, skipped"; continue; fi
                     cap_kb=$((cap * 1024 * 1024))
                     echo "$pvc: $(used_kb "$root") KiB used, cap $cap GiB, max age $max_age d"
