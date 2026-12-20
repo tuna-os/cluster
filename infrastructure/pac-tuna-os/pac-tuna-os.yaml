@@ -66,13 +66,34 @@ kind: ServiceAccount
 metadata: {name: pac-runner, namespace: pac-tuna-os}
 automountServiceAccountToken: false
 ---
-# Go module and build cache, shared by runs (local-path, one node).
+# Go module and build cache for hive-lite-test (59 runs/day), on a static
+# PV on bihar. local-path had put it on karnataka's scratch disk, which also
+# holds etcd. Benchmarked at hive-lite main 789468b0 (2026-12-20): 2.2 min
+# warm on bihar (6.5 cold), against 3.3-5.6 min for production runs on
+# karnataka. Disposable: deleting the directory costs one cold run.
+# Create the directory first: ssh bihar sudo install -d -m 0777 /var/lib/bihar-volumes/pac-go-cache
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: bihar-pac-go-cache}
+spec:
+  capacity: {storage: 30Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: pac-tuna-os, name: go-cache}
+  local: {path: /var/lib/bihar-volumes/pac-go-cache}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [bihar]}]
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: {name: go-cache, namespace: pac-tuna-os}
 spec:
   accessModes: [ReadWriteOnce]
-  storageClassName: local-path
+  storageClassName: ""
+  volumeName: bihar-pac-go-cache
   resources: {requests: {storage: 30Gi}}
 ---
 apiVersion: pipelinesascode.tekton.dev/v1alpha1
