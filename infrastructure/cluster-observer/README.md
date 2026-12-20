@@ -32,7 +32,7 @@ the next run reads them (the ConfigMap is mounted, no rebuild).
 | `restarts/<ns>/<workload>/<container>` | > 5 restarts in about an hour (kube-system excluded) | as above |
 | `flux/<kind>/<ns>/<name>` | a Kustomization, HelmRelease or source not Ready for 15 min (suspended ones skipped) | tuna-os/cluster |
 | `pvc/<ns>/<name>` | a PVC >= 85% full, bytes or inodes (kubelet stats/summary) | tuna-os/cluster |
-| `disk/<node>/<root\|tuna-ci-scratch>` | the node root filesystem (kubelet `node.fs`) or the tuna-ci-scratch volume >= 80% used (`disk.used_pct`). The scratch figure is the filesystem behind PVCs of storage class `tuna-ci-scratch`, so it is only measured on a node while such a PVC is mounted there. Alert only: the 90% scale-to-0 kill-switch is a separate change | tuna-os/cluster |
+| `disk/<node>/<root\|tuna-ci-scratch>` | the node root filesystem (kubelet `node.fs`) or the tuna-ci-scratch volume >= 80% used (`disk.used_pct`). The scratch figure is the filesystem behind PVCs of storage class `tuna-ci-scratch`, so it is only measured on a node while such a PVC is mounted there. At >= 90% (`disk.killswitch_pct`) on a node in `disk.killswitch_nodes` the kill-switch fires, see below | tuna-os/cluster |
 | `node-restart/<node>` | 2+ kubelet `Starting` events (one per k3s start) in 24 h | tuna-os/cluster |
 | `node-condition/<node>/<type>` | Ready not True, or Memory/Disk/PID pressure | tuna-os/cluster |
 
@@ -67,6 +67,27 @@ Public repository, public issues: only namespaces in `public_namespaces` /
 is counted in the job log and never filed. Flux objects sourced from the
 private `home-cluster` repository are skipped. Log lines are redacted (tokens,
 keys, email addresses, credentials in URLs).
+
+## Disk kill-switch (ci#60 step 6)
+
+At or above `disk.killswitch_pct` (90) on the root or tuna-ci-scratch
+filesystem of a node in `disk.killswitch_nodes` (karnataka), the observer opens
+a pull request from branch `cluster-observer/disk-killswitch` that sets
+`maxRunners: 0` on every scale set in
+`infrastructure/arc-runners/runner-sets.yaml` (a text edit of the
+`maxRunners:` lines, nothing else), and squash-merges it once cluster-validate
+passes. It refuses to merge if the PR touches any other path or changes any
+other line. Flux applies the result; the observer patches nothing live and has
+no RBAC for it. It opens nothing while that PR is open, nor while every
+`maxRunners` on `main` is already 0. The `disk/...` issue says the kill-switch
+fired.
+
+**Runners are not restored automatically.** Recovery is a human or agent
+pull request that reverts the kill-switch PR, after the disk has been
+cleaned. If the disk is still at 90% the observer will fire again.
+
+Turn it off: `disk.killswitch_enabled: false`, or remove
+`disk.killswitch_pct`; the observer then behaves as an alert only.
 
 ## Permissions
 
