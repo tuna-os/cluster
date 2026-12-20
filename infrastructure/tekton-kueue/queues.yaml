@@ -41,11 +41,11 @@ spec:
             - {name: pac-repo-cluster, nominalQuota: 2}
             - {name: pac-repo-gtk-office-suite, nominalQuota: 3}
             - {name: pac-repo-hive-lite, nominalQuota: 2}
-            - {name: pac-repo-installer, nominalQuota: 1}
+            - {name: pac-repo-installer, nominalQuota: 6}   # one PR runs 6 light pipelines; 1 serialized them (2026-12-20)
             - {name: pac-repo-spindle, nominalQuota: 2}
-            - {name: pac-repo-tuna-desktop, nominalQuota: 2}
-            - {name: pac-repo-tunaos, nominalQuota: 1}
-            - {name: pac-repo-tunaos-packages, nominalQuota: 2}
+            - {name: pac-repo-tuna-desktop, nominalQuota: 3}
+            - {name: pac-repo-tunaos, nominalQuota: 4}   # 4 pipelines per PR
+            - {name: pac-repo-tunaos-packages, nominalQuota: 3}
             - {name: pac-repo-other, nominalQuota: 2}
             # PipelineRuns created by hand (agents' experiments, manual e2e).
             - {name: pac-manual, nominalQuota: 4}
