@@ -25,6 +25,7 @@ kind: Kustomization
 resources:
   - release-v0.5.0.yaml
   - queues.yaml
+  - kueue-node-policy.yaml
 components:
   - ../../components/adopt-safe
 patches:
