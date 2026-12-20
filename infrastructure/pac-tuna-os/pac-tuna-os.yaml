@@ -38,9 +38,17 @@ spec:
     # quota on it makes the API server refuse every pod that requests none,
     # and no pod or LimitRange in this namespace sets one. Add it only together
     # with a LimitRange defaultRequest, proven in a scratch namespace.
-    # Completed runs count until the janitor deletes them.
-    count/pipelineruns.tekton.dev: "200"
-    persistentvolumeclaims: "40"
+    # Completed runs count until PaC's max-keep-runs (5 per pipeline) or the
+    # janitor (48h succeeded, 7d failed/cancelled) deletes them, and at the
+    # cap PaC cannot create a run, so this repo's own required check would
+    # stall. These are runaway guards set well above the expected steady state
+    # (not measured peaks): the cluster-observer quota check (config.json,
+    # used_pct 95) opens an issue for any hard key, including these two, long
+    # before they bind. Check live counts before lowering either value.
+    count/pipelineruns.tekton.dev: "500"
+    # 10 PVCs are declared in this namespace; the rest is room for
+    # volumeClaimTemplate workspaces, which live as long as their PipelineRun.
+    persistentvolumeclaims: "100"
 ---
 apiVersion: v1
 kind: LimitRange
