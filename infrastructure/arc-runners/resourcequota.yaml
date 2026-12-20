@@ -1,0 +1,17 @@
+# Caps what all ARC runner pods (and listeners) in tuna-ci may request, so
+# raising maxRunners cannot oversubscribe karnataka (ci#60 step 6).
+# Counts every pod in tuna-ci, including the bihar and iso-gpu sets. Requests
+# at the issue's initial sizing: light lane 12 x 2c/4Gi = 24c/48Gi, plus
+# 4c/16Gi per iso-gpu runner and 50m/64Mi per listener. With bihar (2c/8Gi
+# each) and the heavy lane running at once this exceeds 26c, so the quota is
+# the effective ceiling: the owner must confirm it before maxRunners rises.
+# Reversible: drop this file from kustomization.yaml.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tuna-ci-arc-runners
+  namespace: tuna-ci
+spec:
+  hard:
+    requests.cpu: "26"
+    requests.memory: 64Gi

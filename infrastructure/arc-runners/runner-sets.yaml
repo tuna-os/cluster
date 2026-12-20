@@ -51,11 +51,11 @@ spec:
                 cpu: "4"
                 devices.kubevirt.io/tun: "1"
                 ephemeral-storage: 45Gi
-                memory: 24Gi
+                memory: 8Gi
               requests:
-                cpu: 1500m
+                cpu: "2"
                 ephemeral-storage: 20Gi
-                memory: 5Gi
+                memory: 4Gi
             securityContext:
               capabilities:
                 add:
@@ -159,11 +159,11 @@ spec:
                 cpu: "4"
                 devices.kubevirt.io/tun: "1"
                 ephemeral-storage: 45Gi
-                memory: 24Gi
+                memory: 8Gi
               requests:
-                cpu: 1500m
+                cpu: "2"
                 ephemeral-storage: 20Gi
-                memory: 5Gi
+                memory: 4Gi
             securityContext:
               capabilities:
                 add:
@@ -239,6 +239,16 @@ spec:
       namespace: arc-systems
     githubConfigSecret: tuna-ci-github
     githubConfigUrl: https://github.com/tuna-os
+    listenerTemplate:
+      spec:
+        containers:
+          - name: listener
+            resources:
+              limits:
+                memory: 256Mi
+              requests:
+                cpu: 50m
+                memory: 64Mi
     maxRunners: 4
     minRunners: 0
     runnerGroup: tuna-ci-bihar
@@ -390,7 +400,7 @@ spec:
                 devices.kubevirt.io/kvm: "1"
                 devices.kubevirt.io/tun: "1"
                 ephemeral-storage: 60Gi
-                memory: 28Gi
+                memory: 16Gi
                 tunaos.org/dri-render: "1"
               requests:
                 cpu: "4"
