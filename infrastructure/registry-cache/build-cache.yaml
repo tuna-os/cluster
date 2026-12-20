@@ -1,0 +1,109 @@
+# Build-layer cache registry (tuna-os/ci#67 item 5, issue #31): a second zot,
+# separate from the pull-through mirror in registry-cache.yaml (which is left
+# untouched).
+#
+# Design: anonymous read, authenticated push. Under build-cache/** anyone may
+# read, and only the user build-cache-push may create/update/delete. PR runs
+# get no credential, so they can read the cache but never write to it (this
+# isolates them from the push cache). Push runs mount the credential.
+#
+# Secrets a person must create in the cluster (names and keys only; never
+# commit values, this repository is public):
+#   - zot-build-cache-htpasswd in namespace registry-cache, key "htpasswd":
+#     a bcrypt htpasswd entry for the user build-cache-push.
+#   - build-cache-push, type kubernetes.io/dockerconfigjson, in the namespace
+#     that runs the push pipelines: credentials for this registry.
+# The Deployment does not mark the htpasswd Secret optional: while it is
+# missing only this new pod stays pending, zot never starts without auth.
+#
+# Create the directory first:
+#   ssh bihar sudo mkdir -p /var/lib/bihar-volumes/build-cache-zot && sudo chown 1000:1000 /var/lib/bihar-volumes/build-cache-zot
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: bihar-build-cache-zot}
+spec:
+  capacity: {storage: 200Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: registry-cache, name: zot-build-cache}
+  local: {path: /var/lib/bihar-volumes/build-cache-zot}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [bihar]}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: zot-build-cache, namespace: registry-cache}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: bihar-build-cache-zot
+  resources: {requests: {storage: 200Gi}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: zot-build-cache-config, namespace: registry-cache}
+data:
+  config.json: |
+    {
+      "distSpecVersion": "1.1.1",
+      "storage": {"rootDirectory": "/var/lib/registry", "dedupe": true, "gc": true, "gcDelay": "2h",
+                  "retention": {"policies": [{"repositories": ["**"], "deleteUntagged": true,
+                     "keepTags": [{"patterns": [".*"], "pulledWithin": "336h"}]}]}},
+      "http": {
+        "address": "0.0.0.0", "port": "5000", "compat": ["docker2s2"],
+        "auth": {"htpasswd": {"path": "/etc/zot-auth/htpasswd"}},
+        "accessControl": {
+          "repositories": {
+            "build-cache/**": {
+              "anonymousPolicy": ["read"],
+              "policies": [{"users": ["build-cache-push"], "actions": ["read", "create", "update", "delete"]}]
+            }
+          }
+        }
+      },
+      "log": {"level": "info"}
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: zot-build-cache, namespace: registry-cache}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: zot-build-cache}}
+  template:
+    metadata: {labels: {app: zot-build-cache}}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: bihar}
+      securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+      containers:
+        - name: zot
+          image: ghcr.io/project-zot/zot-linux-amd64:v2.1.24
+          args: ["serve", "/etc/zot/config.json"]
+          ports: [{containerPort: 5000}]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "2", memory: 2Gi}
+          readinessProbe: {httpGet: {path: /v2/, port: 5000}, periodSeconds: 10}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/registry}
+            - {name: config, mountPath: /etc/zot}
+            - {name: auth, mountPath: /etc/zot-auth, readOnly: true}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: zot-build-cache}
+        - name: config
+          configMap: {name: zot-build-cache-config}
+        - name: auth
+          secret: {secretName: zot-build-cache-htpasswd}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: zot-build-cache, namespace: registry-cache}
+spec:
+  type: ClusterIP
+  selector: {app: zot-build-cache}
+  ports: [{name: registry, port: 5000, targetPort: 5000}]
