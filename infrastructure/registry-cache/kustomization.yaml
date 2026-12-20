@@ -3,5 +3,6 @@ kind: Kustomization
 resources:
   - registry-cache.yaml
   - node-mirror.yaml
+  - build-cache.yaml
 components:
   - ../../components/adopt-safe
