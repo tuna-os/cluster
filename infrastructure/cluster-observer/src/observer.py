@@ -23,6 +23,7 @@ token, to tuna-os/cluster `reports/` by a squash-merged pull request.
 """
 
 import argparse
+import base64
 import datetime as dt
 import hashlib
 import json
@@ -238,6 +239,7 @@ class Observer:
         self.k, self.cfg, self.st = kube, cfg, state
         self.now = now or now_utc()
         self.findings = []
+        self.killswitch_hits = []       # (node, volume, pct) at or above disk.killswitch_pct
         self.ok = set()          # collectors that ran to completion this run
         self.errors = {}
         self.notes = []          # what we could not see, printed in the summary
@@ -923,15 +925,20 @@ class Observer:
                 pct = 100 * v.get("usedBytes", 0) / v["capacityBytes"]
                 rep.append({"node": node, "volume": kind, "used_gib": round(v.get("usedBytes", 0) / 2**30, 1),
                             "capacity_gib": round(v["capacityBytes"] / 2**30, 1), "used_pct": round(pct)})
+                ks = killswitch_on(c) and node in c.get("killswitch_nodes", []) and pct >= c["killswitch_pct"]
+                if ks:
+                    self.killswitch_hits.append((node, kind, round(pct)))
                 if pct < c["used_pct"]:
                     continue
                 self.add(Finding("disk/%s/%s" % (node, kind), "Disk %s on %s %.0f%% full" % (kind, node, pct),
                                  self.cfg["github"]["cluster_repo"],
                                  ["Node `%s` %s: %.1f GiB used of %.1f GiB (**%.0f%%**, alert threshold %s%%). Measured by the "
-                                  "kubelet (stats/summary). This is an alert only; scaling the runners to 0 at 90%% is a "
-                                  "separate change (ci#60 step 6)."
+                                  "kubelet (stats/summary).%s"
                                   % (node, "root filesystem" if kind == "root" else "tuna-ci-scratch volume",
-                                     v.get("usedBytes", 0) / 2**30, v["capacityBytes"] / 2**30, pct, c["used_pct"])],
+                                     v.get("usedBytes", 0) / 2**30, v["capacityBytes"] / 2**30, pct, c["used_pct"],
+                                     KILLSWITCH_NOTE % (c["killswitch_pct"], c["killswitch_branch"]) if ks else
+                                     " Alert only below %s%%." % c["killswitch_pct"] if killswitch_on(c) and node in c.get("killswitch_nodes", [])
+                                     else " Alert only.")],
                                  "Node `%s` %s is under %s%% used." % (node, kind, c["used_pct"])))
 
     # -- Nodes: conditions and k3s/kubelet restarts --------------------------
@@ -1103,6 +1110,13 @@ class GitHub:
         if r.get("status") != "completed":
             return "pending"
         return "success" if r.get("conclusion") == "success" else "failure"
+
+    def pr_patches(self, repo, num):
+        return {f["filename"]: f.get("patch") for f in self.get("/repos/%s/pulls/%d/files?per_page=100" % (repo, num))}
+
+    def read_file(self, repo, path, ref):
+        d = self.get("/repos/%s/contents/%s?ref=%s" % (repo, path, urllib.parse.quote(ref)))
+        return base64.b64decode(d["content"]).decode("utf-8")
 
     def pr_files(self, repo, num):
         return [f["filename"] for f in self.get("/repos/%s/pulls/%d/files?per_page=100" % (repo, num))]
@@ -1528,11 +1542,52 @@ def report_files(rc, md, js, existing_daily, now):
     return files
 
 
+KILLSWITCH_NOTE = (" **Kill-switch fired:** at or above %s%% the observer opens a pull request from `%s` that sets "
+                   "`maxRunners: 0` on every ARC scale set, and merges it once cluster-validate passes. Reverting that "
+                   "PR restores the runners; nothing restores them automatically.")
+
+
+def killswitch_on(c):
+    """disk.killswitch_enabled (default true) and disk.killswitch_pct set."""
+    return bool(c.get("killswitch_enabled", True)) and c.get("killswitch_pct") is not None
+
+
+MAXRUNNERS_RE = re.compile(r"^(\s*maxRunners:\s*)(\d+)(\s*(?:#.*)?)$")
+
+
+def zero_max_runners(text):
+    """Minimal text edit: every `maxRunners: N` line becomes `maxRunners: 0`;
+    all other bytes unchanged."""
+    out = []
+    for line in text.split("\n"):
+        m = MAXRUNNERS_RE.match(line)
+        out.append(m.group(1) + "0" + m.group(3) if m else line)
+    return "\n".join(out)
+
+
+def killswitch_guard(kc):
+    """Merge guard for the kill-switch PR: only kc['path'], and only
+    maxRunners lines changed, each to 0. `files` is {path: patch}."""
+    def ok(files):
+        if list(files) != [kc["killswitch_path"]]:
+            return False
+        changed = [l for l in (files[kc["killswitch_path"]] or "").split("\n")
+                   if l[:1] and l[0] in "+-" and not l.startswith(("+++", "---"))]
+        if not changed:
+            return False
+        for l in changed:
+            m = MAXRUNNERS_RE.match(l[1:])
+            if not m or (l[0] == "+" and m.group(2) != "0"):
+                return False
+        return True
+    return ok
+
+
 def only_reports(paths, rc):
     return bool(paths) and all(p.startswith(rc["dir"] + "/") for p in paths)
 
 
-def try_merge(gh, rc, log, quiet_pending=False):
+def try_merge(gh, rc, log, quiet_pending=False, guard=None):
     """Squash-merge the open report PR once cluster-validate passed on its
     head and it touches only reports/**. The token's owner can bypass the
     ruleset, so the check is verified here, not left to GitHub."""
@@ -1546,10 +1601,16 @@ def try_merge(gh, rc, log, quiet_pending=False):
             log("report: PR #%d check %s on %s: %s, not merging%s" % (
                 num, rc["check_name"], sha[:12], st, "; the next run retries" if st == "pending" else ""))
         return st
-    files = gh.pr_files(rc["repo"], num)
-    if not only_reports(files, rc):
-        log("report: PR #%d touches more than %s/ (%s): not merging" % (num, rc["dir"], ", ".join(files[:5])))
-        return "refused"
+    if guard:
+        patches = gh.pr_patches(rc["repo"], num)
+        if not guard(patches):
+            log("report: PR #%d is not only the allowed change (%s): not merging" % (num, ", ".join(list(patches)[:5])))
+            return "refused"
+    else:
+        files = gh.pr_files(rc["repo"], num)
+        if not only_reports(files, rc):
+            log("report: PR #%d touches more than %s/ (%s): not merging" % (num, rc["dir"], ", ".join(files[:5])))
+            return "refused"
     try:
         gh.call("PUT", "/repos/%s/pulls/%d/merge" % (rc["repo"], num),
                 {"merge_method": "squash", "sha": sha, "commit_title": "%s (#%d)" % (pr["title"], num)})
@@ -1668,6 +1729,11 @@ def main(argv=None):
         for f in public:
             print("finding  %s %s" % (f.repo, f.title))
             print("    | " + render_body(f, state.data["first_seen"].get(f.fp, iso(obs.now)), obs.now).replace("\n", "\n    | "))
+    if not dry and not a.no_github:
+        try:
+            run_killswitch(gh, cfg, obs, lambda m: print(m))
+        except Exception as e:
+            print("killswitch: %s: %s" % (type(e).__name__, e), file=sys.stderr)
     try:
         do_report(a, cfg, kube, obs, public, links, state, gh, dry)
     except Exception as e:
@@ -1677,6 +1743,41 @@ def main(argv=None):
     except Exception as e:
         print("state: could not save: %s" % e, file=sys.stderr)
     return 1 if obs.errors and not obs.ok else 0
+
+
+def run_killswitch(gh, cfg, obs, log):
+    """Disk kill-switch: when a watched filesystem is at or above
+    disk.killswitch_pct, open (once) a PR that sets maxRunners: 0 on every ARC
+    scale set, and squash-merge it once cluster-validate passes. Never
+    restores: recovery is a revert PR."""
+    c, rc = cfg.get("disk") or {}, cfg.get("report") or {}
+    if not killswitch_on(c) or not rc.get("repo"):
+        return None
+    kc = dict(rc, **{k: c[k] for k in ("killswitch_path", "killswitch_branch")})
+    kc["branch"] = c["killswitch_branch"]
+    pr = gh.open_pr(kc["repo"], kc["branch"])
+    if not pr and obs.killswitch_hits:
+        cur = gh.read_file(kc["repo"], kc["killswitch_path"], kc["base"])
+        new = zero_max_runners(cur)
+        if new == cur:
+            log("killswitch: every maxRunners on %s is already 0; no PR" % kc["base"])
+            return "unchanged"
+        hits = ", ".join("%s %s %d%%" % h for h in obs.killswitch_hits)
+        title = "🛑 arc-runners: maxRunners 0 (disk kill-switch at %s%%)" % c["killswitch_pct"]
+        sha, changed = gh.commit_files(kc["repo"], kc["base"], {kc["killswitch_path"]: new},
+                                       title + "\n\nWritten by cluster-observer; maxRunners lines only.")
+        if not changed:
+            return "unchanged"
+        gh.force_branch(kc["repo"], kc["branch"], sha)
+        body = ("Bot-written by cluster-observer. Disk at or above %s%%: %s.\n\nSets `maxRunners: 0` on every scale set in "
+                "`%s` and nothing else; squash-merged by the observer once **%s** passes.\n\n"
+                "**To restore the runners, revert this PR.** Nothing restores them automatically."
+                % (c["killswitch_pct"], hits, kc["killswitch_path"], kc["check_name"]))
+        pr = gh.call("POST", "/repos/%s/pulls" % kc["repo"], {"title": title, "head": kc["branch"], "base": kc["base"], "body": body})[0]
+        log("killswitch: opened PR #%d %s" % (pr["number"], pr["html_url"]))
+    if not pr:
+        return None
+    return try_merge(gh, kc, log, guard=killswitch_guard(kc))
 
 
 def do_report(a, cfg, kube, obs, public, links, state, gh, dry):

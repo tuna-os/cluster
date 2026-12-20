@@ -493,5 +493,125 @@ class Merge(unittest.TestCase):
         self.assertEqual(gh.calls, [])
 
 
+RS = "infrastructure/arc-runners/runner-sets.yaml"
+RUNNER_SETS = ("a:\n  maxRunners: 2\n  minRunners: 0\n  x: 'maxRunners: 9'\nb:\n    maxRunners: 4 # heavy\n"
+               "    minRunners: 0\nc:\n  maxRunners: 0\n")
+
+
+class Killswitch(unittest.TestCase):
+    GIB = 2**30
+
+    def hits(self, root, cfg=CFG):
+        fx = dict(FIXTURE)
+        fx["/api/v1/nodes/karnataka/proxy/stats/summary"] = {
+            "node": {"fs": {"capacityBytes": 100 * self.GIB, "usedBytes": root * self.GIB}}, "pods": []}
+        fx["/api/v1/persistentvolumeclaims"] = []
+        ob = o.Observer(FakeKube(fx), cfg, FakeState(), NOW)
+        ob.c_disk()
+        return ob
+
+    def test_fires_at_90_not_89(self):
+        self.assertEqual(self.hits(89).killswitch_hits, [])
+        self.assertEqual(self.hits(90).killswitch_hits, [("karnataka", "root", 90)])
+
+    def test_off_switch_and_removed_threshold(self):
+        cfg = json.loads(json.dumps(CFG))
+        cfg["disk"]["killswitch_enabled"] = False
+        self.assertEqual(self.hits(95, cfg).killswitch_hits, [])
+        cfg["disk"]["killswitch_enabled"] = True
+        del cfg["disk"]["killswitch_pct"]
+        ob = self.hits(95, cfg)
+        self.assertEqual(ob.killswitch_hits, [])
+        self.assertIn("Alert only", ob.findings[0].evidence[0])
+
+    def test_finding_says_fired(self):
+        self.assertIn("Kill-switch fired", self.hits(91).findings[0].evidence[0])
+        self.assertNotIn("Kill-switch fired", self.hits(85).findings[0].evidence[0])
+
+    def test_rewrite_only_maxrunners(self):
+        out = o.zero_max_runners(RUNNER_SETS)
+        self.assertEqual(out, RUNNER_SETS.replace("maxRunners: 2", "maxRunners: 0").replace("maxRunners: 4", "maxRunners: 0"))
+        self.assertIn("x: 'maxRunners: 9'", out)
+        self.assertEqual(o.zero_max_runners(out), out)
+
+    def test_guard(self):
+        g = o.killswitch_guard(CFG["disk"])
+        good = "@@ -1,3 +1,3 @@\n ctx\n-  maxRunners: 2\n+  maxRunners: 0\n"
+        self.assertTrue(g({RS: good}))
+        self.assertFalse(g({RS: good, "reports/latest.md": "x"}))
+        self.assertFalse(g({"clusters/x.yaml": good}))
+        self.assertFalse(g({RS: good + "-  minRunners: 0\n+  minRunners: 1\n"}))
+        self.assertFalse(g({RS: "@@\n-  maxRunners: 2\n+  maxRunners: 3\n"}))
+        self.assertFalse(g({RS: "@@\n ctx\n"}))
+
+
+class KsGitHub(FakeGitHubPR):
+    def __init__(self, pr=False, text=RUNNER_SETS, patch="@@\n-  maxRunners: 2\n+  maxRunners: 0\n", **k):
+        super().__init__(files=[RS], **k)
+        self.pr, self.text, self.patch, self.written = pr, text, patch, []
+
+    def open_pr(self, repo, branch):
+        return super().open_pr(repo, branch) if self.pr else None
+
+    def pr_patches(self, repo, num):
+        return {RS: self.patch}
+
+    def read_file(self, repo, path, ref):
+        return self.text
+
+    def commit_files(self, repo, base, files, message):
+        self.written.append(files)
+        return "sha", True
+
+    def force_branch(self, repo, branch, sha):
+        self.calls.append(("FORCE", branch))
+
+    def call(self, method, path, body=None):
+        self.calls.append((method, path))
+        if method == "POST" and path.endswith("/pulls"):
+            self.pr = True
+        return {"number": 9, "html_url": "u"}, ""
+
+
+class KsRun(unittest.TestCase):
+    def obs(self, hit=True):
+        ob = o.Observer(FakeKube(), CFG, FakeState(), NOW)
+        ob.killswitch_hits = [("karnataka", "root", 91)] if hit else []
+        return ob
+
+    def test_opens_and_merges(self):
+        gh = KsGitHub()
+        self.assertEqual(o.run_killswitch(gh, CFG, self.obs(), lambda m: None), "merged")
+        self.assertEqual(list(gh.written[0]), [RS])
+        self.assertNotIn("maxRunners: 2", gh.written[0][RS])
+        self.assertIn(("POST", "/repos/tuna-os/cluster/pulls"), gh.calls)
+
+    def test_no_hit_no_pr(self):
+        gh = KsGitHub()
+        self.assertIsNone(o.run_killswitch(gh, CFG, self.obs(False), lambda m: None))
+        self.assertEqual(gh.calls, [])
+
+    def test_no_duplicate_when_open_or_already_zero(self):
+        gh = KsGitHub(pr=True)
+        o.run_killswitch(gh, CFG, self.obs(), lambda m: None)
+        self.assertEqual(gh.written, [])
+        self.assertNotIn(("POST", "/repos/tuna-os/cluster/pulls"), gh.calls)
+        gh = KsGitHub(text=o.zero_max_runners(RUNNER_SETS))
+        self.assertEqual(o.run_killswitch(gh, CFG, self.obs(), lambda m: None), "unchanged")
+        self.assertEqual(gh.calls, [])
+
+    def test_refuses_other_line_changes(self):
+        gh = KsGitHub(pr=True, patch="@@\n-  minRunners: 0\n+  minRunners: 1\n")
+        self.assertEqual(o.run_killswitch(gh, CFG, self.obs(False), lambda m: None), "refused")
+        self.assertNotIn("PUT", [c[0] for c in gh.calls])
+
+    def test_disabled_does_nothing(self):
+        cfg = json.loads(json.dumps(CFG))
+        cfg["disk"]["killswitch_enabled"] = False
+        gh = KsGitHub(pr=True)
+        self.assertIsNone(o.run_killswitch(gh, cfg, self.obs(), lambda m: None))
+        self.assertEqual(gh.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -115,7 +115,14 @@
   },
   "disk": {
     "used_pct": 80,
-    "scratch_storage_class": "tuna-ci-scratch"
+    "scratch_storage_class": "tuna-ci-scratch",
+    "killswitch_enabled": true,
+    "killswitch_pct": 90,
+    "killswitch_nodes": [
+      "karnataka"
+    ],
+    "killswitch_branch": "cluster-observer/disk-killswitch",
+    "killswitch_path": "infrastructure/arc-runners/runner-sets.yaml"
   },
   "report": {
     "enabled": true,
