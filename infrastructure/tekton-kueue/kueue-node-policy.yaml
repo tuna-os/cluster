@@ -1,0 +1,34 @@
+# Kueue picks the node; this puts the pod there. tekton-kueue's controller
+# (patched, flavor-node-selector.patch) labels an admitted PipelineRun
+# tunaos.org/kueue-node=<the admitted ResourceFlavor's hostname>, Tekton
+# copies the label to its TaskRun pods, and this policy turns it into the
+# pod's nodeSelector. A pod without the label is untouched. Tekton forbids
+# changing a PipelineRun's spec once created, so the node cannot be set there.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata: {name: tunaos-kueue-node}
+spec:
+  matchConstraints:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: pac-tuna-os}}
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}
+  matchConditions:
+    - name: has-kueue-node
+      expression: "has(object.metadata.labels) && 'tunaos.org/kueue-node' in object.metadata.labels"
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  mutations:
+    # nodeSelector is an atomic map, so JSONPatch: add the one key, or the
+    # whole map when the pod has none.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          has(object.spec.nodeSelector) ?
+          [JSONPatch{op: "add", path: "/spec/nodeSelector/kubernetes.io~1hostname", value: object.metadata.labels["tunaos.org/kueue-node"]}] :
+          [JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"kubernetes.io/hostname": object.metadata.labels["tunaos.org/kueue-node"]}}]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata: {name: tunaos-kueue-node}
+spec:
+  policyName: tunaos-kueue-node
