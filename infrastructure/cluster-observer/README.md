@@ -32,6 +32,7 @@ the next run reads them (the ConfigMap is mounted, no rebuild).
 | `restarts/<ns>/<workload>/<container>` | > 5 restarts in about an hour (kube-system excluded) | as above |
 | `flux/<kind>/<ns>/<name>` | a Kustomization, HelmRelease or source not Ready for 15 min (suspended ones skipped) | tuna-os/cluster |
 | `pvc/<ns>/<name>` | a PVC >= 85% full, bytes or inodes (kubelet stats/summary) | tuna-os/cluster |
+| `disk/<node>/<root\|tuna-ci-scratch>` | the node root filesystem (kubelet `node.fs`) or the tuna-ci-scratch volume >= 80% used (`disk.used_pct`). The scratch figure is the filesystem behind PVCs of storage class `tuna-ci-scratch`, so it is only measured on a node while such a PVC is mounted there. Alert only: the 90% scale-to-0 kill-switch is a separate change | tuna-os/cluster |
 | `node-restart/<node>` | 2+ kubelet `Starting` events (one per k3s start) in 24 h | tuna-os/cluster |
 | `node-condition/<node>/<type>` | Ready not True, or Memory/Disk/PID pressure | tuna-os/cluster |
 
@@ -40,7 +41,7 @@ Workloads are named by their owner (`deployment/dex`,
 pod churn.
 
 Not visible from a pod, so not checked: the host journal (why k3s
-restarted), host disk outside PVCs, containerd's image store.
+restarted), host disk beyond the root filesystem and the scratch volume, containerd's image store.
 
 ## Issues
 

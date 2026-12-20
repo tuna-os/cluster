@@ -893,6 +893,47 @@ class Observer:
                                                                      v["capacityBytes"] / 2**30, pct, ipct, c["used_pct"])],
                              "PVC `%s/%s` is under %s%% used (bytes and inodes)." % (ns, pvc, c["used_pct"]), ns))
 
+    # -- Node disk: root filesystem and the tuna-ci-scratch volume ------------
+    def c_disk(self):
+        """Read-only. Root: node.fs of the kubelet stats/summary. Scratch: the
+        filesystem behind PVCs of the scratch storage class (local-path, one
+        directory on the scratch mount, so a volume reports the mount's usage);
+        it is only measurable on a node while such a PVC is mounted there."""
+        c = self.cfg["disk"]
+        scratch = {(p["metadata"]["namespace"], p["metadata"]["name"]) for p in self.k.items("/api/v1/persistentvolumeclaims")
+                   if (p.get("spec") or {}).get("storageClassName") == c["scratch_storage_class"]}
+        rep = self.m.setdefault("disk", [])
+        for n in self.k.items("/api/v1/nodes"):
+            node = n["metadata"]["name"]
+            try:
+                d = self.k.get("/api/v1/nodes/%s/proxy/stats/summary" % node)
+            except Exception as e:
+                self.notes.append("disk: kubelet stats on %s unavailable (%s)" % (node, short(e, 120)))
+                continue
+            fs = (d.get("node") or {}).get("fs") or {}
+            vols = [v for p in d.get("pods", []) or [] for v in p.get("volume", []) or []
+                    if v.get("capacityBytes") and (v.get("pvcRef") or {}).get("namespace") is not None
+                    and (v["pvcRef"]["namespace"], v["pvcRef"]["name"]) in scratch]
+            usage = {}
+            if fs.get("capacityBytes"):
+                usage["root"] = fs
+            if vols:
+                usage["tuna-ci-scratch"] = max(vols, key=lambda v: v.get("usedBytes", 0) / v["capacityBytes"])
+            for kind, v in sorted(usage.items()):
+                pct = 100 * v.get("usedBytes", 0) / v["capacityBytes"]
+                rep.append({"node": node, "volume": kind, "used_gib": round(v.get("usedBytes", 0) / 2**30, 1),
+                            "capacity_gib": round(v["capacityBytes"] / 2**30, 1), "used_pct": round(pct)})
+                if pct < c["used_pct"]:
+                    continue
+                self.add(Finding("disk/%s/%s" % (node, kind), "Disk %s on %s %.0f%% full" % (kind, node, pct),
+                                 self.cfg["github"]["cluster_repo"],
+                                 ["Node `%s` %s: %.1f GiB used of %.1f GiB (**%.0f%%**, alert threshold %s%%). Measured by the "
+                                  "kubelet (stats/summary). This is an alert only; scaling the runners to 0 at 90%% is a "
+                                  "separate change (ci#60 step 6)."
+                                  % (node, "root filesystem" if kind == "root" else "tuna-ci-scratch volume",
+                                     v.get("usedBytes", 0) / 2**30, v["capacityBytes"] / 2**30, pct, c["used_pct"])],
+                                 "Node `%s` %s is under %s%% used." % (node, kind, c["used_pct"])))
+
     # -- Nodes: conditions and k3s/kubelet restarts --------------------------
     def c_nodes(self):
         c = self.cfg["nodes"]
@@ -941,7 +982,7 @@ class Observer:
                 del starts[k]
 
 
-COLLECTORS = ["pac-queue", "pac-pending", "node-cpu", "quota", "pac-red", "pods", "flux", "pvc", "nodes"]
+COLLECTORS = ["pac-queue", "pac-pending", "node-cpu", "quota", "pac-red", "pods", "flux", "pvc", "disk", "nodes"]
 # fingerprint prefix -> the collector that emits it (a clear streak only
 # advances when that collector ran cleanly)
 FP_COLLECTOR = {"pac-push-red": "pac-red", "pod-stuck": "pods", "oom": "pods", "restarts": "pods",
@@ -1077,7 +1118,7 @@ LABEL_META = {
 # Which findings get an issue first when max_new_issues_per_run is reached:
 # broken checks and stuck workloads before capacity, capacity before trends.
 PRIORITY = ["pac-red", "pac-push-red", "node-condition", "flux", "pod-stuck", "oom", "restarts",
-            "quota", "pac-queue", "pac-pending", "pvc", "node-restart", "node-cpu"]
+            "quota", "pac-queue", "pac-pending", "disk", "pvc", "node-restart", "node-cpu"]
 
 
 def priority(fp):
@@ -1221,7 +1262,7 @@ SECTION_TITLES = {
 # fingerprint prefix -> report section (the anchor an issue links to)
 SECTIONS = {"pac-queue": "pac-queue", "pac-pending": "pending-pods", "node-cpu": "nodes", "quota": "quota",
             "pac-red": "pac-runs", "pac-push-red": "pac-runs", "pod-stuck": "pods", "oom": "pods", "restarts": "pods",
-            "flux": "flux", "pvc": "pvcs", "node-restart": "k3s-restarts", "node-condition": "nodes"}
+            "flux": "flux", "pvc": "pvcs", "disk": "nodes", "node-restart": "k3s-restarts", "node-condition": "nodes"}
 SYSTEM_NAMESPACES = {"default", "kube-system", "kube-public", "kube-node-lease"}
 
 

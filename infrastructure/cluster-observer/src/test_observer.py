@@ -246,8 +246,54 @@ FIXTURE = {
     "/api/v1/nodes/karnataka/proxy/stats/summary": {"pods": [{"volume": [_vol("pac-tuna-os", "cache", 90 * 2**30),
                                                                           _vol(PRIVATE, "life-db", 99 * 2**30)]}]},
     "/api/v1/nodes/bihar/proxy/stats/summary": {"pods": []},
+    "/api/v1/persistentvolumeclaims": [],
     "/api/v1/events": [],
 }
+
+
+class Disk(unittest.TestCase):
+    GIB = 2**30
+
+    def run_disk(self, root_used, scratch_used=None, cfg=CFG):
+        fx = dict(FIXTURE)
+        vols = [_vol("tuna-ci", "runner-0", (scratch_used or 0) * self.GIB)] if scratch_used is not None else []
+        fx["/api/v1/nodes/karnataka/proxy/stats/summary"] = {
+            "node": {"fs": {"capacityBytes": 100 * self.GIB, "usedBytes": root_used * self.GIB}},
+            "pods": [{"volume": vols}]}
+        fx["/api/v1/persistentvolumeclaims"] = [
+            {"metadata": {"namespace": "tuna-ci", "name": "runner-0"}, "spec": {"storageClassName": "tuna-ci-scratch"}}]
+        ob = o.Observer(FakeKube(fx), cfg, FakeState(), NOW)
+        ob.c_disk()
+        return {f.fp: f for f in ob.findings}
+
+    def test_below_threshold_is_quiet(self):
+        self.assertEqual(self.run_disk(79, 79), {})
+
+    def test_root_and_scratch_fire_at_80(self):
+        fs = self.run_disk(80, 95)
+        self.assertEqual(set(fs), {"disk/karnataka/root", "disk/karnataka/tuna-ci-scratch"})
+        self.assertEqual(o.collector_of("disk/karnataka/root"), "disk")
+
+    def test_only_scratch(self):
+        self.assertEqual(set(self.run_disk(10, 85)), {"disk/karnataka/tuna-ci-scratch"})
+
+    def test_other_pvc_not_counted_as_scratch(self):
+        fx = dict(FIXTURE)
+        fx["/api/v1/nodes/karnataka/proxy/stats/summary"] = {"pods": [{"volume": [_vol("tuna-ci", "x", 99 * self.GIB)]}]}
+        fx["/api/v1/persistentvolumeclaims"] = [
+            {"metadata": {"namespace": "tuna-ci", "name": "x"}, "spec": {"storageClassName": "local-path"}}]
+        ob = o.Observer(FakeKube(fx), CFG, FakeState(), NOW)
+        ob.c_disk()
+        self.assertEqual(ob.findings, [])
+
+    def test_threshold_from_config_and_reversible(self):
+        cfg = json.loads(json.dumps(CFG))
+        cfg["disk"]["used_pct"] = 90
+        self.assertEqual(self.run_disk(85, 85, cfg), {})
+        cfg["collectors"] = [c for c in cfg["collectors"] if c != "disk"]
+        ob = o.Observer(FakeKube(), cfg, FakeState(), NOW)
+        ob.run()
+        self.assertNotIn("disk", ob.ok)
 
 
 class FakeKube:
