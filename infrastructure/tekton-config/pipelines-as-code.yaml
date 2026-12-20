@@ -13,3 +13,5 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 data:
   default-max-keep-runs: "5"
+  # 3 lines never showed a cause; agents read this snippet from the GitHub check (2026-12-20)
+  error-log-snippet-number-of-lines: "40"
