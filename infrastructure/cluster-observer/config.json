@@ -9,6 +9,7 @@
     "pods",
     "flux",
     "pvc",
+    "disk",
     "nodes"
   ],
   "github": {
@@ -111,6 +112,10 @@
   },
   "pvc": {
     "used_pct": 85
+  },
+  "disk": {
+    "used_pct": 80,
+    "scratch_storage_class": "tuna-ci-scratch"
   },
   "report": {
     "enabled": true,
