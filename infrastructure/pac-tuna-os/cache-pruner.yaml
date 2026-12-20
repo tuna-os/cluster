@@ -1,0 +1,145 @@
+# Size caps for the PaC cache volumes on karnataka's /var/lib/k3s-fast
+# (tuna-os/cluster#38). The static local PVs have no quota, and /var is shared
+# with the container layers. Once an hour this job, per volume listed in
+# pac-cache-caps:
+#   1. skips the volume while any pod in pac-tuna-os that is not finished
+#      mounts it (a run may hold files open; nothing is deleted under it),
+#   2. deletes files under cargo target directories (any directory named
+#      target*) not accessed or modified for MAX_AGE_DAYS,
+#   3. if the volume is still over its cap, deletes the oldest target files
+#      (by atime) until it is under.
+# It only ever deletes inside target*/ directories, and never inside a path
+# that holds a git mirror, rustup toolchains, CARGO_HOME or a registry, nor
+# lock files. Disposable data: a pruned file is one recompile (sccache).
+# Add a volume: mount it below at /caches/<pvc name> and give it a cap here.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: pac-cache-caps, namespace: pac-tuna-os}
+data:
+  max-age-days: "7"
+  # <pvc name>: cap in GiB, one per line.
+  caps: |
+    gtk-office-suite-cache 40
+    tuna-desktop-cache 40
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: pac-cache-pruner, namespace: pac-tuna-os}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: pac-cache-pruner, namespace: pac-tuna-os}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: pac-cache-pruner, namespace: pac-tuna-os}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: pac-cache-pruner}
+subjects:
+  - {kind: ServiceAccount, name: pac-cache-pruner, namespace: pac-tuna-os}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: pac-cache-pruner, namespace: pac-tuna-os}
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 3000
+      ttlSecondsAfterFinished: 86400
+      template:
+        spec:
+          serviceAccountName: pac-cache-pruner
+          restartPolicy: Never
+          # Both volumes are local PVs on karnataka; the scheduler follows them.
+          securityContext:
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: pruner
+              # alpine/k8s 1.36.5: kubectl and busybox sh/find/stat/du.
+              image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {cpu: "1", memory: 512Mi}
+              # Root with only the capabilities to delete files owned by the
+              # build pods' users.
+              securityContext:
+                runAsUser: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL], add: [DAC_OVERRIDE, FOWNER]}
+              volumeMounts:
+                - {name: caps, mountPath: /config, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+                - {name: gtk-office-suite-cache, mountPath: /caches/gtk-office-suite-cache}
+                - {name: tuna-desktop-cache, mountPath: /caches/tuna-desktop-cache}
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  max_age=$(cat /config/max-age-days)
+                  list=/tmp/files
+                  # A path is protected if it is, or is inside, one of these.
+                  protected() {
+                    case "$1" in
+                      */.git/*|*/mirror*|*/mirrors/*|*/rustup*|*/.rustup/*|*/.cargo/*|*/cargo-home*|*/registry/*|*/toolchains/*|*lock*) return 0 ;;
+                    esac
+                    return 1
+                  }
+                  used_kb() { du -sk "$1" | cut -f1; }
+                  # Every deletable file, as "atime size path".
+                  scan() {
+                    find "$1" -xdev -type d -name 'target*' -prune -print 2>/dev/null |
+                    while read -r d; do
+                      protected "$d/" && continue
+                      find "$d" -type f ! -name '*lock*' -exec stat -c '%X %s %n' {} + 2>/dev/null
+                    done
+                  }
+                  while read -r pvc cap; do
+                    [ -n "$pvc" ] || continue
+                    root=/caches/$pvc
+                    [ -d "$root" ] || { echo "$pvc: not mounted, skipped"; continue; }
+                    # $HOSTNAME is this pod, which mounts the claim too.
+                    busy=$(kubectl get pods -n pac-tuna-os -o jsonpath='{range .items[?(@.status.phase!="Succeeded")]}{.status.phase}{" "}{.metadata.name}{" "}{.spec.volumes[*].persistentVolumeClaim.claimName}{"\n"}{end}' |
+                      awk -v p="$pvc" -v me="$HOSTNAME" '$1!="Failed" && $1!="Succeeded" && $1!="Unknown" && $2!=me { for (i=3;i<=NF;i++) if ($i==p) print $2 }' | tr '\n' ' ')
+                    if [ -n "$busy" ]; then echo "$pvc: in use by $busy, skipped"; continue; fi
+                    cap_kb=$((cap * 1024 * 1024))
+                    echo "$pvc: $(used_kb "$root") KiB used, cap $cap GiB, max age $max_age d"
+                    scan "$root" | sort -n > "$list"
+                    cutoff=$(( $(date +%s) - max_age * 86400 ))
+                    # 1. not used in max_age days
+                    while read -r at sz path; do
+                      [ "$at" -lt "$cutoff" ] || break
+                      rm -f -- "$path"
+                    done < "$list"
+                    now_kb=$(used_kb "$root")
+                    echo "$pvc: $now_kb KiB after age prune"
+                    # 2. oldest first until under the cap
+                    if [ "$now_kb" -gt "$cap_kb" ]; then
+                      while read -r at sz path; do
+                        [ -e "$path" ] || continue
+                        rm -f -- "$path"
+                        now_kb=$((now_kb - (sz + 1023) / 1024))
+                        [ "$now_kb" -gt "$cap_kb" ] || break
+                      done < "$list"
+                      echo "$pvc: $(used_kb "$root") KiB after cap prune"
+                    fi
+                  done < /config/caps
+          volumes:
+            - name: caps
+              configMap:
+                name: pac-cache-caps
+                items: [{key: max-age-days, path: max-age-days}, {key: caps, path: caps}]
+            - {name: tmp, emptyDir: {}}
+            - name: gtk-office-suite-cache
+              persistentVolumeClaim: {claimName: gtk-office-suite-cache}
+            - name: tuna-desktop-cache
+              persistentVolumeClaim: {claimName: tuna-desktop-cache}
