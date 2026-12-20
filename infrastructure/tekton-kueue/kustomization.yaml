@@ -18,7 +18,8 @@
 # Tekton Pipelines' v1 API; the cluster runs Tekton v1.6.0.
 #
 # Changes from upstream, below: the webhook only sees opted-in namespaces,
-# and config.yaml (queue name, priorities, per-repository limits).
+# config.yaml (queue name, priorities, per-repository limits), and the
+# controller's memory.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -40,3 +41,14 @@ patches:
     patch: |-
       - op: remove
         path: /metadata/namespace
+  # Upstream's 128Mi limit OOM-kills the controller at startup once a few
+  # hundred PipelineRuns exist (168Mi measured, 2026-12-20): it crash-looped
+  # 15 times and created no Workload from 17:37 to 18:47, so every PaC run
+  # stayed PipelineRunPending.
+  - target: {kind: Deployment, name: tekton-kueue-controller-manager}
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: {cpu: 50m, memory: 256Mi}
+          limits: {cpu: "1", memory: 1Gi}
