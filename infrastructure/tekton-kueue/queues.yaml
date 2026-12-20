@@ -33,7 +33,6 @@ spec:
         - pac-repo-tunaos
         - pac-repo-tunaos-packages
         - pac-repo-other
-        - konflux-utah-packages
         - pac-manual
       flavors:
         - name: default-flavor
@@ -49,9 +48,6 @@ spec:
             - {name: pac-repo-tunaos-packages, nominalQuota: 3}
             - {name: pac-repo-other, nominalQuota: 2}
             # PipelineRuns created by hand (agents' experiments, manual e2e).
-            # Konflux utah-packages builds (default-tenant): at most 2 at once, so a
-            # 400-package wave cannot fill bihar ahead of PaC checks (2026-12-20).
-            - {name: konflux-utah-packages, nominalQuota: 2}
             - {name: pac-manual, nominalQuota: 4}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
@@ -73,9 +69,26 @@ metadata: {name: tuna-pull-request}
 value: 100
 description: Pull-request, comment and hand-made runs
 ---
-# default-tenant needs its own LocalQueue, or its admitted runs wait forever.
+# Konflux builds (default-tenant, utah-packages waves of ~400 runs) get their
+# own ClusterQueue: sharing "pipelines" starved PaC checks, because Kueue takes
+# one head per ClusterQueue per cycle and the utah backlog kept requeueing
+# ahead of them (16 PaC workloads never evaluated, 2026-12-20).
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata: {name: konflux}
+spec:
+  namespaceSelector: {}
+  queueingStrategy: BestEffortFIFO
+  resourceGroups:
+    - coveredResources: [tekton.dev/pipelineruns, konflux-utah-packages]
+      flavors:
+        - name: default-flavor
+          resources:
+            - {name: tekton.dev/pipelineruns, nominalQuota: 4}
+            - {name: konflux-utah-packages, nominalQuota: 2}
+---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
 metadata: {name: pipelines-queue, namespace: default-tenant}
 spec:
-  clusterQueue: pipelines
+  clusterQueue: konflux
