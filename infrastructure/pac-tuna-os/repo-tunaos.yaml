@@ -13,20 +13,43 @@ spec:
     pipelinerun_provenance: default_branch
 
 ---
-# Download caches shared by the tunaOS pipelines (pip, apt, dnf, npm, cargo
-# registry, pinned lint binaries). Disposable: deleting it costs one cold run.
+# Download caches shared by the tunaOS required checks (pip, apt, dnf, npm,
+# go, pinned lint binaries; mounted by tunaos-lint, tunaos-unit-tests,
+# tunaos-gnome-setup and tunaos-primary-config). RWO is per node, so every
+# run lands on karnataka with it. Disposable: deleting it costs one cold run.
+#
+# Static local PV on karnataka's NVMe (/var/lib/k3s-fast), not local-path:
+# local-path puts volumes on /var/lib/tuna-ci-scratch, a QLC SSD on karnataka
+# that thrashes under writes (dpkg unpacking in the unit-test pod sat in IO
+# wait for minutes there). Moved off bihar (2026-12-20): the utah-packages PR
+# wave holds bihar at ~97% CPU requested, so every required check pended
+# with "Insufficient cpu" / "didn't match PersistentVolume's node affinity".
+# karnataka's root NVMe no longer carries etcd (own NVMe since 16:00Z). 1.7G
+# in use when moved; apt, pip and yq were copied, dnf/go/npm/lint-tools left
+# to refill (the copy off loaded bihar ran at ~0.5 MB/s).
+# Create the directory first: ssh karnataka sudo mkdir -p /var/lib/k3s-fast/pac-tunaos-ci-cache
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: karnataka-fast-pac-tunaos-ci-cache}
+spec:
+  capacity: {storage: 20Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: pac-tuna-os, name: tunaos-ci-cache}
+  local: {path: /var/lib/k3s-fast/pac-tunaos-ci-cache}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [karnataka]}]
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata:
-  name: tunaos-ci-cache
-  namespace: pac-tuna-os
-  # local-path: provision on bihar (big disk, idle IO). A cache PVC pins
-  # every pod that mounts it to its node; on karnataka, dpkg unpacking in
-  # the unit-test pod sat in IO wait for minutes.
-  annotations: {volume.kubernetes.io/selected-node: bihar}
+metadata: {name: tunaos-ci-cache, namespace: pac-tuna-os}
 spec:
   accessModes: [ReadWriteOnce]
-  storageClassName: local-path
+  storageClassName: ""
+  volumeName: karnataka-fast-pac-tunaos-ci-cache
   resources: {requests: {storage: 20Gi}}
 
 ---
