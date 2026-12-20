@@ -3,14 +3,25 @@
 # with the container layers. Once an hour this job, per volume listed in
 # pac-cache-caps:
 #   1. skips the volume while any pod in pac-tuna-os that is not finished
-#      mounts it (a run may hold files open; nothing is deleted under it),
-#   2. deletes files under cargo target directories (any directory named
-#      target*) not accessed or modified for MAX_AGE_DAYS,
-#   3. if the volume is still over its cap, deletes the oldest target files
-#      (by atime) until it is under.
-# It only ever deletes inside target*/ directories, and never inside a path
-# that holds a git mirror, rustup toolchains, CARGO_HOME or a registry, nor
-# lock files. Disposable data: a pruned file is one recompile (sccache).
+#      mounts it (cheap pre-filter, re-checked before every slot),
+#   2. finds the cargo target directories: directories holding a CACHEDIR.TAG
+#      or .rustc_info.json (cargo writes both in a real target directory), the
+#      deepest such directory when they nest. It never looks under CARGO_HOME,
+#      .cargo, registry or git/checkouts, and a deny-list (git mirror, rustup
+#      toolchains, CARGO_HOME, registry, lock files) is a second guard. Other
+#      directories named target*, such as targets/ or target-spec/, are not
+#      touched.
+#   3. prunes each target directory only while holding flock -n on the CI's
+#      lock files, the *lock* files next to it (the CI flocks each target slot
+#      for the whole run). A held lock skips the slot. If a slot has no lock
+#      file, the pod check is repeated every 200 deletions and the volume is
+#      abandoned the moment it turns busy. Before each rm the file is
+#      stat'ed again and kept if it was touched since the cutoff (age pass) or
+#      since the scan (cap pass).
+#   4. deletes files not accessed or modified for MAX_AGE_DAYS, then, if the
+#      volume is still over its cap, the oldest files (by atime) of each slot
+#      until it is under.
+# Disposable data: a pruned file is one recompile (sccache).
 # Add a volume: mount it below at /caches/<pvc name> and give it a cap here.
 apiVersion: v1
 kind: ConfigMap
@@ -87,53 +98,121 @@ spec:
                   set -eu
                   max_age=$(cat /config/max-age-days)
                   list=/tmp/files
+                  slots=/tmp/slots
                   # A path is protected if it is, or is inside, one of these.
                   protected() {
                     case "$1" in
-                      */.git/*|*/mirror*|*/rustup*|*/.rustup/*|*/.cargo/*|*/cargo-home*|*/registry/*|*/toolchains/*|*lock*) return 0 ;;
+                      */.git/*|*/mirror*|*/rustup*|*/.rustup/*|*/.cargo/*|*/cargo-home*|*/registry/*|*/git/checkouts/*|*/git/db/*|*/toolchains/*|*lock*) return 0 ;;
                     esac
                     return 1
                   }
                   used_kb() { du -sk "$1" | cut -f1; }
-                  # Every deletable file, as "atime size path".
-                  scan() {
-                    find "$1" -xdev -type d -name 'target*' -prune -print 2>/dev/null |
-                    while read -r d; do
-                      protected "$d/" && continue
-                      find "$d" -type f ! -name '*lock*' -exec stat -c '%X %s %n' {} + 2>/dev/null
-                    done
+                  # Pods that mount $1 and may be running. $HOSTNAME is this
+                  # pod, which mounts the claim too. Fail closed: if the pods
+                  # cannot be listed, delete nothing. Unknown (node out of
+                  # contact) may still be running: busy.
+                  busy_pods() {
+                    pods=$(kubectl get pods -n pac-tuna-os -o jsonpath='{range .items[?(@.status.phase!="Succeeded")]}{.status.phase}{" "}{.metadata.name}{" "}{.spec.volumes[*].persistentVolumeClaim.claimName}{"\n"}{end}' </dev/null) ||
+                      { echo "$1: cannot list pods, nothing deleted" >&2; exit 1; }
+                    printf '%s\n' "$pods" |
+                      awk -v p="$1" -v me="$HOSTNAME" '$1!="Failed" && $1!="Succeeded" && $2!=me { for (i=3;i<=NF;i++) if ($i==p) print $2 }' | tr '\n' ' '
+                  }
+                  # Cargo target directories under $1, deepest only.
+                  find_slots() {
+                    find "$1" -xdev \( -name .cargo -o -name registry -o -name checkouts -o -name .git \) -prune -o \
+                      -type f \( -name CACHEDIR.TAG -o -name .rustc_info.json \) -print 2>/dev/null |
+                    while read -r f; do dirname "$f"; done | sort -u |
+                    awk '{ d[NR]=$0 } END { for (i=1;i<=NR;i++) { keep=1; for (j=1;j<=NR;j++) if (j!=i && index(d[j], d[i] "/")==1) keep=0; if (keep) print d[i] } }' |
+                    while read -r d; do protected "$d/" || echo "$d"; done
+                  }
+                  # The CI's lock files for a slot: *lock* next to it.
+                  lock_files() {
+                    find "$(dirname "$1")" -maxdepth 1 -type f -name '*lock*' ! -name Cargo.lock 2>/dev/null
+                  }
+                  # Run $run_cmd while holding flock -n on every given file.
+                  # Exit 75 if one is held.
+                  hold() {
+                    if [ $# -eq 0 ]; then ( $run_cmd ); return; fi
+                    _f=$1; shift
+                    ( flock -n 9 || exit 75; hold "$@" ) 9< "$_f"
+                  }
+                  # rm "$3" unless it was touched since $2 ($1: age or cap).
+                  rm_checked() {
+                    set -- "$1" "$2" "$3" $(stat -c '%X %Y' "$3" 2>/dev/null || echo "0 0")
+                    if [ "$1" = age ]; then
+                      [ "$4" -lt "$2" ] && [ "$5" -lt "$2" ] || return 0
+                    else
+                      [ "$4" -le "$2" ] && [ "$5" -le "$2" ] || return 0
+                    fi
+                    rm -f -- "$3"
+                  }
+                  # One pass over slot $slot_dir; $mode is age or cap.
+                  prune_slot() {
+                    scan_ts=$(date +%s)
+                    find "$slot_dir" -xdev -type f ! -name '*lock*' -exec stat -c '%X %s %n' {} + 2>/dev/null | sort -n > "$list"
+                    n=0
+                    if [ "$mode" = age ]; then
+                      while read -r at sz path; do
+                        [ "$at" -lt "$cutoff" ] || break
+                        rm_checked age "$cutoff" "$path"
+                        n=$((n + 1))
+                        if [ "$have_lock" = 0 ] && [ $((n % 200)) = 0 ] && [ -n "$(busy_pods "$pvc")" ]; then exit 3; fi
+                      done < "$list"
+                    else
+                      now_kb=$(used_kb "$root")
+                      while [ "$now_kb" -gt "$cap_kb" ] && read -r at sz path; do
+                        [ -e "$path" ] || continue
+                        rm_checked cap "$scan_ts" "$path"
+                        now_kb=$((now_kb - (sz + 1023) / 1024))
+                        n=$((n + 1))
+                        if [ "$have_lock" = 0 ] && [ $((n % 200)) = 0 ] && [ -n "$(busy_pods "$pvc")" ]; then exit 3; fi
+                      done < "$list"
+                    fi
+                  }
+                  # Prune every slot of the volume in $mode. Returns 3 if the
+                  # volume turned busy.
+                  prune_all() {
+                    while read -r slot_dir; do
+                      busy=$(busy_pods "$pvc")
+                      if [ -n "$busy" ]; then echo "$pvc: in use by $busy, stopped"; return 3; fi
+                      if [ "$mode" = cap ] && [ "$(used_kb "$root")" -le "$cap_kb" ]; then return 0; fi
+                      locks=$(lock_files "$slot_dir")
+                      have_lock=0; [ -z "$locks" ] || have_lock=1
+                      nl=$(printf '\n_'); set -f; IFS=${nl%_}
+                      # shellcheck disable=SC2086
+                      set -- $locks
+                      unset IFS; set +f
+                      run_cmd=prune_slot hrc=0
+                      hold "$@" || hrc=$?
+                      case $hrc in
+                        0) ;;
+                        75) echo "$pvc: $slot_dir locked by a run, skipped" ;;
+                        3) echo "$pvc: in use, stopped"; return 3 ;;
+                        *) return "$hrc" ;;
+                      esac
+                    done < "$slots"
                   }
                   while read -r pvc cap; do
                     [ -n "$pvc" ] || continue
                     root=/caches/$pvc
                     [ -d "$root" ] || { echo "$pvc: not mounted, skipped"; continue; }
-                    # $HOSTNAME is this pod, which mounts the claim too.
-                    # Fail closed: if the pods cannot be listed, delete nothing.
-                    pods=$(kubectl get pods -n pac-tuna-os -o jsonpath='{range .items[?(@.status.phase!="Succeeded")]}{.status.phase}{" "}{.metadata.name}{" "}{.spec.volumes[*].persistentVolumeClaim.claimName}{"\n"}{end}') ||
-                      { echo "$pvc: cannot list pods, nothing deleted" >&2; exit 1; }
-                    # Unknown (node out of contact) may still be running: busy.
-                    busy=$(printf '%s\n' "$pods" |
-                      awk -v p="$pvc" -v me="$HOSTNAME" '$1!="Failed" && $1!="Succeeded" && $2!=me { for (i=3;i<=NF;i++) if ($i==p) print $2 }' | tr '\n' ' ')
+                    busy=$(busy_pods "$pvc")
                     if [ -n "$busy" ]; then echo "$pvc: in use by $busy, skipped"; continue; fi
                     cap_kb=$((cap * 1024 * 1024))
                     echo "$pvc: $(used_kb "$root") KiB used, cap $cap GiB, max age $max_age d"
-                    scan "$root" | sort -n > "$list"
+                    find_slots "$root" > "$slots"
                     cutoff=$(( $(date +%s) - max_age * 86400 ))
                     # 1. not used in max_age days
-                    while read -r at sz path; do
-                      [ "$at" -lt "$cutoff" ] || break
-                      rm -f -- "$path"
-                    done < "$list"
-                    now_kb=$(used_kb "$root")
-                    echo "$pvc: $now_kb KiB after age prune"
+                    mode=age rc=0
+                    prune_all || rc=$?
+                    [ "$rc" = 0 ] || [ "$rc" = 3 ] || exit "$rc"
+                    [ "$rc" = 3 ] && continue
+                    echo "$pvc: $(used_kb "$root") KiB after age prune"
                     # 2. oldest first until under the cap
-                    if [ "$now_kb" -gt "$cap_kb" ]; then
-                      while read -r at sz path; do
-                        [ -e "$path" ] || continue
-                        rm -f -- "$path"
-                        now_kb=$((now_kb - (sz + 1023) / 1024))
-                        [ "$now_kb" -gt "$cap_kb" ] || break
-                      done < "$list"
+                    if [ "$(used_kb "$root")" -gt "$cap_kb" ]; then
+                      mode=cap rc=0
+                      prune_all || rc=$?
+                      [ "$rc" = 0 ] || [ "$rc" = 3 ] || exit "$rc"
                       echo "$pvc: $(used_kb "$root") KiB after cap prune"
                     fi
                   done < /config/caps

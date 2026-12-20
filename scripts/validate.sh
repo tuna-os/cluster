@@ -6,6 +6,7 @@
 #   scripts/validate.sh render     kustomize build every directory, check layer wiring
 #   scripts/validate.sh schemas    kubeconform the rendered output (run render first)
 #   scripts/validate.sh secrets    no plaintext Secret, every *.sops.yaml encrypted, gitleaks
+#   scripts/validate.sh cache-pruner  tests/cache-pruner.sh (needs sh, awk, sed, find, stat, flock)
 #
 # SOURCE names the Flux GitRepository of this repository (default flux-system).
 #
@@ -114,12 +115,17 @@ secrets() {
   gitleaks dir . --config .gitleaks.toml --redact --no-banner --exit-code 1 || err "gitleaks found a secret"
 }
 
+cache_pruner() {
+  sh tests/cache-pruner.sh || err "tests/cache-pruner.sh"
+}
+
 case $stage in
   render) render ;;
   schemas) schemas ;;
   secrets) secrets ;;
-  all) render; schemas; secrets ;;
-  *) echo "usage: $0 [render|schemas|secrets|all]" >&2; exit 2 ;;
+  cache-pruner) cache_pruner ;;
+  all) render; schemas; secrets; cache_pruner ;;
+  *) echo "usage: $0 [render|schemas|secrets|cache-pruner|all]" >&2; exit 2 ;;
 esac
 [ "$fail" = 0 ] && echo "validate $stage: ok"
 exit "$fail"
