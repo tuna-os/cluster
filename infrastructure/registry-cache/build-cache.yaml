@@ -16,6 +16,16 @@
 # The Deployment does not mark the htpasswd Secret optional: while it is
 # missing only this new pod stays pending, zot never starts without auth.
 #
+# The Service is plain HTTP on a ClusterIP, so pipeline buildah/podman steps
+# need --tls-verify=false (or an insecure-registry entry) for
+# zot-build-cache.registry-cache.svc:5000. There is no NetworkPolicy: every pod
+# in the cluster can read the cache anonymously, by design.
+#
+# Still to do (not in this file): switch the tuna-os/tunaOS pipelines from the
+# tunaos-image-cache PVC to this registry (PR runs without credential, push
+# runs mounting build-cache-push), create the two Secrets and the directory
+# below, then remove or shrink tunaos-image-cache.
+#
 # Create the directory first:
 #   ssh bihar sudo mkdir -p /var/lib/bihar-volumes/build-cache-zot && sudo chown 1000:1000 /var/lib/bihar-volumes/build-cache-zot
 apiVersion: v1
