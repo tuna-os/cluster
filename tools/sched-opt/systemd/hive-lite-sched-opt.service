@@ -1,0 +1,8 @@
+[Unit]
+Description=sched-opt: fit, validate and search CI scheduling configs; write sched-opt.md (report-only)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/share/hive-lite/sched-opt/schedopt.py report
+TimeoutStartSec=30min
+Nice=15

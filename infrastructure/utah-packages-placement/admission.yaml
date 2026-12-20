@@ -1,0 +1,13 @@
+# Opt default-tenant into Kueue admission (tekton-kueue webhook selects
+# namespaces labelled tunaos.org/admission=kueue). adopt-safe applies this
+# with ssa: Merge and prune disabled: Flux adds the label and owns nothing
+# else of Konflux's namespace. Every default-tenant PipelineRun then takes a
+# global tekton.dev/pipelineruns token; utah-packages runs also take a
+# konflux-utah-packages token (queues.yaml). Rollback: delete this file and
+# `kubectl label ns default-tenant tunaos.org/admission-` (prune is off).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: default-tenant
+  labels:
+    tunaos.org/admission: kueue
