@@ -2,6 +2,9 @@
 # internalCertManagement off (cert.yaml), managedJobsNamespaceSelector,
 # frameworks reduced to batch/job (no Job here carries a queue-name label, so
 # none is managed) plus Tekton PipelineRuns as an external framework.
+# VisibilityOnDemand off: its APIServices are removed (drop-job-webhooks.yaml),
+# and without internal cert management its server exits for want of a
+# /visibility/tls.crt.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -34,6 +37,8 @@ data:
       burst: 100
     internalCertManagement:
       enable: false
+    featureGates:
+      VisibilityOnDemand: false
     manageJobsWithoutQueueName: false
     managedJobsNamespaceSelector:
       matchLabels:
