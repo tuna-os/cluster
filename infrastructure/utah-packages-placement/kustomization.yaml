@@ -39,5 +39,6 @@ kind: Kustomization
 resources:
   - placement.yaml
   - cache.yaml
+  - admission.yaml
 components:
   - ../../components/adopt-safe

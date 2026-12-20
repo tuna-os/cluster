@@ -34,21 +34,25 @@ spec:
         - pac-repo-tunaos-packages
         - pac-repo-other
         - pac-manual
+        - konflux-utah-packages
       flavors:
         - name: default-flavor
           resources:
             - {name: tekton.dev/pipelineruns, nominalQuota: 16}
             - {name: pac-repo-cluster, nominalQuota: 2}
-            - {name: pac-repo-gtk-office-suite, nominalQuota: 3}
-            - {name: pac-repo-hive-lite, nominalQuota: 2}
-            - {name: pac-repo-installer, nominalQuota: 6}   # one PR runs 6 light pipelines; 1 serialized them (2026-12-20)
+            - {name: pac-repo-gtk-office-suite, nominalQuota: 4}   # sched-opt: was 3
+            - {name: pac-repo-hive-lite, nominalQuota: 3}   # sched-opt: was 2
+            - {name: pac-repo-installer, nominalQuota: 4}   # sched-opt: was 6 (offered load 1.3 slots mean)
             - {name: pac-repo-spindle, nominalQuota: 2}
-            - {name: pac-repo-tuna-desktop, nominalQuota: 3}   # 6 cold cargo builds on karnataka starved etcd, k3s crashed 15:19 (2026-12-20)
-            - {name: pac-repo-tunaos, nominalQuota: 8}   # 4 pipelines per PR, 2 PRs at once (38 queued 2026-12-20)
+            - {name: pac-repo-tuna-desktop, nominalQuota: 5}   # sched-opt: was 3; only with tuna-desktop-cache back on bihar (6 cold builds on karnataka crashed k3s 15:19)
+            - {name: pac-repo-tunaos, nominalQuota: 6}   # sched-opt: was 8; tunaos-ci-cache is on karnataka since #34
             - {name: pac-repo-tunaos-packages, nominalQuota: 3}
             - {name: pac-repo-other, nominalQuota: 2}
             # PipelineRuns created by hand (agents' experiments, manual e2e).
-            - {name: pac-manual, nominalQuota: 4}
+            # Konflux utah-packages builds (default-tenant): one token each, so a
+            # 800-run wave cannot fill bihar ahead of PaC pods (sched-opt).
+            - {name: konflux-utah-packages, nominalQuota: 2}
+            - {name: pac-manual, nominalQuota: 2}   # sched-opt: was 4
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue

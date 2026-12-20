@@ -1,0 +1,10 @@
+[Unit]
+Description=sched-opt IO sampler every 30 s
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=30s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

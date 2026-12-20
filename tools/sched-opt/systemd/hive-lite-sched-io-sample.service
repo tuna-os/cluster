@@ -1,0 +1,8 @@
+[Unit]
+Description=sched-opt: sample per-pod disk IO, node PSI, disk and etcd fsync (read-only)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/share/hive-lite/sched-opt/sample.py
+TimeoutStartSec=25s
+Nice=10

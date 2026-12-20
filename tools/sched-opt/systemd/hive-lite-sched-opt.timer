@@ -1,0 +1,10 @@
+[Unit]
+Description=sched-opt report every 6 hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:30:00
+Persistent=true
+AccuracySec=5min
+
+[Install]
+WantedBy=timers.target
