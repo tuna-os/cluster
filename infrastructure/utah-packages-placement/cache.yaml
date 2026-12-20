@@ -1,0 +1,41 @@
+# The build-rpm task's shared cache workspace (PipelineRun workspace
+# "cache", claimName konflux-build-cache-scratch, named in upstream's
+# .tekton/). Pre-bound PV/PVC pair on bihar; the PV keeps its data when the
+# claim goes (Retain). Seeded on 2026-12-20 with a copy of karnataka's
+# /var/lib/tuna-ci-scratch/konflux-cache (pkg-cache, containers, factory; 4G).
+# The directory must exist on bihar: a local PV does not create it.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: konflux-cache-scratch-bihar-pv
+spec:
+  storageClassName: konflux-scratch
+  capacity:
+    storage: 200Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  local:
+    path: /var/lib/tuna-ci-scratch/konflux-cache
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: kubernetes.io/hostname, operator: In, values: [bihar]}
+  claimRef:
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    namespace: default-tenant
+    name: konflux-build-cache-scratch
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: konflux-build-cache-scratch
+  namespace: default-tenant
+spec:
+  storageClassName: konflux-scratch
+  accessModes: [ReadWriteOnce]
+  volumeName: konflux-cache-scratch-bihar-pv
+  resources:
+    requests:
+      storage: 200Gi

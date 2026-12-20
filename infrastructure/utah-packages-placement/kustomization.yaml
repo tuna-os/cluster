@@ -1,0 +1,43 @@
+# utah-packages on bihar: projectbluefin/utah-packages' Konflux builds
+# (namespace default-tenant) run on bihar, not karnataka.
+#
+# Why: each build-rpm pod writes ~4G of mock cache into its writable layer.
+# A 399-run wave on 2026-12-20 took karnataka's /var from 201G to 120G free
+# in an hour, on the NVMe etcd shares. bihar has the big disk.
+#
+# How:
+#   placement.yaml  a MutatingAdmissionPolicy (built into the apiserver, no
+#                   webhook) gives every new pod of a utah-packages
+#                   PipelineRun in default-tenant nodeSelector
+#                   kubernetes.io/hostname=bihar and the bihar taint
+#                   toleration. Nothing else in default-tenant (zot,
+#                   konflux-mcp, other components) and no other namespace
+#                   (pac-tuna-os) is touched.
+#   cache.yaml      the shared cache workspace konflux-build-cache-scratch,
+#                   which the build-rpm task mounts, on a local PV on bihar.
+#                   It was a local PV on karnataka, so a pod pinned to bihar
+#                   could not mount it (and runs whose source PVC landed on
+#                   bihar already deadlocked).
+#
+# Not done with Kueue: tekton-kueue v0.5's RunWithPodSetsInfo only clears
+# the PipelineRun's pending status and ignores the flavor's nodeSelector and
+# tolerations, so a ResourceFlavor cannot place pods. Not done with the
+# Tekton config-defaults pod template: it is global. utah-packages' .tekton/
+# is upstream's.
+#
+# Rollback: delete MutatingAdmissionPolicyBinding utah-packages-on-bihar
+# (new pods schedule anywhere again), then remove this layer from
+# clusters/home/infrastructure.yaml. Moving the cache back to karnataka:
+# delete PVC default-tenant/konflux-build-cache-scratch, clear the claimRef
+# uid of PV konflux-cache-scratch-pv (Retain, data still on karnataka) and
+# recreate the PVC with volumeName konflux-cache-scratch-pv.
+#
+# default-tenant itself is Konflux's, not Flux's: this layer only adds the
+# objects below.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - placement.yaml
+  - cache.yaml
+components:
+  - ../../components/adopt-safe

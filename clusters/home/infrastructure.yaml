@@ -181,3 +181,24 @@ spec:
     provider: sops
     secretRef:
       name: sops-age
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-utah-packages-placement
+  namespace: flux-system
+spec:
+  suspend: false
+  interval: 10m
+  retryInterval: 2m
+  timeout: 5m
+  path: ./infrastructure/utah-packages-placement
+  prune: true
+  wait: false
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
