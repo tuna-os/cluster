@@ -43,7 +43,7 @@ spec:
             - {name: pac-repo-hive-lite, nominalQuota: 2}
             - {name: pac-repo-installer, nominalQuota: 6}   # one PR runs 6 light pipelines; 1 serialized them (2026-12-20)
             - {name: pac-repo-spindle, nominalQuota: 2}
-            - {name: pac-repo-tuna-desktop, nominalQuota: 3}
+            - {name: pac-repo-tuna-desktop, nominalQuota: 6}   # merge queue builds 4 groups + PR checks (2026-12-20)
             - {name: pac-repo-tunaos, nominalQuota: 8}   # 4 pipelines per PR, 2 PRs at once (38 queued 2026-12-20)
             - {name: pac-repo-tunaos-packages, nominalQuota: 3}
             - {name: pac-repo-other, nominalQuota: 2}
