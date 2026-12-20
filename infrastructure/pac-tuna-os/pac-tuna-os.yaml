@@ -34,10 +34,10 @@ spec:
     requests.memory: 96Gi
     limits.memory: 640Gi
     pods: "60"
-    # tuna-os/ci#67 item 3. Ephemeral storage: nodes' disks are shared with
-    # the image store; this caps what pods may claim. The LimitRange sets no
-    # ephemeral-storage default, so pods that request none are refused.
-    requests.ephemeral-storage: 500Gi
+    # tuna-os/ci#67 item 3. No requests.ephemeral-storage here on purpose: a
+    # quota on it makes the API server refuse every pod that requests none,
+    # and no pod or LimitRange in this namespace sets one. Add it only together
+    # with a LimitRange defaultRequest, proven in a scratch namespace.
     # Completed runs count until the janitor deletes them.
     count/pipelineruns.tekton.dev: "200"
     persistentvolumeclaims: "40"
