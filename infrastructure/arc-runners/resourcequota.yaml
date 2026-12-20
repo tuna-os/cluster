@@ -1,0 +1,12 @@
+# Caps what all ARC runner pods (and listeners) in tuna-ci may request, so
+# raising maxRunners cannot oversubscribe karnataka (ci#60 step 6).
+# Reversible: drop this file from kustomization.yaml.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tuna-ci-arc-runners
+  namespace: tuna-ci
+spec:
+  hard:
+    requests.cpu: "26"
+    requests.memory: 64Gi
