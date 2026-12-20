@@ -18,27 +18,28 @@ spec:
 # directories (two slots per workspace, each taken under flock), shared by
 # this repository's runs. RWO is shared by every pod on the one node.
 #
-# Static local PV on karnataka's NVMe (/var/lib/k3s-fast), not local-path:
-# local-path puts volumes on /var/lib/tuna-ci-scratch, which is a QLC SSD on
-# karnataka that thrashes under writes. Moved off bihar (2026-12-19) so the
-# gtk-office-suite runs use karnataka's idle CPU instead of queueing behind
-# bihar's other pinned caches. ~61G in use when moved. Disposable: deleting
-# the directory costs one cold run (compiles come back from sccache).
-# Create the directory first: ssh karnataka sudo mkdir -p /var/lib/k3s-fast/pac-gtk-office-suite-cache
+# Static local PV on bihar's NVMe (/var/lib/bihar-volumes), moved back from
+# karnataka (2026-12-20) after a cold/warm benchmark at main 989cab99:
+# step start to nextest took 1.7 min on bihar (warm) against 4.1-7.9 min on
+# karnataka, whose root NVMe these runs saturated (118 GiB written in 3 h,
+# IO pressure 60-85%) alongside tuna-check. Seeded from the benchmark's warm
+# volume. Disposable: deleting the directory costs one cold run (10 min to
+# nextest; compiles come back from sccache, 100% hits).
+# Create the directory first: ssh bihar sudo install -d -m 0777 /var/lib/bihar-volumes/pac-gtk-office-suite-cache
 apiVersion: v1
 kind: PersistentVolume
-metadata: {name: karnataka-fast-pac-gtk-office-suite-cache}
+metadata: {name: bihar-pac-gtk-office-suite-cache}
 spec:
   capacity: {storage: 100Gi}
   accessModes: [ReadWriteOnce]
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""
   claimRef: {namespace: pac-tuna-os, name: gtk-office-suite-cache}
-  local: {path: /var/lib/k3s-fast/pac-gtk-office-suite-cache}
+  local: {path: /var/lib/bihar-volumes/pac-gtk-office-suite-cache}
   nodeAffinity:
     required:
       nodeSelectorTerms:
-        - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [karnataka]}]
+        - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [bihar]}]
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -46,5 +47,5 @@ metadata: {name: gtk-office-suite-cache, namespace: pac-tuna-os}
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: ""
-  volumeName: karnataka-fast-pac-gtk-office-suite-cache
+  volumeName: bihar-pac-gtk-office-suite-cache
   resources: {requests: {storage: 100Gi}}
