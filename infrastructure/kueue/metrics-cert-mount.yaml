@@ -1,9 +1,14 @@
 # Mounts the metrics serving cert (cert.yaml) where Kueue reads it.
+# config-revision: Kueue reads config.yaml only at start (subPath mount,
+# no reload); bump it with every config.yaml change so the pod restarts.
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: kueue-controller-manager, namespace: kueue-system}
 spec:
   template:
+    metadata:
+      annotations:
+        tunaos.org/config-revision: "2"
     spec:
       containers:
         - name: manager

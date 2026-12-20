@@ -2,6 +2,12 @@
 # internalCertManagement off (cert.yaml), managedJobsNamespaceSelector,
 # frameworks reduced to batch/job (no Job here carries a queue-name label, so
 # none is managed) plus Tekton PipelineRuns as an external framework.
+# quotaCheckStrategy IgnoreUndeclared: a Workload is checked only against
+# the resources the ClusterQueue covers (tekton.dev/pipelineruns and the
+# pac-* tokens). Kueue adds the namespace LimitRange's default requests
+# (pac-tuna-os: cpu 50m, memory 64Mi) to every Workload; with the default
+# BlockUndeclared those uncovered resources left every real PaC run
+# inadmissible ("resource memory unavailable in ClusterQueue"), 2026-12-20.
 # VisibilityOnDemand off: its APIServices are removed (drop-job-webhooks.yaml),
 # and without internal cert management its server exits for want of a
 # /visibility/tls.crt.
@@ -39,6 +45,8 @@ data:
       enable: false
     featureGates:
       VisibilityOnDemand: false
+    resources:
+      quotaCheckStrategy: IgnoreUndeclared
     manageJobsWithoutQueueName: false
     managedJobsNamespaceSelector:
       matchLabels:
