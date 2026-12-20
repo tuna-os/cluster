@@ -25,6 +25,10 @@ data:
       expressions:
         - 'pacEventType == "push" ? priority("tuna-push") : priority("tuna-pull-request")'
         - |
+          plrNamespace == "default-tenant" ?
+            (has(pipelineRun.metadata.labels) && "pipelinesascode.tekton.dev/repository" in pipelineRun.metadata.labels &&
+             pipelineRun.metadata.labels["pipelinesascode.tekton.dev/repository"] == "utah-packages"
+              ? [resource("konflux-utah-packages", 1)] : []) :
           plrNamespace != "pac-tuna-os" ? [] :
           !(has(pipelineRun.metadata.labels) && "pipelinesascode.tekton.dev/repository" in pipelineRun.metadata.labels) ? [resource("pac-manual", 1)] :
           pipelineRun.metadata.labels["pipelinesascode.tekton.dev/repository"] in
