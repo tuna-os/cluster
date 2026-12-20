@@ -53,23 +53,26 @@ patches:
         value:
           requests: {cpu: 50m, memory: 256Mi}
           limits: {cpu: "1", memory: 1Gi}
-  # Patched controller (flavor-node-selector.patch): upstream v0.5.0's
-  # RunWithPodSetsInfo drops the admitted ResourceFlavors' nodeLabels and
-  # tolerations, so a flavor per node could not steer a PipelineRun. The
-  # patch copies them into spec.taskRunTemplate.podTemplate. Flavors without
-  # nodeLabels (default-flavor) behave exactly as before.
-  # The image is imported into each node's containerd (no registry push):
+  # Patched controller (flavor-node-selector.patch): when Kueue admits a
+  # PipelineRun through a ResourceFlavor with a kubernetes.io/hostname
+  # nodeLabel, label the run tunaos.org/kueue-node=<host>. Tekton copies the
+  # label to the pods and kueue-node-policy.yaml turns it into a nodeSelector
+  # (Tekton rejects spec changes, so the pod template cannot carry it).
+  # Flavors without nodeLabels (default-flavor) behave exactly as upstream.
+  # The image is imported into each node's containerd (no registry push) and
+  # pinned against image GC:
   #   git clone --branch v0.5.0 https://github.com/konflux-ci/tekton-kueue
   #   git apply flavor-node-selector.patch
   #   CGO_ENABLED=0 go build -o manager ./cmd/
   #   FROM ghcr.io/tektoncd/tekton-kueue:v0.5.0@sha256:3cdefb74...; COPY manager /ko-app/cmd
-  #   podman build -t localhost/tekton-kueue:v0.5.0-tuna1 . && podman save ... |
+  #   podman build -t localhost/tekton-kueue:v0.5.0-tuna2 . && podman save ... |
   #     sudo k3s ctr -n k8s.io images import -   (on karnataka and bihar)
+  #   sudo k3s ctr -n k8s.io images label localhost/tekton-kueue:v0.5.0-tuna2 io.cri-containerd.pinned=pinned
   - target: {kind: Deployment, name: tekton-kueue-controller-manager}
     patch: |-
       - op: replace
         path: /spec/template/spec/containers/0/image
-        value: localhost/tekton-kueue:v0.5.0-tuna1
+        value: localhost/tekton-kueue:v0.5.0-tuna2
       - op: add
         path: /spec/template/spec/containers/0/imagePullPolicy
         value: IfNotPresent
