@@ -1,0 +1,48 @@
+# Kueue: the admission queue in front of Pipelines-as-Code's PipelineRuns
+# (tuna-os/ci#67: runs started, starved and timed out with ~40 running at
+# once). tekton-kueue (infrastructure/tekton-kueue) holds every PipelineRun
+# of an opted-in namespace pending until Kueue admits it; the cap itself and
+# the per-repository limits live there too.
+#
+# manifests-v0.19.16.yaml is upstream's release manifest
+#   https://github.com/kubernetes-sigs/kueue/releases/download/v0.19.16/manifests.yaml
+#   sha256 aa945ebb61d2e6b43ed4f106a7c1a5c2117066c4a1ca0de48129ec481b8d87c6
+# with one document removed: the empty Secret kueue-webhook-server-cert (no
+# plaintext Secret in git). cert-manager issues it instead (cert.yaml).
+# v0.19 is the line tekton-kueue v0.5.0 is built and tested against.
+#
+# Changes from upstream, all below:
+# - config.yaml: only namespaces labelled tunaos.org/admission=kueue are
+#   managed; the only external framework is Tekton's PipelineRun; certs come
+#   from cert-manager.
+# - Every job/pod/deployment/... webhook is removed. Upstream's mpod.kb.io
+#   and friends catch every Pod, Deployment and StatefulSet in the cluster
+#   with failurePolicy Fail: a stopped Kueue would block pod creation in
+#   every namespace. Only the webhooks for Kueue's own objects stay.
+# - The visibility APIServices are removed (drop-job-webhooks.yaml).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - manifests-v0.19.16.yaml
+  - cert.yaml
+components:
+  - ../../components/adopt-safe
+patches:
+  - path: config.yaml
+  - target: {kind: CustomResourceDefinition, group: apiextensions.k8s.io, name: "(clusterqueues|cohorts|localqueues|multikueueclusters|workloads).kueue.x-k8s.io"}
+    patch: |-
+      apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: _
+        annotations:
+          cert-manager.io/inject-ca-from: kueue-system/kueue-serving-cert
+  - target: {kind: "(Mutating|Validating)WebhookConfiguration", name: "kueue-.*"}
+    patch: |-
+      apiVersion: admissionregistration.k8s.io/v1
+      kind: _
+      metadata:
+        name: _
+        annotations:
+          cert-manager.io/inject-ca-from: kueue-system/kueue-serving-cert
+  - path: drop-job-webhooks.yaml

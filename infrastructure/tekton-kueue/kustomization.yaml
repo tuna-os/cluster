@@ -1,0 +1,42 @@
+# tekton-kueue: hands Tekton PipelineRuns to Kueue (infrastructure/kueue).
+# Its webhook creates every PipelineRun of an opted-in namespace with
+# spec.status PipelineRunPending; the controller makes a Kueue Workload for
+# it and clears the pending status when Kueue admits it. Tekton sets a run's
+# startTime, from which its timeout counts, only when the run starts, so
+# time spent queued does not count against the pipeline timeout.
+#
+# A namespace opts in with the label tunaos.org/admission=kueue and a
+# LocalQueue named pipelines-queue (queues.yaml). Only pac-tuna-os is meant
+# to (tuna-os/ci#67). Konflux's tenants and every other namespace are
+# untouched. To switch admission off for pac-tuna-os, remove the label:
+# new runs then start immediately again.
+#
+# release-v0.5.0.yaml is upstream's release manifest, unmodified:
+#   https://github.com/konflux-ci/tekton-kueue/releases/download/v0.5.0/release.yaml
+#   sha256 159760f810542f36d808d976d4cc490806bcdabd36c842ac3a753d96ab5faaf2
+# (matches the release's SHA256SUMS). Built against Kueue v0.19 and
+# Tekton Pipelines' v1 API; the cluster runs Tekton v1.6.0.
+#
+# Changes from upstream, below: the webhook only sees opted-in namespaces,
+# and config.yaml (queue name, priorities, per-repository limits).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - release-v0.5.0.yaml
+  - queues.yaml
+components:
+  - ../../components/adopt-safe
+patches:
+  - path: config.yaml
+  - target: {kind: MutatingWebhookConfiguration, name: tekton-kueue-mutating-webhook-configuration}
+    patch: |-
+      - op: add
+        path: /webhooks/0/namespaceSelector
+        value:
+          matchLabels:
+            tunaos.org/admission: kueue
+  # Upstream gives this cluster-scoped object a namespace; drop it.
+  - target: {kind: WorkloadPriorityClass, name: tekton-kueue-default}
+    patch: |-
+      - op: remove
+        path: /metadata/namespace

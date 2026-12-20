@@ -133,3 +133,51 @@ spec:
     provider: sops
     secretRef:
       name: sops-age
+---
+# Kueue and tekton-kueue: the PipelineRun admission cap (tuna-os/ci#67).
+# Installing them changes nothing by itself: only namespaces labelled
+# tunaos.org/admission=kueue are queued (infrastructure/tekton-kueue).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-kueue
+  namespace: flux-system
+spec:
+  suspend: false
+  interval: 10m
+  retryInterval: 2m
+  timeout: 10m
+  path: ./infrastructure/kueue
+  prune: true
+  # tekton-kueue's queues need Kueue's CRDs and its webhook serving.
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-tekton-kueue
+  namespace: flux-system
+spec:
+  suspend: false
+  dependsOn:
+    - name: infra-kueue
+  interval: 10m
+  retryInterval: 2m
+  timeout: 10m
+  path: ./infrastructure/tekton-kueue
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age

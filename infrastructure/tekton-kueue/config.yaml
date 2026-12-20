@@ -1,0 +1,33 @@
+# What tekton-kueue's webhook writes on each PipelineRun it admits to the
+# queue (CEL; pacEventType is the PaC label pipelinesascode.tekton.dev/event-type).
+#
+# 1. Priority: push runs before pull-request runs (everything that is not a
+#    push: pull_request, /retest comments, runs made by hand). Kueue admits
+#    by priority, then by creation time; it never preempts a running run.
+# 2. A per-repository token (queues.yaml has the quota of each): a run in
+#    pac-tuna-os takes one pac-repo-<Repository CR name> token, a run there
+#    without a PaC repository label (made by hand) one pac-manual token, and
+#    a repository not listed here one pac-repo-other token. A new Repository
+#    CR therefore works at once with 2 slots; list it here to give it its own.
+#    Namespaces other than pac-tuna-os only take the global token.
+#    (PaC's own Repository concurrency_limit is not used: in PaC v0.55 it
+#    turns cancel-in-progress into an error, and its queue releases runs
+#    Kueue has not admitted, which Kueue then stops.)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tekton-kueue-config
+  namespace: tekton-kueue
+data:
+  config.yaml: |
+    queueName: pipelines-queue
+    cel:
+      expressions:
+        - 'pacEventType == "push" ? priority("tuna-push") : priority("tuna-pull-request")'
+        - |
+          plrNamespace != "pac-tuna-os" ? [] :
+          !(has(pipelineRun.metadata.labels) && "pipelinesascode.tekton.dev/repository" in pipelineRun.metadata.labels) ? [resource("pac-manual", 1)] :
+          pipelineRun.metadata.labels["pipelinesascode.tekton.dev/repository"] in
+            ["cluster", "gtk-office-suite", "hive-lite", "installer", "spindle", "tuna-desktop", "tunaos", "tunaos-packages"]
+            ? [resource("pac-repo-" + pipelineRun.metadata.labels["pipelinesascode.tekton.dev/repository"], 1)]
+            : [resource("pac-repo-other", 1)]
