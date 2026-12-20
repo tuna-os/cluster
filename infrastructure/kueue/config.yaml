@@ -11,6 +11,11 @@
 # VisibilityOnDemand off: its APIServices are removed (drop-job-webhooks.yaml),
 # and without internal cert management its server exits for want of a
 # /visibility/tls.crt.
+# waitForPodsReady 2h: the v1beta2 default is on with a 30m timeout, and a
+# PipelineRun Workload never reports PodsReady, so every run past 30 minutes
+# was evicted (PodsReadyTimeout) and requeued from scratch; tuna-check runs
+# on a loaded node never finished (2026-12-20). 2h matches the PipelineRuns'
+# own timeout.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -56,3 +61,6 @@ data:
         - batch/job
       externalFrameworks:
         - pipelineruns.tekton.dev
+    waitForPodsReady:
+      timeout: 2h
+      recoveryTimeout: 2h
