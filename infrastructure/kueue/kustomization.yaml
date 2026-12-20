@@ -20,6 +20,8 @@
 #   with failurePolicy Fail: a stopped Kueue would block pod creation in
 #   every namespace. Only the webhooks for Kueue's own objects stay.
 # - The visibility APIServices are removed (drop-job-webhooks.yaml).
+# - A cert-manager metrics cert is mounted at /etc/kueue/metrics/certs:
+#   without internal cert management Kueue will not start without it.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -46,3 +48,4 @@ patches:
         annotations:
           cert-manager.io/inject-ca-from: kueue-system/kueue-serving-cert
   - path: drop-job-webhooks.yaml
+  - path: metrics-cert-mount.yaml

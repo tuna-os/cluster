@@ -16,3 +16,17 @@ spec:
     - kueue-webhook-service.kueue-system.svc
     - kueue-webhook-service.kueue-system.svc.cluster.local
   issuerRef: {kind: Issuer, name: kueue-selfsigned}
+---
+# With internalCertManagement off, Kueue v0.19 always serves metrics over
+# TLS from /etc/kueue/metrics/certs and exits if tls.crt is missing (there
+# is no setting to turn that off). Nothing scrapes it here; the cert only
+# lets the controller start. Mounted by metrics-cert-mount.yaml.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: kueue-metrics-cert, namespace: kueue-system}
+spec:
+  secretName: kueue-metrics-server-cert
+  dnsNames:
+    - kueue-controller-manager-metrics-service.kueue-system.svc
+    - kueue-controller-manager-metrics-service.kueue-system.svc.cluster.local
+  issuerRef: {kind: Issuer, name: kueue-selfsigned}
