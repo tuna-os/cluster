@@ -34,6 +34,7 @@ spec:
         - pac-repo-tunaos-packages
         - pac-repo-other
         - pac-manual
+        - konflux-utah-packages
       flavors:
         - name: default-flavor
           resources:
@@ -48,6 +49,9 @@ spec:
             - {name: pac-repo-tunaos-packages, nominalQuota: 3}
             - {name: pac-repo-other, nominalQuota: 2}
             # PipelineRuns created by hand (agents' experiments, manual e2e).
+            # Konflux utah-packages builds (default-tenant): at most 2 at once, so a
+            # 400-package wave cannot fill bihar ahead of PaC checks (2026-12-20).
+            - {name: konflux-utah-packages, nominalQuota: 2}
             - {name: pac-manual, nominalQuota: 4}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
@@ -68,3 +72,10 @@ kind: WorkloadPriorityClass
 metadata: {name: tuna-pull-request}
 value: 100
 description: Pull-request, comment and hand-made runs
+---
+# default-tenant needs its own LocalQueue, or its admitted runs wait forever.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata: {name: pipelines-queue, namespace: default-tenant}
+spec:
+  clusterQueue: pipelines
