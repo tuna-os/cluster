@@ -16,6 +16,24 @@ to restore. Host files named here live on the node, not in this repository.
 
 Snapshots hold every Secret in the cluster: treat them like the token.
 
+## Disk stalls (2026-12-21)
+
+k3s exited five times between 20:11Z and 21:30Z with `leaderelection lost for k3s`
+while CI and hive-lite builds saturated etcd's NVMe (slowest etcd request: 9.8 s).
+Host settings since then, none of them managed by Flux:
+
+- `/etc/rancher/k3s/config.yaml`: `etcd-arg: unsafe-no-fsync=true`. etcd no longer
+  waits for the disk. Data survives k3s crashes and clean reboots. **A power cut or
+  kernel crash can corrupt it:** restore the newest snapshot (below), which loses up
+  to an hour of cluster state. Undo with `config.yaml.pre-nofsync`.
+- `/etc/systemd/system/k3s.service.d/20-disk-stalls.conf` and
+  `system.slice.d/20-etcd-latency.conf`: I/O latency targets that favour k3s, and a
+  180 s / 150 s lease for k3s's own leader election.
+
+The Konflux CR (`konflux`, also outside this repository) gives the build-service and
+integration-service controllers 512Mi: at 128Mi each re-read its binary from disk at
+about 36 MB/s.
+
 ## Health gates
 
 - etcd WAL fsync p99 under 25 ms: `curl -s 127.0.0.1:2381/metrics | grep etcd_disk_wal_fsync_duration_seconds_bucket`
