@@ -120,9 +120,8 @@ spec:
     # utah-packages builds, one slot per run, per node. The patched
     # tekton-kueue controller labels an admitted run with its flavor's node
     # and utah-packages-placement/placement.yaml makes that the pods'
-    # nodeSelector; each node has the build cache and scratch volumes at
-    # /var/lib/konflux-cache (bihar: SATA RAID0, karnataka: root NVMe, never
-    # etcd's nvme1n1). Requests are sized to measured use (~0.4 CPU, small
+    # nodeSelector; scratch volumes are spread over two disks per node
+    # (utah-packages-placement/scratch.yaml). Requests are sized to measured use (~0.4 CPU, small
     # memory) by the placement policy, so these numbers bound concurrency.
     # bihar first: karnataka's root NVMe also carries k3s, CI and podman.
     # Stepped up while etcd WAL fsync p99 <= 25 ms, both nodes Ready,

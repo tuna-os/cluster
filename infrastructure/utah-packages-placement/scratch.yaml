@@ -6,10 +6,14 @@
 # /var/lib/tuna-ci-scratch/local-path: on karnataka that is nvme1n1, the
 # disk etcd lives on; on bihar the QLC root disk. This second instance of the
 # same provisioner (name tunaos.org/konflux-scratch) serves only this class,
-# with a path per node:
-#   karnataka  /var/lib/konflux-cache/scratch  root NVMe (/var), not etcd's
+# with two paths per node; it picks one at random for each volume, which
+# spreads build IO over two disks:
+#   karnataka  /var/lib/konflux-cache/scratch            root NVMe (/var)
+#              /var/lib/tuna-ci-scratch/konflux-scratch  nvme1n1, which also
+#              carries etcd: fine while etcd WAL fsync p99 < 25 ms
 #   bihar      /var/lib/konflux-cache/scratch  sda+sdb RAID0 (md "konflux",
 #              xfs, mounted by var-lib-konflux\x2dcache.mount, 2026-12-21)
+#              /var/lib/konflux-scratch        QLC root (/var)
 # Volumes made by k3s' provisioner before the switch are still deleted by it
 # (a PV records its provisioner).
 #
@@ -69,8 +73,8 @@ data:
   config.json: |-
     {
       "nodePathMap": [
-        {"node": "karnataka", "paths": ["/var/lib/konflux-cache/scratch"]},
-        {"node": "bihar", "paths": ["/var/lib/konflux-cache/scratch"]}
+        {"node": "karnataka", "paths": ["/var/lib/konflux-cache/scratch", "/var/lib/tuna-ci-scratch/konflux-scratch"]},
+        {"node": "bihar", "paths": ["/var/lib/konflux-cache/scratch", "/var/lib/konflux-scratch"]}
       ]
     }
   setup: |-

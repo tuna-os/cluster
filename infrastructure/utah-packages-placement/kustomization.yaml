@@ -2,8 +2,8 @@
 # (namespace default-tenant) run on bihar and karnataka, one Kueue slot per
 # run per node (tekton-kueue/queues.yaml, ClusterQueue konflux).
 #
-# Disks (2026-12-21): every build's IO stays off etcd's disk and off bihar's
-# QLC root.
+# Disks (2026-12-21): build IO is spread over each node's disks; scratch
+# volumes pick one of two paths per node (scratch.yaml).
 #   bihar      /var/lib/konflux-cache = md "konflux", RAID0 of sda+sdb
 #              (2x Crucial BX500 1T, xfs, var-lib-konflux\x2dcache.mount,
 #              /etc/mdadm.conf). Disposable: caches and per-run scratch only.
@@ -11,7 +11,8 @@
 #              (etcd + CI scratch).
 #   cache/     the shared build cache (pkg-cache, containers, factory),
 #              seeded from the old konflux-cache-scratch PVs.
-#   scratch/   per-run source volumes (storage class konflux-scratch).
+#   scratch/   per-run source volumes (storage class konflux-scratch); the
+#              other path is the QLC root on bihar, nvme1n1 on karnataka.
 #
 # How:
 #   placement.yaml  a MutatingAdmissionPolicy (built into the apiserver, no
