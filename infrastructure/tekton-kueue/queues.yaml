@@ -167,7 +167,10 @@ spec:
     #          step-build overlay (in-container dnf install, ~1 GB/build
     #          to /usr and /var/cache/libdnf5 on nvme0n1). Soft breach:
     #          karnataka to 2.
-    #   b16/k2
+    #   b16/k2 to 2026-12-21 22:50Z. karnataka CPU PSI some avg60 81%:
+    #          hive-lite agents use ~24 of its 32 cores, one webkitgtk build
+    #          4; bihar's CPU PSI is 3%. karnataka to 0.
+    #   b16/k0
     - coveredResources: [konflux-utah-packages]
       flavors:
         - name: node-bihar
@@ -175,7 +178,7 @@ spec:
             - {name: konflux-utah-packages, nominalQuota: 16}
         - name: node-karnataka
           resources:
-            - {name: konflux-utah-packages, nominalQuota: 2}
+            - {name: konflux-utah-packages, nominalQuota: 0}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
