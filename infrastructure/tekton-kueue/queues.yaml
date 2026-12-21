@@ -71,9 +71,12 @@ spec:
     # with the prebuilt CI image (no apt), warm line-tables slots and the git
     # mirror (tuna-desktop #2153/#2155/#2157/#2158), 2-3 checks peaked at
     # 50% some avg60 (04:16-04:35Z); the soft line is 60% now that etcd has
-    # its own NVMe. Bihar takes the
-    # overflow, 3 slots: 4 checks held its QLC disk at 56-71% (03:47-03:54Z,
-    # tuna-check ~36 GiB per 4 min; Konflux builds ~2 GiB).
+    # its own NVMe. Karnataka stays at 2: from 10:10Z Konflux RPM builds
+    # (~165 MB/s against tuna-check's ~17) held it at 40-43% full avg60.
+    # Bihar takes the overflow, 4 slots: 4 checks held its QLC disk at
+    # 56-71% when each wrote ~45 GB (03:47-03:54Z); a run now writes ~20 GB
+    # and bihar sat at 0-27% some avg60 (09:52-10:20Z). Raise a step at a
+    # time while checks/hour rise and PSI stays <= 60% some / 30% full.
     - coveredResources: [pac-repo-tuna-desktop]
       flavors:
         - name: node-karnataka
@@ -81,7 +84,7 @@ spec:
             - {name: pac-repo-tuna-desktop, nominalQuota: 2}
         - name: node-bihar
           resources:
-            - {name: pac-repo-tuna-desktop, nominalQuota: 3}
+            - {name: pac-repo-tuna-desktop, nominalQuota: 4}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
