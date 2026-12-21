@@ -1,0 +1,71 @@
+# Deletes finished utah-packages build pods in default-tenant, by name.
+# Tekton keeps a TaskRun's pod until its PipelineRun is pruned, and an
+# exited container keeps its writable layer: each build-rpm pod leaves
+# 4-5G on the node's /var. At ~16 builds/h on karnataka that took /var from
+# 179G to 117G free in 40 minutes (2026-12-21). The TaskRun already holds
+# the result; only the pod (and its logs) go. Running pods have no
+# Succeeded/Failed phase and are never touched.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: konflux-pod-reaper, namespace: default-tenant}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: konflux-pod-reaper, namespace: default-tenant}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: konflux-pod-reaper, namespace: default-tenant}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: konflux-pod-reaper}
+subjects:
+  - {kind: ServiceAccount, name: konflux-pod-reaper, namespace: default-tenant}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: konflux-pod-reaper, namespace: default-tenant}
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 3600
+      template:
+        spec:
+          serviceAccountName: konflux-pod-reaper
+          restartPolicy: Never
+          nodeSelector: {kubernetes.io/hostname: karnataka}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: reaper
+              # alpine/k8s 1.36.5: kubectl and busybox sh (as pac-janitor).
+              image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  for phase in Succeeded Failed; do
+                    kubectl get pods -n default-tenant \
+                      -l pipelinesascode.tekton.dev/repository=utah-packages \
+                      --field-selector "status.phase=$phase" -o name |
+                    while read -r pod; do
+                      kubectl delete -n default-tenant "$pod" --ignore-not-found --wait=false
+                    done
+                  done
