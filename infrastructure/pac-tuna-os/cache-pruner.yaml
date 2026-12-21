@@ -3,25 +3,28 @@
 # with the container layers. Once an hour this job, per volume listed in
 # pac-cache-caps:
 #   1. skips the volume while any pod in pac-tuna-os that is not finished
-#      mounts it (cheap pre-filter, re-checked before every slot),
-#   2. finds the cargo target directories: directories holding a CACHEDIR.TAG
-#      or .rustc_info.json (cargo writes both in a real target directory), the
-#      deepest such directory when they nest. It never looks under CARGO_HOME,
-#      .cargo, registry or git/checkouts, and a deny-list (git mirror, rustup
-#      toolchains, CARGO_HOME, registry, lock files) is a second guard. Other
-#      directories named target*, such as targets/ or target-spec/, are not
-#      touched.
+#      mounts it (cheap pre-filter, re-checked before every slot and every
+#      200 deletions: a run starting mid-prune stops the volume),
+#   2. finds the cargo target directories: directories whose path contains
+#      target and that hold a CACHEDIR.TAG or .rustc_info.json (cargo writes
+#      the marker in a real target directory), the deepest such directory
+#      when they nest. It never looks under CARGO_HOME, .cargo, registry or
+#      git/checkouts, and a deny-list (git mirror, rustup toolchains,
+#      CARGO_HOME, registry, lock files) is a second guard. A cachedir that
+#      is not a target directory (sccache, apt) is not touched.
 #   3. prunes each target directory only while holding flock -n on the CI's
 #      lock files, the *lock* files next to it (the CI flocks each target slot
-#      for the whole run). A held lock skips the slot. If a slot has no lock
-#      file, the pod check is repeated every 200 deletions and the volume is
-#      abandoned the moment it turns busy. Before each rm the file is
-#      stat'ed again and kept if it was touched since the cutoff (age pass) or
-#      since the scan (cap pass).
+#      for the whole run; the exact names live in the repos' scripts/ci-pac-job,
+#      not here, so any *lock* file counts except Cargo.lock). A held lock
+#      skips the slot. Before each rm the file is stat'ed again and kept if
+#      it was touched since the cutoff (age pass) or since the scan (cap
+#      pass); the cap pass only counts files it actually deleted.
 #   4. deletes files not accessed or modified for MAX_AGE_DAYS, then, if the
 #      volume is still over its cap, the oldest files (by atime) of each slot
 #      until it is under.
-# Disposable data: a pruned file is one recompile (sccache).
+# Runs as nobody (65534, like pac-janitor) with DAC_OVERRIDE and FOWNER to
+# delete the build pods' files; nothing here needs uid 0. Disposable data:
+# a pruned file is one recompile (sccache).
 # Add a volume: mount it below at /caches/<pvc name> and give it a cap here.
 apiVersion: v1
 kind: ConfigMap
@@ -71,6 +74,8 @@ spec:
           restartPolicy: Never
           # Both volumes are local PVs on karnataka; the scheduler follows them.
           securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
             seccompProfile: {type: RuntimeDefault}
           containers:
             - name: pruner
@@ -79,10 +84,11 @@ spec:
               resources:
                 requests: {cpu: 50m, memory: 128Mi}
                 limits: {cpu: "1", memory: 512Mi}
-              # Root with only the capabilities to delete files owned by the
-              # build pods' users.
+              # Nobody with the capabilities to delete files owned by the
+              # build pods' users. DAC_OVERRIDE also covers /tmp, which is
+              # root-owned; no fsGroup, so the giant cache volumes are
+              # never chowned on mount.
               securityContext:
-                runAsUser: 0
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
                 capabilities: {drop: [ALL], add: [DAC_OVERRIDE, FOWNER]}
@@ -117,13 +123,19 @@ spec:
                     printf '%s\n' "$pods" |
                       awk -v p="$1" -v me="$HOSTNAME" '$1!="Failed" && $1!="Succeeded" && $2!=me { for (i=3;i<=NF;i++) if ($i==p) print $2 }' | tr '\n' ' '
                   }
-                  # Cargo target directories under $1, deepest only.
+                  # Cargo target directories under $1, deepest only: a marker
+                  # (CACHEDIR.TAG or .rustc_info.json) in a path containing
+                  # target. The name keeps out other cachedirs (sccache,
+                  # apt); protected() is the second guard.
                   find_slots() {
-                    find "$1" -xdev \( -name .cargo -o -name registry -o -name checkouts -o -name .git \) -prune -o \
+                    find "$1" -xdev \( -name .cargo -o -name 'cargo-home*' -o -name registry -o -name checkouts -o -name .git \) -prune -o \
                       -type f \( -name CACHEDIR.TAG -o -name .rustc_info.json \) -print 2>/dev/null |
                     while read -r f; do dirname "$f"; done | sort -u |
                     awk '{ d[NR]=$0 } END { for (i=1;i<=NR;i++) { keep=1; for (j=1;j<=NR;j++) if (j!=i && index(d[j], d[i] "/")==1) keep=0; if (keep) print d[i] } }' |
-                    while read -r d; do protected "$d/" || echo "$d"; done
+                    while read -r d; do
+                      case "$d" in *target*) ;; *) continue ;; esac
+                      protected "$d/" || echo "$d"
+                    done
                   }
                   # The CI's lock files for a slot: *lock* next to it.
                   lock_files() {
@@ -156,16 +168,18 @@ spec:
                         [ "$at" -lt "$cutoff" ] || break
                         rm_checked age "$cutoff" "$path"
                         n=$((n + 1))
-                        if [ "$have_lock" = 0 ] && [ $((n % 200)) = 0 ] && [ -n "$(busy_pods "$pvc")" ]; then exit 3; fi
+                        if [ $((n % 200)) = 0 ] && [ -n "$(busy_pods "$pvc")" ]; then exit 3; fi
                       done < "$list"
                     else
                       now_kb=$(used_kb "$root")
                       while [ "$now_kb" -gt "$cap_kb" ] && read -r at sz path; do
                         [ -e "$path" ] || continue
                         rm_checked cap "$scan_ts" "$path"
-                        now_kb=$((now_kb - (sz + 1023) / 1024))
+                        # Only count it if the rm really deleted it:
+                        # rm_checked keeps files touched since the scan.
+                        [ -e "$path" ] || now_kb=$((now_kb - (sz + 1023) / 1024))
                         n=$((n + 1))
-                        if [ "$have_lock" = 0 ] && [ $((n % 200)) = 0 ] && [ -n "$(busy_pods "$pvc")" ]; then exit 3; fi
+                        if [ $((n % 200)) = 0 ] && [ -n "$(busy_pods "$pvc")" ]; then exit 3; fi
                       done < "$list"
                     fi
                   }
@@ -177,7 +191,6 @@ spec:
                       if [ -n "$busy" ]; then echo "$pvc: in use by $busy, stopped"; return 3; fi
                       if [ "$mode" = cap ] && [ "$(used_kb "$root")" -le "$cap_kb" ]; then return 0; fi
                       locks=$(lock_files "$slot_dir")
-                      have_lock=0; [ -z "$locks" ] || have_lock=1
                       nl=$(printf '\n_'); set -f; IFS=${nl%_}
                       # shellcheck disable=SC2086
                       set -- $locks

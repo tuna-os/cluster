@@ -33,16 +33,28 @@ setup() {
   rm -rf "$T/caches" "$T/calls"; r=$T/caches/vol
   mk_target "$r/ws/target"
   mkdir -p "$r/mirror/x/target" "$r/.cargo/registry/target" \
+    "$r/toolchains/stable/target/debug" "$r/rustup/target/debug" \
     "$r/cargo/git/checkouts/foo-abc/1234/crates/target-spec/src" \
     "$r/cargo/git/checkouts/foo-abc/1234/crates/real/target/debug" \
-    "$r/src/targets" "$r/src/target-spec"
+    "$r/src/targets" "$r/src/target-spec" "$r/ws/sccache"
+  # Markers under the deny-listed paths: find descends into mirror/,
+  # toolchains/ and rustup/, so removing protected() must fail the test.
+  # .cargo/ and git/checkouts are never descended into; the markers pin that.
+  echo sig > "$r/mirror/x/target/CACHEDIR.TAG"
+  echo sig > "$r/toolchains/stable/target/CACHEDIR.TAG"
+  echo sig > "$r/rustup/target/CACHEDIR.TAG"
+  echo sig > "$r/.cargo/registry/target/CACHEDIR.TAG"
   echo sig > "$r/cargo/git/checkouts/foo-abc/1234/crates/real/target/CACHEDIR.TAG"
+  # A cachedir that is not a target directory: the *target* name rule keeps it.
+  echo sig > "$r/ws/sccache/CACHEDIR.TAG"
   for f in ws/target/debug/old ws/target/debug/Cargo.lock ws/target/debug/new mirror/x/target/m .cargo/registry/target/r \
+    toolchains/stable/target/debug/t rustup/target/debug/u \
     cargo/git/checkouts/foo-abc/1234/crates/target-spec/src/lib.rs \
-    cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c src/targets/a.rs src/target-spec/b.rs; do echo data > "$r/$f"; done
+    cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c src/targets/a.rs src/target-spec/b.rs ws/sccache/blob; do echo data > "$r/$f"; done
   old "$r/ws/target/debug/old" "$r/ws/target/debug/Cargo.lock" "$r/mirror/x/target/m" "$r/.cargo/registry/target/r" \
+    "$r/toolchains/stable/target/debug/t" "$r/rustup/target/debug/u" \
     "$r/cargo/git/checkouts/foo-abc/1234/crates/target-spec/src/lib.rs" \
-    "$r/cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c" "$r/src/targets/a.rs" "$r/src/target-spec/b.rs"
+    "$r/cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c" "$r/src/targets/a.rs" "$r/src/target-spec/b.rs" "$r/ws/sccache/blob"
 }
 # shellcheck disable=SC2034
 run() { env PATH="$T/bin:$PATH" HOSTNAME=me FAKE_DIR="$T" "$@" sh "$T/prune.sh" >"$T/out" 2>&1; rc=$?; }
@@ -52,11 +64,14 @@ setup; run FAKE_PODS=
 check "old target file pruned" '[ ! -e $r/ws/target/debug/old ]'
 check "new file kept" '[ -e $r/ws/target/debug/new ]'
 check "lock file kept" '[ -e $r/ws/target/debug/Cargo.lock ]'
-check "mirror kept" '[ -e $r/mirror/x/target/m ]'
-check "registry kept" '[ -e $r/.cargo/registry/target/r ]'
+check "marker under mirror kept" '[ -e $r/mirror/x/target/m ]'
+check "marker under toolchains kept" '[ -e $r/toolchains/stable/target/debug/t ]'
+check "marker under rustup kept" '[ -e $r/rustup/target/debug/u ]'
+check "marker under registry kept" '[ -e $r/.cargo/registry/target/r ]'
 check "target-spec/ in git checkouts kept" '[ -e $r/cargo/git/checkouts/foo-abc/1234/crates/target-spec/src/lib.rs ]'
 check "real target under git checkouts kept" '[ -e $r/cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c ]'
 check "targets/ without CACHEDIR.TAG kept" '[ -e $r/src/targets/a.rs ] && [ -e $r/src/target-spec/b.rs ]'
+check "cachedir without target in path kept" '[ -e $r/ws/sccache/blob ]'
 
 setup; run FAKE_PODS="Running p1 vol
 "
@@ -75,7 +90,8 @@ echo "vol 1" > "$T/config/caps"
 
 # The CI's flock on the slot: held lock skips the slot, a free one is pruned.
 setup; echo > "$r/ws/target.lock"
-flock -n "$r/ws/target.lock" sleep 3 & holder=$!
+# -c is the portable form: old busybox flock requires it, util-linux accepts it.
+flock -n "$r/ws/target.lock" -c 'sleep 3' & holder=$!
 sleep 1
 run FAKE_PODS=
 check "held lock: slot skipped" '[ -e $r/ws/target/debug/old ] && grep -q "locked by a run" $T/out && [ $rc -eq 0 ]'
@@ -87,8 +103,30 @@ check "free lock: slot pruned" '[ ! -e $r/ws/target/debug/old ] && [ -e $r/ws/ta
 setup; run FAKE_PODS= FAKE_BUSY_AFTER=1
 check "turns busy mid-run: stopped, nothing deleted" '[ -e $r/ws/target/debug/old ] && grep -q "stopped" $T/out'
 
+# The pod check every 200 deletions: busy mid-slot stops the volume after
+# about 200 files (the 251st old file may or may not be among them).
+setup
+mkdir -p "$r/ws/target/debug/many"
+i=0; while [ "$i" -lt 250 ]; do echo data > "$r/ws/target/debug/many/f$i"; i=$((i + 1)); done
+old "$r"/ws/target/debug/many/f*
+run FAKE_PODS= FAKE_BUSY_AFTER=2
+check "busy mid-slot: stopped, some deleted, rest kept" \
+  'grep -q "stopped" $T/out && [ $(find $r/ws/target/debug/many -type f | wc -l) -ge 50 ] && [ $(find $r/ws/target/debug/many -type f | wc -l) -le 51 ]'
+
 # A file touched after the scan is not removed.
 setup; touch "$r/ws/target/debug/old"; run FAKE_PODS=
 check "recently modified file kept" '[ -e $r/ws/target/debug/old ]'
+
+# The deny-list as a unit: every pattern must match its path, and the real
+# slot must pass. find never descends under some of these, so only this
+# pins the pattern.
+sed -n '/^protected() {$/,/^}$/p' "$T/prune.sh" > "$T/protected.sh"
+. "$T/protected.sh"
+for p in mirror/x/target toolchains/stable/target rustup/target .cargo/registry/target \
+  cargo-home/x/target cargo/git/checkouts/foo/target cargo/git/db/pack cargo/registry/cache \
+  ws/target.lock .git/objects/target; do
+  if protected "$r/$p/"; then echo "ok   deny-list $p"; else echo "FAIL deny-list $p"; fail=1; fi
+done
+if protected "$r/ws/target/"; then echo "FAIL deny-list blocks the real slot"; fail=1; else echo "ok   real slot allowed"; fi
 
 exit $fail
