@@ -66,16 +66,19 @@ spec:
             # PipelineRuns created by hand (agents' experiments, manual e2e).
             - {name: pac-manual, nominalQuota: 4}
     # tuna-check's cache is a hostPath on both nodes (repo-tuna-desktop.yaml).
-    # Karnataka first, 1 slot: 2 concurrent checks (bootstrap apt + cold
-    # target) held its root NVMe (k3s, CI, podman) at 48-66% IO pressure
-    # for 4 min (2026-12-21 03:35Z); the line is 30%. Bihar takes the
+    # Karnataka first, 2 slots: 2 concurrent checks with bootstrap apt and a
+    # cold target held its root NVMe at 48-66% IO pressure (03:35Z), but
+    # with the prebuilt CI image (no apt), warm line-tables slots and the git
+    # mirror (tuna-desktop #2153/#2155/#2157/#2158), 2-3 checks peaked at
+    # 50% some avg60 (04:16-04:35Z); the soft line is 60% now that etcd has
+    # its own NVMe. Bihar takes the
     # overflow, 3 slots: 4 checks held its QLC disk at 56-71% (03:47-03:54Z,
     # tuna-check ~36 GiB per 4 min; Konflux builds ~2 GiB).
     - coveredResources: [pac-repo-tuna-desktop]
       flavors:
         - name: node-karnataka
           resources:
-            - {name: pac-repo-tuna-desktop, nominalQuota: 1}
+            - {name: pac-repo-tuna-desktop, nominalQuota: 2}
         - name: node-bihar
           resources:
             - {name: pac-repo-tuna-desktop, nominalQuota: 3}
