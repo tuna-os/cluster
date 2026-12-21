@@ -20,11 +20,11 @@
 #                   in default-tenant: nodeSelector from the run's Kueue
 #                   flavor (label tunaos.org/kueue-node, as in #54; bihar if
 #                   absent), the bihar taint toleration, requests sized to
-#                   measured use, and the cache workspace's PVC swapped for
-#                   the node's hostPath /var/lib/konflux-cache/cache.
+#                   measured use, the cache workspace's PVC swapped for
+#                   the node's hostPath /var/lib/konflux-cache/cache, and
+#                   step-build's /var/lib/mock on a konflux-scratch volume.
 #   scratch.yaml    storage class konflux-scratch, served by a second
-#                   local-path provisioner with a per-node path under
-#                   /var/lib/konflux-cache/scratch.
+#                   local-path provisioner with per-node paths (see there).
 #   reaper.yaml     deletes finished build pods every 5 min (each keeps
 #                   4-5G of writable layer on the node until deleted).
 #   cache.yaml      the old bihar local PV/PVC for the cache workspace. No
