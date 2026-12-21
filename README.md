@@ -27,6 +27,7 @@ infrastructure/
   tekton-config/          the one key we own in Tekton's config-defaults (guarded)
   arc-runners/            ARC controller and tuna-ci runner sets as HelmReleases (not adopted yet)
   cluster-observer/       read-only health checks every 30 min that file, refresh and close GitHub issues for hive-lite
+docs/control-plane.md     karnataka's k3s server: etcd disk, snapshots, restore runbook, kubelet reservations
 reports/                  cluster report written by cluster-observer (bot PRs, unguarded): read it first when diagnosing
 apps/
   hive-lite-reef/         hive-lite reef spoke: namespace guardrails, RBAC, fast NVMe PVs, daemon
