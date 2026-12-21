@@ -28,27 +28,30 @@ spec:
 # karnataka production runs. Seeded with karnataka's toolchains, registry
 # and apt archives (not target/). Disposable: deleting the directory costs
 # one cold run (compiles come back from sccache, 98-100% hits).
-# Create the directory first: ssh bihar sudo install -d -m 0777 /var/lib/bihar-volumes/pac-tuna-desktop-cache
+# Since 2026-12-21 the PV is a hostPath without node affinity, at
+# /var/lib/tuna-ci-cache/tuna-desktop on every node (a symlink to
+# /var/lib/bihar-volumes/pac-tuna-desktop-cache on bihar and to
+# /var/lib/k3s-fast/pac-tuna-desktop-cache on karnataka). Each node keeps its
+# own copy, so a run uses whichever node Kueue admits it to (queues.yaml:
+# node-karnataka first, node-bihar overflow) — including PR branches whose
+# .tekton still mounts this PVC rather than tuna-desktop#2156's hostPath.
+# Create on each node: sudo install -d -m 0777 <dir> && sudo ln -sfn <dir> /var/lib/tuna-ci-cache/tuna-desktop
 apiVersion: v1
 kind: PersistentVolume
-metadata: {name: bihar-pac-tuna-desktop-cache}
+metadata: {name: any-node-pac-tuna-desktop-cache}
 spec:
   capacity: {storage: 200Gi}
-  accessModes: [ReadWriteOnce]
+  accessModes: [ReadWriteMany]
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""
   claimRef: {namespace: pac-tuna-os, name: tuna-desktop-cache}
-  local: {path: /var/lib/bihar-volumes/pac-tuna-desktop-cache}
-  nodeAffinity:
-    required:
-      nodeSelectorTerms:
-        - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [bihar]}]
+  hostPath: {path: /var/lib/tuna-ci-cache/tuna-desktop, type: Directory}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: {name: tuna-desktop-cache, namespace: pac-tuna-os}
 spec:
-  accessModes: [ReadWriteOnce]
+  accessModes: [ReadWriteMany]
   storageClassName: ""
-  volumeName: bihar-pac-tuna-desktop-cache
+  volumeName: any-node-pac-tuna-desktop-cache
   resources: {requests: {storage: 200Gi}}

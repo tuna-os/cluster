@@ -65,15 +65,18 @@ spec:
             - {name: pac-repo-other, nominalQuota: 2}
             # PipelineRuns created by hand (agents' experiments, manual e2e).
             - {name: pac-manual, nominalQuota: 4}
-    # tuna-check's cache becomes a hostPath on both nodes (tuna-desktop#2156).
-    # Until runs created before that have drained (they mount the PVC on
-    # bihar), bihar only; then node-karnataka (2: its root NVMe's IO
-    # pressure stays at or under 30% with about that many) goes first.
+    # tuna-check's cache is a hostPath on both nodes (repo-tuna-desktop.yaml).
+    # Karnataka first, 2 slots: more pushed its root NVMe (k3s, CI, podman)
+    # past 30% IO pressure. Bihar takes the overflow, 3 slots: 4 held its
+    # QLC disk at 50-60% pressure (2026-12-21 01:00-02:00Z).
     - coveredResources: [pac-repo-tuna-desktop]
       flavors:
+        - name: node-karnataka
+          resources:
+            - {name: pac-repo-tuna-desktop, nominalQuota: 2}
         - name: node-bihar
           resources:
-            - {name: pac-repo-tuna-desktop, nominalQuota: 4}
+            - {name: pac-repo-tuna-desktop, nominalQuota: 3}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
