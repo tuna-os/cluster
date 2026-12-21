@@ -54,7 +54,7 @@ spec:
       flavors:
         - name: default-flavor
           resources:
-            - {name: tekton.dev/pipelineruns, nominalQuota: 22}
+            - {name: tekton.dev/pipelineruns, nominalQuota: 20}
             - {name: pac-repo-cluster, nominalQuota: 2}
             - {name: pac-repo-gtk-office-suite, nominalQuota: 3}
             - {name: pac-repo-hive-lite, nominalQuota: 2}
@@ -119,7 +119,7 @@ spec:
           resources:
             # Every default-tenant run; at least the sum of the
             # konflux-utah-packages quotas below.
-            - {name: tekton.dev/pipelineruns, nominalQuota: 22}
+            - {name: tekton.dev/pipelineruns, nominalQuota: 20}
     # utah-packages builds, one slot per run, per node. The patched
     # tekton-kueue controller labels an admitted run with its flavor's node
     # and utah-packages-placement/placement.yaml makes that the pods'
@@ -152,7 +152,12 @@ spec:
     #          sustained, /var 139G -> 112G. Its root NVMe at 100% util:
     #          mostly non-Konflux (podman cargo builds, tuna-check), but
     #          the soft gate is breached: karnataka back to 6.
-    #   b16/k6
+    #   b16/k6 06:40-07:10Z 36 ok/h (b 25.8, k 9.9). karnataka root NVMe
+    #          100% util, load ~540, containerd timeouts; /var 89-97G free
+    #          (hard gate). Writers: tuna-check pods and podman cargo
+    #          builds; Konflux scratch + mock moved to nvme1n1 (#68, #69).
+    #          Hard stop: karnataka to 4.
+    #   b16/k4
     - coveredResources: [konflux-utah-packages]
       flavors:
         - name: node-bihar
@@ -160,7 +165,7 @@ spec:
             - {name: konflux-utah-packages, nominalQuota: 16}
         - name: node-karnataka
           resources:
-            - {name: konflux-utah-packages, nominalQuota: 6}
+            - {name: konflux-utah-packages, nominalQuota: 4}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
