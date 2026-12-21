@@ -295,37 +295,23 @@ spec:
           - effect: NoSchedule
             key: tuna-os/slow-link
             operator: Exists
+        # emptyDir, not generic ephemeral PVCs: the admission policy
+        # tuna-ci-runner-pods (tuna-desktop .github/runners/cluster.yaml) allows
+        # only tuna-ci-scratch claims, and those volumes are on karnataka. Same
+        # disk on bihar either way; the pod's ephemeral-storage limit caps the sum.
         volumes:
           - emptyDir:
               medium: Memory
               sizeLimit: 2Gi
             name: dshm
-          - ephemeral:
-              volumeClaimTemplate:
-                spec:
-                  accessModes:
-                    - ReadWriteOnce
-                  resources:
-                    requests:
-                      storage: 40Gi
+          - emptyDir:
+              sizeLimit: 40Gi
             name: work
-          - ephemeral:
-              volumeClaimTemplate:
-                spec:
-                  accessModes:
-                    - ReadWriteOnce
-                  resources:
-                    requests:
-                      storage: 120Gi
+          - emptyDir:
+              sizeLimit: 120Gi
             name: containers-root
-          - ephemeral:
-              volumeClaimTemplate:
-                spec:
-                  accessModes:
-                    - ReadWriteOnce
-                  resources:
-                    requests:
-                      storage: 20Gi
+          - emptyDir:
+              sizeLimit: 20Gi
             name: containers-runner
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
