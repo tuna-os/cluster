@@ -68,7 +68,8 @@ spec:
               Object.spec.volumes{name: object.spec.volumes[variables.cacheIndex].name,
                 hostPath: Object.spec.volumes.hostPath{path: "/var/lib/konflux-cache/cache", type: "Directory"}}}]
     # Mock root: step-build's mock chroot (/var/lib/mock, ~10 GiB of dnf
-    # installs per build) otherwise lands in the container's overlay layer on
+    # installs per build) and its package cache (/var/cache/mock, ~4 GiB)
+    # otherwise land in the container's overlay layer on
     # the node's root disk; on bihar that saturated the QLC root (95% util)
     # while the SATA RAID0 idled. A generic ephemeral volume on the
     # konflux-scratch class (scratch.yaml) spreads it over the node's scratch
@@ -83,7 +84,9 @@ spec:
                 "accessModes": dyn(["ReadWriteOnce"]), "storageClassName": dyn("konflux-scratch"),
                 "resources": dyn({"requests": {"storage": "50Gi"}})}}})}},
              JSONPatch{op: "add", path: "/spec/containers/" + string(variables.buildIndex) + "/volumeMounts/-",
-              value: Object.spec.containers.volumeMounts{name: "mock-root", mountPath: "/var/lib/mock"}}]
+              value: Object.spec.containers.volumeMounts{name: "mock-root", mountPath: "/var/lib/mock", subPath: "lib"}},
+             JSONPatch{op: "add", path: "/spec/containers/" + string(variables.buildIndex) + "/volumeMounts/-",
+              value: Object.spec.containers.volumeMounts{name: "mock-root", mountPath: "/var/cache/mock", subPath: "cache"}}]
     # Tekton's default pod template already adds this toleration; this keeps
     # the policy correct on its own.
     - patchType: JSONPatch
