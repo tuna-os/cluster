@@ -45,7 +45,7 @@ spec:
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: tunaos-ci-cache, namespace: pac-tuna-os}
+metadata: {name: tunaos-ci-cache, namespace: pac-tuna-os, labels: {janitor.tuna-os.org/retain: "true"}}
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: ""
@@ -64,6 +64,7 @@ kind: PersistentVolumeClaim
 metadata:
   name: tunaos-image-cache
   namespace: pac-tuna-os
+  labels: {janitor.tuna-os.org/retain: "true"}
   annotations: {volume.kubernetes.io/selected-node: bihar}
 spec:
   accessModes: [ReadWriteOnce]
@@ -80,6 +81,7 @@ kind: PersistentVolumeClaim
 metadata:
   name: tunaos-nix-store
   namespace: pac-tuna-os
+  labels: {janitor.tuna-os.org/retain: "true"}
   annotations: {volume.kubernetes.io/selected-node: bihar}
 spec:
   accessModes: [ReadWriteOnce]

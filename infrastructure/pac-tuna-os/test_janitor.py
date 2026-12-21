@@ -19,8 +19,21 @@ class Janitor(unittest.TestCase):
             manifest,
         )
         self.assertIn(
-            "PVCs without an owner reference are deleted after 24 hours", manifest
+            "Unowned PVCs without the janitor-retain label are deleted after "
+            "24 hours",
+            manifest,
         )
+
+    def test_all_static_cache_claims_are_retained(self):
+        claims = [
+            document
+            for document in MANIFEST.parent.glob("*.yaml")
+            for document in document.read_text().split("---")
+            if "kind: PersistentVolumeClaim" in document
+        ]
+        self.assertTrue(claims, "no static PVCs found")
+        for claim in claims:
+            self.assertIn("janitor.tuna-os.org/retain: \"true\"", claim)
 
     def test_deletes_only_old_pvcs_without_owner_references(self):
         manifest = MANIFEST.read_text()
@@ -58,11 +71,23 @@ class Janitor(unittest.TestCase):
                 'case "$1 $2" in\n'
                 '  "get pipelineruns") ;;\n'
                 '  "get persistentvolumeclaims")\n'
-                '    printf "%s\\n" '
+                '    case " $* " in\n'
+                '      *" -l !janitor.tuna-os.org/retain "*)\n'
+                '        printf "%s\\n" '
                 '"orphan-old 2025-12-30T23:59:59Z " '
                 '"orphan-new 2025-12-31T00:00:01Z " '
                 '"run-owned-old 2025-12-30T23:59:59Z PipelineRun, " '
-                '"controller-owned-old 2025-12-30T23:59:59Z Deployment,"\n'
+                '"controller-owned-old 2025-12-30T23:59:59Z Deployment "\n'
+                '        ;;\n'
+                '      *)\n'
+                '        printf "%s\\n" '
+                '"orphan-old 2025-12-30T23:59:59Z " '
+                '"orphan-new 2025-12-31T00:00:01Z " '
+                '"run-owned-old 2025-12-30T23:59:59Z PipelineRun, " '
+                '"controller-owned-old 2025-12-30T23:59:59Z Deployment " '
+                '"tunaos-ci-cache 2025-12-30T23:59:59Z "\n'
+                '        ;;\n'
+                '    esac\n'
                 "    ;;\n"
                 "esac\n"
             )
@@ -92,6 +117,14 @@ class Janitor(unittest.TestCase):
                 "delete persistentvolumeclaim -n pac-tuna-os orphan-old "
                 "--ignore-not-found --wait=false"
             ],
+        )
+        self.assertTrue(
+            any(
+                "get persistentvolumeclaims -n pac-tuna-os -l "
+                "!janitor.tuna-os.org/retain -o jsonpath=" in call
+                for call in kubectl_calls
+            ),
+            kubectl_calls,
         )
 
 

@@ -6,8 +6,8 @@
 #   failed, timed-out and cancelled runs that finished more than 7 days ago.
 # Their TaskRuns, pods and Kueue Workloads go with them (owner references).
 # Running and pending runs have no completionTime and are never touched.
-# PVCs without an owner reference are deleted after 24 hours; this leaves
-# PipelineRun-owned and other controller-owned claims alone.
+# Unowned PVCs without the janitor-retain label are deleted after 24 hours;
+# static persistent cache claims carry that label and are excluded.
 # PaC's max-keep-runs (5 per pipeline, in every .tekton) prunes by count on
 # top of this.
 apiVersion: v1
@@ -81,7 +81,7 @@ spec:
                     fi
                   done
                   echo "deleting unowned PVCs created before $pvc_cut"
-                  kubectl get persistentvolumeclaims -n pac-tuna-os -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.creationTimestamp}{" "}{range .metadata.ownerReferences[*]}{.kind}{","}{end}{"\n"}{end}' |
+                  kubectl get persistentvolumeclaims -n pac-tuna-os -l '!janitor.tuna-os.org/retain' -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.creationTimestamp}{" "}{range .metadata.ownerReferences[*]}{.kind}{","}{end}{"\n"}{end}' |
                   while read -r name created owners; do
                     [ -n "$name" ] || continue
                     [ -z "$owners" ] || continue

@@ -25,6 +25,7 @@ kind: PersistentVolumeClaim
 metadata:
   name: installer-ci-cache
   namespace: pac-tuna-os
+  labels: {janitor.tuna-os.org/retain: "true"}
   # local-path: provision on bihar (big disk, idle IO); karnataka's scratch
   # disk is a QLC SSD that thrashes under heavy writes. A cache PVC pins
   # every pod that mounts it to its node.
@@ -46,6 +47,7 @@ kind: PersistentVolumeClaim
 metadata:
   name: installer-flatpak-cache
   namespace: pac-tuna-os
+  labels: {janitor.tuna-os.org/retain: "true"}
   annotations: {volume.kubernetes.io/selected-node: bihar}
 spec:
   accessModes: [ReadWriteOnce]
