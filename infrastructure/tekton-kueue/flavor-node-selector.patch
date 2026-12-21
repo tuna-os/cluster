@@ -1,38 +1,22 @@
 diff --git a/internal/controller/pipelinerun_controller.go b/internal/controller/pipelinerun_controller.go
-index 8a30f2b..9b5a928 100644
+index 8a30f2b..10ecd63 100644
 --- a/internal/controller/pipelinerun_controller.go
 +++ b/internal/controller/pipelinerun_controller.go
-@@ -26,6 +26,7 @@ import (
- 	"sigs.k8s.io/kueue/pkg/controller/jobframework"
- 	"sigs.k8s.io/kueue/pkg/podset"
- 
-+	"github.com/tektoncd/pipeline/pkg/apis/pipeline/pod"
- 	tekv1 "github.com/tektoncd/pipeline/pkg/apis/pipeline/v1"
- 	corev1 "k8s.io/api/core/v1"
- 
-@@ -292,6 +293,26 @@ func (p *PipelineRun) RestorePodSetsInfo(_ context.Context, podSetsInfo []podset
+@@ -292,6 +292,18 @@ func (p *PipelineRun) RestorePodSetsInfo(_ context.Context, podSetsInfo []podset
  // RunWithPodSetsInfo implements jobframework.GenericJob.
  func (p *PipelineRun) RunWithPodSetsInfo(_ context.Context, _ client.Client, podSetsInfo []podset.PodSetInfo) error {
  	p.Spec.Status = ""
-+	// tuna-os patch: apply the admitted ResourceFlavors' nodeLabels and
-+	// tolerations to every TaskRun pod, so a flavor per node steers the run.
++	// tuna-os patch: record the admitted ResourceFlavor's node as a label.
++	// Tekton rejects any other spec change on an existing PipelineRun, but
++	// labels are metadata and Tekton copies them to the TaskRuns and pods,
++	// where a MutatingAdmissionPolicy turns the label into a nodeSelector.
 +	for _, info := range podSetsInfo {
-+		if len(info.NodeSelector) == 0 && len(info.Tolerations) == 0 {
-+			continue
-+		}
-+		if p.Spec.TaskRunTemplate.PodTemplate == nil {
-+			p.Spec.TaskRunTemplate.PodTemplate = &pod.PodTemplate{}
-+		}
-+		pt := p.Spec.TaskRunTemplate.PodTemplate
-+		if len(info.NodeSelector) > 0 {
-+			if pt.NodeSelector == nil {
-+				pt.NodeSelector = map[string]string{}
++		if node := info.NodeSelector["kubernetes.io/hostname"]; node != "" {
++			if p.Labels == nil {
++				p.Labels = map[string]string{}
 +			}
-+			for k, v := range info.NodeSelector {
-+				pt.NodeSelector[k] = v
-+			}
++			p.Labels["tunaos.org/kueue-node"] = node
 +		}
-+		pt.Tolerations = append(pt.Tolerations, info.Tolerations...)
 +	}
  	return nil
  }
