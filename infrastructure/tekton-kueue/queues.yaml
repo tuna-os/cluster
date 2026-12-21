@@ -54,7 +54,7 @@ spec:
       flavors:
         - name: default-flavor
           resources:
-            - {name: tekton.dev/pipelineruns, nominalQuota: 20}
+            - {name: tekton.dev/pipelineruns, nominalQuota: 24}
             - {name: pac-repo-cluster, nominalQuota: 2}
             - {name: pac-repo-gtk-office-suite, nominalQuota: 3}
             - {name: pac-repo-hive-lite, nominalQuota: 2}
@@ -119,7 +119,7 @@ spec:
           resources:
             # Every default-tenant run; at least the sum of the
             # konflux-utah-packages quotas below.
-            - {name: tekton.dev/pipelineruns, nominalQuota: 20}
+            - {name: tekton.dev/pipelineruns, nominalQuota: 24}
     # utah-packages builds, one slot per run, per node. The patched
     # tekton-kueue controller labels an admitted run with its flavor's node
     # and utah-packages-placement/placement.yaml makes that the pods'
@@ -141,15 +141,22 @@ spec:
     #          b 20.7 min; clone k 1.5, b 4.0 min. PSI k some ~30% full
     #          ~25% (one 60s spike to 53/44%), b ~1-12%; etcd p99 <= 8 ms.
     #          Finished pods kept 4-5G each on /var: reaper.yaml (#63).
-    #   b12/k6 bihar's disks are idle; its Wi-Fi is the limit.
+    #   b12/k6 05:11-05:36Z 38 ok/h; bihar QLC root at 95% util (mock
+    #          chroot in the container overlay), PSI b full up to 54%.
+    #          #65 moved /var/lib/mock to a konflux-scratch volume: QLC
+    #          95% -> 23% util.
+    #          05:40-05:59Z 53 ok/h (k 28.3, b 25.2); p50 build-rpm k 9.6,
+    #          b 28.2 min; clone k 1.7, b 3.0 min. PSI k some ~20-38% full
+    #          ~10-29%, b <=16%; etcd p99 <=16 ms; k /var >=128G.
+    #   b16/k8
     - coveredResources: [konflux-utah-packages]
       flavors:
         - name: node-bihar
           resources:
-            - {name: konflux-utah-packages, nominalQuota: 12}
+            - {name: konflux-utah-packages, nominalQuota: 16}
         - name: node-karnataka
           resources:
-            - {name: konflux-utah-packages, nominalQuota: 6}
+            - {name: konflux-utah-packages, nominalQuota: 8}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
