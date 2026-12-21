@@ -1,5 +1,5 @@
 # Prunes finished PipelineRuns and TaskRuns in default-tenant (Konflux)
-# that completed more than 24 h ago, by name. Deleting a PipelineRun takes
+# that completed more than 6 h ago, by name. Deleting a PipelineRun takes
 # its TaskRuns and their pods with it.
 #
 # Was applied by hand on 2026-12-17 (bitnami/kubectl:latest, 256Mi). It was
@@ -7,6 +7,10 @@
 # jsonpath` held all ~3600 runs (each with its full pipelineSpec in status)
 # in memory, so nothing was pruned. Now it pages through the API 100 items
 # at a time with jq and deletes each page in batches; limit 1Gi as headroom.
+#
+# Retention cut from 24 h to 6 h on 2026-12-21: a backlog of ~2700 finished
+# runs (all still carrying the PaC finalizer and state labels) helped stall
+# the PaC watcher, so no pac-tuna-os status was reported for over an hour.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: tekton-pruner, namespace: default-tenant}
@@ -62,7 +66,7 @@ spec:
               args:
                 - |
                   set -eu
-                  cutoff=$(date -u -d "@$(( $(date +%s) - 86400 ))" +%Y-%m-%dT%H:%M:%SZ)
+                  cutoff=$(date -u -d "@$(( $(date +%s) - 21600 ))" +%Y-%m-%dT%H:%M:%SZ)
                   echo "pruning finished runs completed before $cutoff"
                   for kind in pipelineruns taskruns; do
                     n=0; cont=""
