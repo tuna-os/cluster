@@ -40,6 +40,7 @@ chmod +x "$T/bin/kubectl"
 chmod +x "$T/bin/rm"
 
 old() { touch -t "$(date -u -d "@$(( $(date +%s) - 2592000 ))" +%Y%m%d%H%M.%S)" "$@"; }
+two_days_old() { touch -t "$(date -u -d "@$(( $(date +%s) - 172800 ))" +%Y%m%d%H%M.%S)" "$@"; }
 # A cargo target directory: cargo writes CACHEDIR.TAG at its top.
 mk_target() { mkdir -p "$1/debug"; echo sig > "$1/CACHEDIR.TAG"; }
 
@@ -122,6 +123,20 @@ dd if=/dev/zero of="$r/ws/target/debug/recent" bs=1024 count=1024 2>/dev/null
 echo "vol 2" > "$T/config/caps"; prune_script=$T/prune-smallcap.sh; run FAKE_PODS=; prune_script=$T/prune.sh
 check "cap prune meets cap when deletable files suffice" \
   '[ "$rc" -eq 0 ] && [ "$(du -sk "$r" | cut -f1)" -le 16 ] && ! grep -q "remains over cap" "$T/out"'
+
+# The cap pass orders candidates across the whole volume, not slot by slot.
+setup
+rm -rf "$r"; a_file=$r/a/target/debug/recent; b_file=$r/b/target/debug/recent
+mk_target "$r/a/target"; mk_target "$r/b/target"
+dd if=/dev/zero of="$a_file" bs=1024 count=1024 2>/dev/null
+dd if=/dev/zero of="$b_file" bs=1024 count=1024 2>/dev/null
+two_days_old "$b_file"
+used=$(du -sk "$r" | cut -f1)
+echo "vol $(((used - 512) / 8))" > "$T/config/caps"
+prune_script=$T/prune-smallcap.sh; run FAKE_PODS=; prune_script=$T/prune.sh
+echo "vol 1" > "$T/config/caps"
+check "cap prunes the globally oldest file across slots" \
+  '[ "$rc" -eq 0 ] && [ ! -e "$b_file" ] && [ -e "$a_file" ] && ! grep -q "remains over cap" "$T/out"'
 
 # If no discovered target slot can reduce usage, the job reports an unmet cap
 # and fails rather than silently claiming success.

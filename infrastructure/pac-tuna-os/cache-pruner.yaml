@@ -16,12 +16,13 @@
 #      lock files, the *lock* files next to it (the CI flocks each target slot
 #      for the whole run; the exact names live in the repos' scripts/ci-pac-job,
 #      not here, so any *lock* file counts except Cargo.lock). A held lock
-#      skips the slot. Before each rm the file is stat'ed again and kept if
-#      it was touched since the cutoff (age pass) or since the scan (cap
-#      pass); the cap pass only counts files it actually deleted.
+#      skips the slot. The cap pass holds all unlocked slots' locks while
+#      deleting globally oldest-first. Before each rm the file is stat'ed again
+#      and kept if touched since the cutoff (age pass) or scan (cap pass); the
+#      cap pass only counts files it actually deleted.
 #   4. deletes files not accessed or modified for MAX_AGE_DAYS, then, if the
-#      volume is still over its cap, the oldest files (by atime) of each slot
-#      until it is under.
+#      volume is still over its cap, the oldest files by atime across the
+#      volume until it is under.
 # Added capabilities take effect only for uid 0 because Kubernetes sets no
 # ambient capabilities (kubernetes/kubernetes#56374). The job runs as uid 0
 # with every capability dropped except DAC_OVERRIDE and FOWNER, so it can
@@ -176,44 +177,93 @@ spec:
                     fi
                     return 0
                   }
-                  # One pass over slot $slot_dir; $mode is age or cap.
+                  # One age pass over slot $slot_dir.
                   prune_slot() {
                     scan_ts=$(date +%s)
                     find "$slot_dir" -xdev -type f ! -name '*lock*' -exec stat -c '%X %s %n' {} + 2>/dev/null | sort -n > "$list"
                     n=0
-                    if [ "$mode" = age ]; then
-                      while read -r at sz path; do
-                        [ "$at" -lt "$cutoff" ] || break
-                        rm_checked age "$cutoff" "$path"
-                        n=$((n + 1))
-                        if [ $((n % 200)) = 0 ]; then
-                          busy=$(busy_pods "$pvc") || return $?
-                          [ -z "$busy" ] || return 3
-                        fi
-                      done < "$list"
-                    else
-                      now_kb=$(used_kb "$root")
-                      while [ "$now_kb" -gt "$cap_kb" ] && read -r at sz path; do
-                        [ -e "$path" ] || continue
-                        rm_checked cap "$scan_ts" "$path"
-                        # Only count it if the rm really deleted it:
-                        # rm_checked keeps files touched since the scan.
-                        [ -e "$path" ] || now_kb=$((now_kb - (sz + 1023) / 1024))
-                        n=$((n + 1))
-                        if [ $((n % 200)) = 0 ]; then
-                          busy=$(busy_pods "$pvc") || return $?
-                          [ -z "$busy" ] || return 3
-                        fi
-                      done < "$list"
-                    fi
+                    while read -r at sz path; do
+                      [ "$at" -lt "$cutoff" ] || break
+                      rm_checked age "$cutoff" "$path"
+                      n=$((n + 1))
+                      if [ $((n % 200)) = 0 ]; then
+                        busy=$(busy_pods "$pvc") || return $?
+                        [ -z "$busy" ] || return 3
+                      fi
+                    done < "$list"
+                  }
+                  # One global cap pass over all unlocked target slots.
+                  prune_cap() {
+                    now_kb=$(used_kb "$root")
+                    n=0
+                    while [ "$now_kb" -gt "$cap_kb" ] && read -r at sz path; do
+                      [ -e "$path" ] || continue
+                      rm_checked cap "$scan_ts" "$path"
+                      # Only count it if the rm really deleted it:
+                      # rm_checked keeps files touched since the scan.
+                      [ -e "$path" ] || now_kb=$((now_kb - (sz + 1023) / 1024))
+                      n=$((n + 1))
+                      if [ $((n % 200)) = 0 ]; then
+                        busy=$(busy_pods "$pvc") || return $?
+                        [ -z "$busy" ] || return 3
+                      fi
+                    done < "$list"
                   }
                   # Prune every slot of the volume in $mode. Returns 3 if the
                   # volume turned busy.
                   prune_all() {
+                    if [ "$mode" = cap ]; then
+                      : > "$slots.unlocked"
+                      : > "$slots.locks"
+                      while read -r slot_dir; do
+                        busy=$(busy_pods "$pvc") || return $?
+                        if [ -n "$busy" ]; then echo "$pvc: in use by $busy, stopped"; return 3; fi
+                        if [ "$(used_kb "$root")" -le "$cap_kb" ]; then return 0; fi
+                        locks=$(lock_files "$slot_dir")
+                        nl=$(printf '\n_'); set -f; IFS=${nl%_}
+                        # shellcheck disable=SC2086
+                        set -- $locks
+                        unset IFS; set +f
+                        run_cmd=true hrc=0
+                        hold "$@" || hrc=$?
+                        case $hrc in
+                          0)
+                            echo "$slot_dir" >> "$slots.unlocked"
+                            [ -z "$locks" ] || printf '%s\n' "$locks" >> "$slots.locks"
+                            ;;
+                          75) locked=1; echo "$pvc: $slot_dir locked by a run, skipped" ;;
+                          *) return "$hrc" ;;
+                        esac
+                      done < "$slots"
+                      locks=$(sort -u "$slots.locks")
+                      scan_ts=$(date +%s)
+                      : > "$list.unsorted"
+                      while read -r slot_dir; do
+                        find "$slot_dir" -xdev -type f ! -name '*lock*' -exec stat -c '%X %s %n' {} + 2>/dev/null >> "$list.unsorted"
+                      done < "$slots.unlocked"
+                      sort -n "$list.unsorted" > "$list"
+                      [ -s "$list" ] || return 0
+                      run_cmd=prune_cap hrc=0
+                      if [ -n "$locks" ]; then
+                        nl=$(printf '\n_'); set -f; IFS=${nl%_}
+                        # shellcheck disable=SC2086
+                        set -- $locks
+                        unset IFS; set +f
+                        hold "$@" || hrc=$?
+                      else
+                        prune_cap || hrc=$?
+                      fi
+                      case $hrc in
+                        0) ;;
+                        75) locked=1; echo "$pvc: slots-locked"; return 0 ;;
+                        3) echo "$pvc: in use, stopped"; return 3 ;;
+                        *) return "$hrc" ;;
+                      esac
+                      return 0
+                    fi
                     while read -r slot_dir; do
                       busy=$(busy_pods "$pvc") || return $?
                       if [ -n "$busy" ]; then echo "$pvc: in use by $busy, stopped"; return 3; fi
-                      if [ "$mode" = cap ] && [ "$(used_kb "$root")" -le "$cap_kb" ]; then return 0; fi
                       locks=$(lock_files "$slot_dir")
                       nl=$(printf '\n_'); set -f; IFS=${nl%_}
                       # shellcheck disable=SC2086
