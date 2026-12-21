@@ -10,8 +10,12 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 
 # Extract the embedded script and point it at the temp tree.
 awk '/^                  set -eu$/{on=1} /^          volumes:$/{on=0} on' "$yaml" |
-  sed -e 's/^                  //' -e "s#/config#$T/config#g" -e "s#/caches#$T/caches#g" -e "s#/tmp/files#$T/files#g" -e "s#/tmp/slots#$T/slots#g" -e "s#/tmp/delete-failures#$T/delete-failures#g" > "$T/prune.sh"
+  sed -e 's/^                  //' -e "s#/config#$T/config#g" -e "s#/caches#$T/caches#g" \
+    -e "s#/tmp/files#$T/files#g" -e "s#/tmp/slots#$T/slots#g" \
+    -e "s#/tmp/delete-failures#$T/delete-failures#g" > "$T/prune.sh"
 [ -s "$T/prune.sh" ] || { echo "FAIL could not extract script"; exit 1; }
+sed 's/cap \* 1024 \* 1024/cap * 8/' "$T/prune.sh" > "$T/prune-smallcap.sh"
+prune_script=$T/prune.sh
 
 mkdir -p "$T/bin" "$T/config"
 echo 7 > "$T/config/max-age-days"
@@ -67,7 +71,7 @@ setup() {
     "$r/cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c" "$r/src/targets/a.rs" "$r/src/target-spec/b.rs" "$r/ws/sccache/blob"
 }
 # shellcheck disable=SC2034
-run() { env PATH="$T/bin:$PATH" HOSTNAME=me FAKE_DIR="$T" REAL_RM="$REAL_RM" "$@" sh "$T/prune.sh" >"$T/out" 2>&1; rc=$?; }
+run() { env PATH="$T/bin:$PATH" HOSTNAME=me FAKE_DIR="$T" REAL_RM="$REAL_RM" "$@" sh "$prune_script" >"$T/out" 2>&1; rc=$?; }
 r=$T/caches/vol
 
 if grep -Eq '^[[:space:]]+runAsUser: 0$' "$yaml"; then
@@ -107,6 +111,38 @@ check "kubectl failure: nothing deleted, job fails" '[ -e $r/ws/target/debug/old
 
 setup; echo "vol 0" > "$T/config/caps"; run FAKE_PODS=
 check "cap prune removes recent target files" '[ ! -e $r/ws/target/debug/new ]'
+echo "vol 1" > "$T/config/caps"
+
+# When eligible files can bring the volume under its cap, the final usage
+# must actually satisfy the configured limit.
+setup
+rm -rf "$r"; mkdir -p "$r/ws/target/debug"
+echo sig > "$r/ws/target/CACHEDIR.TAG"
+dd if=/dev/zero of="$r/ws/target/debug/recent" bs=1024 count=1024 2>/dev/null
+echo "vol 2" > "$T/config/caps"; prune_script=$T/prune-smallcap.sh; run FAKE_PODS=; prune_script=$T/prune.sh
+check "cap prune meets cap when deletable files suffice" \
+  '[ "$rc" -eq 0 ] && [ "$(du -sk "$r" | cut -f1)" -le 16 ] && ! grep -q "remains over cap" "$T/out"'
+
+# If no discovered target slot can reduce usage, the job reports an unmet cap
+# and fails rather than silently claiming success.
+setup
+rm -rf "$r"; mkdir -p "$r/unmanaged"; echo data > "$r/unmanaged/keep"
+echo "vol 0" > "$T/config/caps"; run FAKE_PODS=
+check "unmet cap without eligible files fails visibly" \
+  '[ "$rc" -ne 0 ] && grep -q "vol: remains over cap" "$T/out"'
+echo "vol 1" > "$T/config/caps"
+
+# A locked slot is an intentional skip: surface why the cap remains unmet,
+# but keep the job successful so it can retry after the CI run.
+setup
+echo > "$r/ws/target.lock"
+echo "vol 0" > "$T/config/caps"
+flock -n "$r/ws/target.lock" -c 'sleep 3' & holder=$!
+sleep 1
+run FAKE_PODS=
+check "locked over-cap slot is reported as successful skip" \
+  '[ "$rc" -eq 0 ] && grep -q "remains over cap.*locked" "$T/out"'
+wait "$holder"
 echo "vol 1" > "$T/config/caps"
 
 # The CI's flock on the slot: held lock skips the slot, a free one is pruned.

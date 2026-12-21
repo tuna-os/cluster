@@ -108,6 +108,7 @@ spec:
                   slots=/tmp/slots
                   failure_file=/tmp/delete-failures
                   printf '0\n' > "$failure_file"
+                  cap_failures=0
                   # A path is protected if it is, or is inside, one of these.
                   protected() {
                     case "$1" in
@@ -213,7 +214,7 @@ spec:
                       hold "$@" || hrc=$?
                       case $hrc in
                         0) ;;
-                        75) echo "$pvc: $slot_dir locked by a run, skipped" ;;
+                        75) locked=1; echo "$pvc: $slot_dir locked by a run, skipped" ;;
                         3) echo "$pvc: in use, stopped"; return 3 ;;
                         *) return "$hrc" ;;
                       esac
@@ -221,6 +222,7 @@ spec:
                   }
                   while read -r pvc cap; do
                     [ -n "$pvc" ] || continue
+                    locked=0
                     root=/caches/$pvc
                     [ -d "$root" ] || { echo "$pvc: not mounted, skipped"; continue; }
                     busy=$(busy_pods "$pvc")
@@ -240,12 +242,24 @@ spec:
                       mode=cap rc=0
                       prune_all || rc=$?
                       [ "$rc" = 0 ] || [ "$rc" = 3 ] || exit "$rc"
-                      echo "$pvc: $(used_kb "$root") KiB after cap prune"
+                      final_kb=$(used_kb "$root")
+                      echo "$pvc: $final_kb KiB after cap prune"
+                      if [ "$final_kb" -gt "$cap_kb" ]; then
+                        if [ "$rc" = 3 ]; then
+                          echo "$pvc: remains over cap ($final_kb KiB), stopped because volume became busy"
+                        elif [ "$locked" = 1 ]; then
+                          echo "$pvc: remains over cap ($final_kb KiB), locked slots skipped"
+                        else
+                          echo "$pvc: remains over cap ($final_kb KiB)" >&2
+                          cap_failures=$((cap_failures + 1))
+                        fi
+                      fi
                     fi
                   done < /config/caps
                   failures=$(cat "$failure_file")
                   echo "total delete failures: $failures"
-                  [ "$failures" -eq 0 ] || exit 1
+                  echo "total unmet caps: $cap_failures"
+                  [ "$failures" -eq 0 ] && [ "$cap_failures" -eq 0 ] || exit 1
           volumes:
             - name: caps
               configMap:
