@@ -43,6 +43,32 @@ spec:
           object.spec.tolerations.exists(t, has(t.key) && t.key == "tuna-os/slow-link") ? [] :
             [JSONPatch{op: "add", path: "/spec/tolerations/-", value:
               Object.spec.tolerations{key: "tuna-os/slow-link", operator: "Exists", effect: "NoSchedule"}}]
+    # Requests sized to measured use (2026-12-21: ~0.4 CPU and ~180 MiB per
+    # build-rpm pod against 2 CPU / 8Gi requested), so the Konflux quota in
+    # tekton-kueue/queues.yaml, not bihar's allocatable, bounds concurrency.
+    # Only lowers a request (never above a limit); limits are unchanged.
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          object.spec.containers.exists(c, has(c.resources) && has(c.resources.requests) &&
+            'cpu' in c.resources.requests &&
+            quantity(c.resources.requests['cpu']).isGreaterThan(quantity(c.name == 'step-build' ? '500m' : '100m'))) ?
+          Object{spec: Object.spec{containers: object.spec.containers.filter(c,
+            has(c.resources) && has(c.resources.requests) && 'cpu' in c.resources.requests &&
+            quantity(c.resources.requests['cpu']).isGreaterThan(quantity(c.name == 'step-build' ? '500m' : '100m'))
+          ).map(c, Object.spec.containers{name: c.name, resources: Object.spec.containers.resources{
+            requests: {'cpu': c.name == 'step-build' ? '500m' : '100m'}}})}} : Object{}
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          object.spec.containers.exists(c, has(c.resources) && has(c.resources.requests) &&
+            'memory' in c.resources.requests &&
+            quantity(c.resources.requests['memory']).isGreaterThan(quantity(c.name == 'step-build' ? '1Gi' : '256Mi'))) ?
+          Object{spec: Object.spec{containers: object.spec.containers.filter(c,
+            has(c.resources) && has(c.resources.requests) && 'memory' in c.resources.requests &&
+            quantity(c.resources.requests['memory']).isGreaterThan(quantity(c.name == 'step-build' ? '1Gi' : '256Mi'))
+          ).map(c, Object.spec.containers{name: c.name, resources: Object.spec.containers.resources{
+            requests: {'memory': c.name == 'step-build' ? '1Gi' : '256Mi'}}})}} : Object{}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicyBinding

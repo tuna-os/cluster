@@ -66,17 +66,18 @@ spec:
             # PipelineRuns created by hand (agents' experiments, manual e2e).
             - {name: pac-manual, nominalQuota: 4}
     # tuna-check's cache is a hostPath on both nodes (repo-tuna-desktop.yaml).
-    # Karnataka first, 2 slots: more pushed its root NVMe (k3s, CI, podman)
-    # past 30% IO pressure. Bihar takes the overflow, 3 slots: 4 held its
-    # QLC disk at 50-60% pressure (2026-12-21 01:00-02:00Z).
+    # Karnataka first, 1 slot: 2 concurrent checks (bootstrap apt + cold
+    # target) held its root NVMe (k3s, CI, podman) at 48-66% IO pressure
+    # for 4 min (2026-12-21 03:35Z); the line is 30%. Bihar takes the
+    # overflow, 4 slots: 3 checks plus Konflux builds sat at 0.3-1.6%.
     - coveredResources: [pac-repo-tuna-desktop]
       flavors:
         - name: node-karnataka
           resources:
-            - {name: pac-repo-tuna-desktop, nominalQuota: 2}
+            - {name: pac-repo-tuna-desktop, nominalQuota: 1}
         - name: node-bihar
           resources:
-            - {name: pac-repo-tuna-desktop, nominalQuota: 3}
+            - {name: pac-repo-tuna-desktop, nominalQuota: 4}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
@@ -112,8 +113,14 @@ spec:
       flavors:
         - name: default-flavor
           resources:
-            - {name: tekton.dev/pipelineruns, nominalQuota: 4}
-            - {name: konflux-utah-packages, nominalQuota: 2}
+            - {name: tekton.dev/pipelineruns, nominalQuota: 10}
+            # utah-packages builds, on bihar (utah-packages-placement). Each
+            # uses ~0.4 CPU and ~180 MiB, a few MB/s of disk; requests are
+            # sized to that by the placement policy. Staged 2 -> 4 -> 6 -> 8
+            # (2026-12-21), each stage held 20 min while bihar IO PSI some
+            # avg60 <= 30% and no pac-tuna-os pod pends on bihar resources.
+            # Roll back one stage if avg60 > 40% for 5 min.
+            - {name: konflux-utah-packages, nominalQuota: 4}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
