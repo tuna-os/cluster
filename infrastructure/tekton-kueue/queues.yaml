@@ -160,7 +160,12 @@ spec:
     #          (hard gate). Writers: tuna-check pods and podman cargo
     #          builds; Konflux scratch + mock moved to nvme1n1 (#68, #69).
     #          Hard stop: karnataka to 4.
-    #   b16/k4
+    #   b16/k4 to 14:15Z. karnataka full avg60 38%, some 57%, etcd p99
+    #          16-32 ms bucket; root NVMe 100% util. Top writer: build-rpm
+    #          step-build overlay (in-container dnf install, ~1 GB/build
+    #          to /usr and /var/cache/libdnf5 on nvme0n1). Soft breach:
+    #          karnataka to 2.
+    #   b16/k2
     - coveredResources: [konflux-utah-packages]
       flavors:
         - name: node-bihar
@@ -168,7 +173,7 @@ spec:
             - {name: konflux-utah-packages, nominalQuota: 16}
         - name: node-karnataka
           resources:
-            - {name: konflux-utah-packages, nominalQuota: 4}
+            - {name: konflux-utah-packages, nominalQuota: 2}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
