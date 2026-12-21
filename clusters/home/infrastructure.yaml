@@ -202,3 +202,21 @@ spec:
     provider: sops
     secretRef:
       name: sops-age
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-monitoring-crds
+  namespace: flux-system
+spec:
+  suspend: false
+  interval: 10m
+  retryInterval: 2m
+  timeout: 5m
+  path: ./infrastructure/monitoring-crds
+  # never prune a CRD: deleting it would delete every ServiceMonitor with it
+  prune: false
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
