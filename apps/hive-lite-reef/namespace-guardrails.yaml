@@ -20,15 +20,16 @@ metadata:
 spec:
   hard:
     # reef on karnataka: max_parallel = 10 sessions x (2 CPU / 12Gi limits),
-    # plus the daemon. Limits stay at half the node's 32 cores so
-    # Konflux/CI keep the rest; requests are what sessions really use.
+    # plus the daemon, twice: after a restart the old sessions still count
+    # while they terminate, and new ones were refused (2026-12-21).
+    # max_parallel bounds the sessions; requests are what they really use.
     requests.cpu: "8"
-    limits.cpu: "24"
+    limits.cpu: "48"
     requests.memory: 16Gi
-    limits.memory: 128Gi
+    limits.memory: 256Gi
     # Pods beyond this stay Pending, which is the point: admission
     # control instead of host load 100+ (2026-12-18).
-    pods: "14"
+    pods: "24"
     persistentvolumeclaims: "4"
 ---
 apiVersion: v1
