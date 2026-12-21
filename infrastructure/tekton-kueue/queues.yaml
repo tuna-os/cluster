@@ -69,7 +69,8 @@ spec:
     # Karnataka first, 1 slot: 2 concurrent checks (bootstrap apt + cold
     # target) held its root NVMe (k3s, CI, podman) at 48-66% IO pressure
     # for 4 min (2026-12-21 03:35Z); the line is 30%. Bihar takes the
-    # overflow, 4 slots: 3 checks plus Konflux builds sat at 0.3-1.6%.
+    # overflow, 3 slots: 4 checks held its QLC disk at 56-71% (03:47-03:54Z,
+    # tuna-check ~36 GiB per 4 min; Konflux builds ~2 GiB).
     - coveredResources: [pac-repo-tuna-desktop]
       flavors:
         - name: node-karnataka
@@ -77,7 +78,7 @@ spec:
             - {name: pac-repo-tuna-desktop, nominalQuota: 1}
         - name: node-bihar
           resources:
-            - {name: pac-repo-tuna-desktop, nominalQuota: 4}
+            - {name: pac-repo-tuna-desktop, nominalQuota: 3}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
