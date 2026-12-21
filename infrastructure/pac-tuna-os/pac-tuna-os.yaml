@@ -89,7 +89,7 @@ spec:
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: go-cache, namespace: pac-tuna-os}
+metadata: {name: go-cache, namespace: pac-tuna-os, labels: {janitor.tuna-os.org/retain: "true"}}
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: ""

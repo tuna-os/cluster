@@ -18,7 +18,7 @@ spec:
 # this repository's runs. local-path: one node, so RWO is shared by every pod.
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: tunaos-packages-cache, namespace: pac-tuna-os}
+metadata: {name: tunaos-packages-cache, namespace: pac-tuna-os, labels: {janitor.tuna-os.org/retain: "true"}}
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: local-path

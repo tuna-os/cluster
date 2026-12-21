@@ -43,7 +43,7 @@ spec:
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: gtk-office-suite-cache, namespace: pac-tuna-os}
+metadata: {name: gtk-office-suite-cache, namespace: pac-tuna-os, labels: {janitor.tuna-os.org/retain: "true"}}
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: ""
