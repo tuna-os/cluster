@@ -46,6 +46,11 @@ spec:
         has(object.spec.volumes) ?
           object.spec.volumes.map(v, has(v.persistentVolumeClaim) &&
             v.persistentVolumeClaim.claimName == 'konflux-build-cache-scratch').indexOf(true) : -1
+    # build-rpm pod's mock step (has volumeMounts: Tekton always adds some).
+    - name: buildIndex
+      expression: >-
+        object.spec.containers.map(c, c.name == 'step-build' && has(c.volumeMounts) &&
+          c.volumeMounts.exists(m, m.mountPath == '/workspace/source')).indexOf(true)
   mutations:
     # nodeSelector and tolerations are atomic in the Pod schema, which
     # ApplyConfiguration refuses to change: both use JSONPatch.
@@ -62,6 +67,23 @@ spec:
             [JSONPatch{op: "replace", path: "/spec/volumes/" + string(variables.cacheIndex), value:
               Object.spec.volumes{name: object.spec.volumes[variables.cacheIndex].name,
                 hostPath: Object.spec.volumes.hostPath{path: "/var/lib/konflux-cache/cache", type: "Directory"}}}]
+    # Mock root: step-build's mock chroot (/var/lib/mock, ~10 GiB of dnf
+    # installs per build) otherwise lands in the container's overlay layer on
+    # the node's root disk; on bihar that saturated the QLC root (95% util)
+    # while the SATA RAID0 idled. A generic ephemeral volume on the
+    # konflux-scratch class (scratch.yaml) spreads it over the node's scratch
+    # disks and is deleted with the pod.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.buildIndex < 0 ||
+          (has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == 'mock-root')) ? [] :
+            [JSONPatch{op: "add", path: "/spec/volumes/-", value: {"name": dyn("mock-root"),
+              "ephemeral": dyn({"volumeClaimTemplate": {"spec": {
+                "accessModes": dyn(["ReadWriteOnce"]), "storageClassName": dyn("konflux-scratch"),
+                "resources": dyn({"requests": {"storage": "50Gi"}})}}})}},
+             JSONPatch{op: "add", path: "/spec/containers/" + string(variables.buildIndex) + "/volumeMounts/-",
+              value: Object.spec.containers.volumeMounts{name: "mock-root", mountPath: "/var/lib/mock"}}]
     # Tekton's default pod template already adds this toleration; this keeps
     # the policy correct on its own.
     - patchType: JSONPatch
