@@ -1,36 +1,37 @@
-# utah-packages on bihar: projectbluefin/utah-packages' Konflux builds
-# (namespace default-tenant) run on bihar, not karnataka.
+# utah-packages on both nodes: projectbluefin/utah-packages' Konflux builds
+# (namespace default-tenant) run on bihar and karnataka, one Kueue slot per
+# run per node (tekton-kueue/queues.yaml, ClusterQueue konflux).
 #
-# Why: each build-rpm pod writes ~4G of mock cache into its writable layer.
-# A 399-run wave on 2026-12-20 took karnataka's /var from 201G to 120G free
-# in an hour, on the NVMe etcd shares. bihar has the big disk.
+# Disks (2026-12-21): build IO is spread over each node's disks; scratch
+# volumes pick one of two paths per node (scratch.yaml).
+#   bihar      /var/lib/konflux-cache = md "konflux", RAID0 of sda+sdb
+#              (2x Crucial BX500 1T, xfs, var-lib-konflux\x2dcache.mount,
+#              /etc/mdadm.conf). Disposable: caches and per-run scratch only.
+#   karnataka  /var/lib/konflux-cache on the root NVMe (/var), not nvme1n1
+#              (etcd + CI scratch).
+#   cache/     the shared build cache (pkg-cache, containers, factory),
+#              seeded from the old konflux-cache-scratch PVs.
+#   scratch/   per-run source volumes (storage class konflux-scratch); the
+#              other path is the QLC root on bihar, nvme1n1 on karnataka.
 #
 # How:
 #   placement.yaml  a MutatingAdmissionPolicy (built into the apiserver, no
-#                   webhook) gives every new pod of a utah-packages
-#                   PipelineRun in default-tenant nodeSelector
-#                   kubernetes.io/hostname=bihar and the bihar taint
-#                   toleration. Nothing else in default-tenant (zot,
-#                   konflux-mcp, other components) and no other namespace
-#                   (pac-tuna-os) is touched.
-#   cache.yaml      the shared cache workspace konflux-build-cache-scratch,
-#                   which the build-rpm task mounts, on a local PV on bihar.
-#                   It was a local PV on karnataka, so a pod pinned to bihar
-#                   could not mount it (and runs whose source PVC landed on
-#                   bihar already deadlocked).
-#
-# Not done with Kueue: tekton-kueue v0.5's RunWithPodSetsInfo only clears
-# the PipelineRun's pending status and ignores the flavor's nodeSelector and
-# tolerations, so a ResourceFlavor cannot place pods. Not done with the
-# Tekton config-defaults pod template: it is global. utah-packages' .tekton/
-# is upstream's.
+#                   webhook) on every new pod of a utah-packages PipelineRun
+#                   in default-tenant: nodeSelector from the run's Kueue
+#                   flavor (label tunaos.org/kueue-node, as in #54; bihar if
+#                   absent), the bihar taint toleration, requests sized to
+#                   measured use, and the cache workspace's PVC swapped for
+#                   the node's hostPath /var/lib/konflux-cache/cache.
+#   scratch.yaml    storage class konflux-scratch, served by a second
+#                   local-path provisioner with a per-node path under
+#                   /var/lib/konflux-cache/scratch.
+#   cache.yaml      the old bihar local PV/PVC for the cache workspace. No
+#                   pod mounts it now (placement.yaml swaps it out); kept for
+#                   rollback.
 #
 # Rollback: delete MutatingAdmissionPolicyBinding utah-packages-on-bihar
-# (new pods schedule anywhere again), then remove this layer from
-# clusters/home/infrastructure.yaml. Moving the cache back to karnataka:
-# delete PVC default-tenant/konflux-build-cache-scratch, clear the claimRef
-# uid of PV konflux-cache-scratch-pv (Retain, data still on karnataka) and
-# recreate the PVC with volumeName konflux-cache-scratch-pv.
+# (pods then mount the PVC on bihar again, nodeSelector-less: set the
+# konflux-utah-packages quota to node-bihar only first).
 #
 # default-tenant itself is Konflux's, not Flux's: this layer only adds the
 # objects below.
@@ -40,5 +41,6 @@ resources:
   - admission.yaml
   - placement.yaml
   - cache.yaml
+  - scratch.yaml
 components:
   - ../../components/adopt-safe

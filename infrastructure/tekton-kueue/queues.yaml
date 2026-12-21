@@ -110,17 +110,32 @@ spec:
   namespaceSelector: {}
   queueingStrategy: BestEffortFIFO
   resourceGroups:
-    - coveredResources: [tekton.dev/pipelineruns, konflux-utah-packages]
+    - coveredResources: [tekton.dev/pipelineruns]
       flavors:
         - name: default-flavor
           resources:
-            - {name: tekton.dev/pipelineruns, nominalQuota: 10}
-            # utah-packages builds, on bihar (utah-packages-placement). Each
-            # uses ~0.4 CPU and ~180 MiB, a few MB/s of disk; requests are
-            # sized to that by the placement policy. Staged 2 -> 4 -> 6 -> 8
-            # (2026-12-21), each stage held 20 min while bihar IO PSI some
-            # avg60 <= 30% and no pac-tuna-os pod pends on bihar resources.
-            # Roll back one stage if avg60 > 40% for 5 min.
+            # Every default-tenant run; at least the sum of the
+            # konflux-utah-packages quotas below.
+            - {name: tekton.dev/pipelineruns, nominalQuota: 12}
+    # utah-packages builds, one slot per run, per node. The patched
+    # tekton-kueue controller labels an admitted run with its flavor's node
+    # and utah-packages-placement/placement.yaml makes that the pods'
+    # nodeSelector; scratch volumes are spread over two disks per node
+    # (utah-packages-placement/scratch.yaml). Requests are sized to measured use (~0.4 CPU, small
+    # memory) by the placement policy, so these numbers bound concurrency.
+    # bihar first: karnataka's root NVMe also carries k3s, CI and podman.
+    # Stepped up while etcd WAL fsync p99 <= 25 ms, both nodes Ready,
+    # karnataka /var >= 100G free (hard), IO PSI some avg60 <= 60% and full
+    # avg60 <= 30% (soft), and builds/hour still rising. Back off one step on
+    # a breach. bihar's Wi-Fi uplink (~2 MB/s) makes its clone and source
+    # fetch slow; karnataka's is ~15 MB/s.
+    - coveredResources: [konflux-utah-packages]
+      flavors:
+        - name: node-bihar
+          resources:
+            - {name: konflux-utah-packages, nominalQuota: 6}
+        - name: node-karnataka
+          resources:
             - {name: konflux-utah-packages, nominalQuota: 4}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2

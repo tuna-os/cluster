@@ -1,0 +1,147 @@
+# Storage class konflux-scratch: the per-run "source" workspace of every
+# utah-packages build (volumeClaimTemplate in upstream's .tekton/). The whole
+# mock build runs under it, so it is where the build's disk IO goes.
+#
+# k3s' own local-path provisioner puts every volume under one path,
+# /var/lib/tuna-ci-scratch/local-path: on karnataka that is nvme1n1, the
+# disk etcd lives on; on bihar the QLC root disk. This second instance of the
+# same provisioner (name tunaos.org/konflux-scratch) serves only this class,
+# with two paths per node; it picks one at random for each volume, which
+# spreads build IO over two disks:
+#   karnataka  /var/lib/konflux-cache/scratch            root NVMe (/var)
+#              /var/lib/tuna-ci-scratch/konflux-scratch  nvme1n1, which also
+#              carries etcd: fine while etcd WAL fsync p99 < 25 ms
+#   bihar      /var/lib/konflux-cache/scratch  sda+sdb RAID0 (md "konflux",
+#              xfs, mounted by var-lib-konflux\x2dcache.mount, 2026-12-21)
+#              /var/lib/konflux-scratch        QLC root (/var)
+# Volumes made by k3s' provisioner before the switch are still deleted by it
+# (a PV records its provisioner).
+#
+# A StorageClass's provisioner cannot change: switching it meant deleting
+# the hand-made class konflux-scratch once, by name, before Flux applied this.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: konflux-scratch
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: konflux-scratch-provisioner
+  namespace: konflux-scratch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: konflux-scratch-provisioner
+rules:
+  - apiGroups: [""]
+    resources: [nodes, persistentvolumeclaims, configmaps, pods/log]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [endpoints, persistentvolumes, pods]
+    verbs: ["*"]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: konflux-scratch-provisioner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: konflux-scratch-provisioner
+subjects:
+  - kind: ServiceAccount
+    name: konflux-scratch-provisioner
+    namespace: konflux-scratch
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: konflux-scratch-config
+  namespace: konflux-scratch
+data:
+  config.json: |-
+    {
+      "nodePathMap": [
+        {"node": "karnataka", "paths": ["/var/lib/konflux-cache/scratch", "/var/lib/tuna-ci-scratch/konflux-scratch"]},
+        {"node": "bihar", "paths": ["/var/lib/konflux-cache/scratch", "/var/lib/konflux-scratch"]}
+      ]
+    }
+  setup: |-
+    #!/bin/sh
+    set -eu
+    mkdir -m 0777 -p "${VOL_DIR}"
+    chmod 700 "${VOL_DIR}/.."
+  teardown: |-
+    #!/bin/sh
+    set -eu
+    rm -rf "${VOL_DIR}"
+  helperPod.yaml: |-
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: helper-pod
+    spec:
+      containers:
+      - name: helper-pod
+        image: "rancher/mirrored-library-busybox:1.37.0"
+        imagePullPolicy: IfNotPresent
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: konflux-scratch-provisioner
+  namespace: konflux-scratch
+spec:
+  replicas: 1
+  revisionHistoryLimit: 0
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: konflux-scratch-provisioner}
+  template:
+    metadata:
+      labels: {app: konflux-scratch-provisioner}
+    spec:
+      serviceAccountName: konflux-scratch-provisioner
+      nodeSelector: {kubernetes.io/hostname: karnataka}
+      containers:
+        - name: provisioner
+          image: rancher/local-path-provisioner:v0.0.37
+          imagePullPolicy: IfNotPresent
+          command:
+            - local-path-provisioner
+            - start
+            - --config=/etc/config/config.json
+            - --provisioner-name=tunaos.org/konflux-scratch
+            - --configmap-name=konflux-scratch-config
+            - --service-account-name=konflux-scratch-provisioner
+          env:
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/config/}
+      volumes:
+        - name: config
+          configMap: {name: konflux-scratch-config}
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: konflux-scratch
+provisioner: tunaos.org/konflux-scratch
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+allowVolumeExpansion: true

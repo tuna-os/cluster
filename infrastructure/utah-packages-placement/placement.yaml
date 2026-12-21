@@ -1,7 +1,20 @@
-# Pins utah-packages build pods to bihar (see kustomization.yaml).
+# Places utah-packages build pods (see kustomization.yaml).
 # Matches CREATE of pods in default-tenant labelled
 # pipelinesascode.tekton.dev/repository=utah-packages: PaC puts the label on
 # the PipelineRun and Tekton copies it to every TaskRun pod.
+#
+# Node: Kueue picks it. The konflux ClusterQueue (tekton-kueue/queues.yaml)
+# admits each run through a per-node flavor; the patched tekton-kueue
+# controller labels the run tunaos.org/kueue-node=<host> (the mechanism of
+# tekton-kueue/kueue-node-policy.yaml, which only covers pac-tuna-os) and
+# this policy turns the label into the pods' nodeSelector. A pod without the
+# label still goes to bihar. (The policy keeps its old name.)
+#
+# Cache: the shared cache workspace (claim konflux-build-cache-scratch, named
+# in upstream's .tekton/) is swapped for the node's own copy, hostPath
+# /var/lib/konflux-cache/cache (bihar: SATA RAID0; karnataka: root NVMe).
+# type Directory: a node without the directory (array not mounted) fails the
+# pod instead of filling the disk under the mount point.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
 metadata:
@@ -23,6 +36,16 @@ spec:
     objectSelector:
       matchLabels:
         pipelinesascode.tekton.dev/repository: utah-packages
+  variables:
+    - name: node
+      expression: >-
+        has(object.metadata.labels) && 'tunaos.org/kueue-node' in object.metadata.labels ?
+          object.metadata.labels['tunaos.org/kueue-node'] : 'bihar'
+    - name: cacheIndex
+      expression: >-
+        has(object.spec.volumes) ?
+          object.spec.volumes.map(v, has(v.persistentVolumeClaim) &&
+            v.persistentVolumeClaim.claimName == 'konflux-build-cache-scratch').indexOf(true) : -1
   mutations:
     # nodeSelector and tolerations are atomic in the Pod schema, which
     # ApplyConfiguration refuses to change: both use JSONPatch.
@@ -30,8 +53,15 @@ spec:
       jsonPatch:
         expression: >-
           !has(object.spec.nodeSelector) ?
-            [JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"kubernetes.io/hostname": "bihar"}}] :
-            [JSONPatch{op: "add", path: "/spec/nodeSelector/" + jsonpatch.escapeKey("kubernetes.io/hostname"), value: "bihar"}]
+            [JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"kubernetes.io/hostname": variables.node}}] :
+            [JSONPatch{op: "add", path: "/spec/nodeSelector/" + jsonpatch.escapeKey("kubernetes.io/hostname"), value: variables.node}]
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.cacheIndex < 0 ? [] :
+            [JSONPatch{op: "replace", path: "/spec/volumes/" + string(variables.cacheIndex), value:
+              Object.spec.volumes{name: object.spec.volumes[variables.cacheIndex].name,
+                hostPath: Object.spec.volumes.hostPath{path: "/var/lib/konflux-cache/cache", type: "Directory"}}}]
     # Tekton's default pod template already adds this toleration; this keeps
     # the policy correct on its own.
     - patchType: JSONPatch
