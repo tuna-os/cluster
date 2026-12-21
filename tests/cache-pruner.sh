@@ -20,6 +20,7 @@ cat > "$T/bin/kubectl" <<'K'
 #!/bin/sh
 [ -n "${FAKE_FAIL:-}" ] && { echo "error: forbidden" >&2; exit 1; }
 n=$(cat "$FAKE_DIR/calls" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_DIR/calls"
+[ "${FAKE_FAIL_AT:-0}" -ne "$n" ] || { echo "error: forbidden" >&2; exit 1; }
 if [ -n "${FAKE_BUSY_AFTER:-}" ] && [ "$n" -gt "$FAKE_BUSY_AFTER" ]; then printf 'Running late vol\n'; exit 0; fi
 printf '%s' "${FAKE_PODS:-}"
 K
@@ -112,6 +113,16 @@ old "$r"/ws/target/debug/many/f*
 run FAKE_PODS= FAKE_BUSY_AFTER=2
 check "busy mid-slot: stopped, some deleted, rest kept" \
   'grep -q "stopped" $T/out && [ $(find $r/ws/target/debug/many -type f | wc -l) -ge 50 ] && [ $(find $r/ws/target/debug/many -type f | wc -l) -le 51 ]'
+
+# A pod-list API failure during the periodic recheck must stop pruning, not be
+# mistaken for an empty busy-pod list.
+setup
+mkdir -p "$r/ws/target/debug/many"
+i=0; while [ "$i" -lt 250 ]; do echo data > "$r/ws/target/debug/many/f$i"; i=$((i + 1)); done
+old "$r"/ws/target/debug/many/f*
+run FAKE_PODS= FAKE_FAIL_AT=3
+check "pod-list failure mid-slot fails closed" \
+  '[ "$rc" -ne 0 ] && [ $(find $r/ws/target/debug/many -type f | wc -l) -ge 50 ]'
 
 # A file touched after the scan is not removed.
 setup; touch "$r/ws/target/debug/old"; run FAKE_PODS=

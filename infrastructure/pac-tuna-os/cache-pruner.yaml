@@ -168,7 +168,10 @@ spec:
                         [ "$at" -lt "$cutoff" ] || break
                         rm_checked age "$cutoff" "$path"
                         n=$((n + 1))
-                        if [ $((n % 200)) = 0 ] && [ -n "$(busy_pods "$pvc")" ]; then exit 3; fi
+                        if [ $((n % 200)) = 0 ]; then
+                          busy=$(busy_pods "$pvc") || return $?
+                          [ -z "$busy" ] || return 3
+                        fi
                       done < "$list"
                     else
                       now_kb=$(used_kb "$root")
@@ -179,7 +182,10 @@ spec:
                         # rm_checked keeps files touched since the scan.
                         [ -e "$path" ] || now_kb=$((now_kb - (sz + 1023) / 1024))
                         n=$((n + 1))
-                        if [ $((n % 200)) = 0 ] && [ -n "$(busy_pods "$pvc")" ]; then exit 3; fi
+                        if [ $((n % 200)) = 0 ]; then
+                          busy=$(busy_pods "$pvc") || return $?
+                          [ -z "$busy" ] || return 3
+                        fi
                       done < "$list"
                     fi
                   }
@@ -187,7 +193,7 @@ spec:
                   # volume turned busy.
                   prune_all() {
                     while read -r slot_dir; do
-                      busy=$(busy_pods "$pvc")
+                      busy=$(busy_pods "$pvc") || return $?
                       if [ -n "$busy" ]; then echo "$pvc: in use by $busy, stopped"; return 3; fi
                       if [ "$mode" = cap ] && [ "$(used_kb "$root")" -le "$cap_kb" ]; then return 0; fi
                       locks=$(lock_files "$slot_dir")
