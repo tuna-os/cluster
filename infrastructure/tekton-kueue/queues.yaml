@@ -2,8 +2,7 @@
 # tekton-kueue puts on every PipelineRun: at most 16 run at once across all
 # opted-in namespaces (karnataka 28 CPU/128 GiB + bihar 24 CPU; ~40 at once
 # starved each other into timeouts). The pac-repo-* tokens (config.yaml) cap
-# each repository on top: 1 for the heavy ones (installer, tunaos), 3 for
-# gtk-office-suite, 2 otherwise. Raise or lower a number here; it applies
+# each repository on top (see the quotas below). Raise or lower a number here; it applies
 # to runs not yet admitted.
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor
@@ -43,7 +42,6 @@ spec:
     - coveredResources:
         - tekton.dev/pipelineruns
         - pac-repo-cluster
-        - pac-repo-gtk-office-suite
         - pac-repo-hive-lite
         - pac-repo-installer
         - pac-repo-spindle
@@ -56,7 +54,6 @@ spec:
           resources:
             - {name: tekton.dev/pipelineruns, nominalQuota: 20}
             - {name: pac-repo-cluster, nominalQuota: 2}
-            - {name: pac-repo-gtk-office-suite, nominalQuota: 3}
             - {name: pac-repo-hive-lite, nominalQuota: 2}
             - {name: pac-repo-installer, nominalQuota: 6}   # one PR runs 6 light pipelines; 1 serialized them (2026-12-20)
             - {name: pac-repo-spindle, nominalQuota: 2}
@@ -77,14 +74,19 @@ spec:
     # 56-71% when each wrote ~45 GB (03:47-03:54Z); a run now writes ~20 GB
     # and bihar sat at 0-27% some avg60 (09:52-10:20Z). Raise a step at a
     # time while checks/hour rise and PSI stays <= 60% some / 30% full.
-    - coveredResources: [pac-repo-tuna-desktop]
+    # gtk-office-suite: bihar only (its cache is a hostPath on both nodes too).
+    # Two test runs on karnataka wrote ~65 MB/s to its root NVMe with some
+    # avg60 at 87-92% (2026-12-21 21:25Z) while bihar sat at 15% CPU, 2% PSI.
+    - coveredResources: [pac-repo-tuna-desktop, pac-repo-gtk-office-suite]
       flavors:
         - name: node-karnataka
           resources:
             - {name: pac-repo-tuna-desktop, nominalQuota: 2}
+            - {name: pac-repo-gtk-office-suite, nominalQuota: 0}
         - name: node-bihar
           resources:
             - {name: pac-repo-tuna-desktop, nominalQuota: 4}
+            - {name: pac-repo-gtk-office-suite, nominalQuota: 3}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
