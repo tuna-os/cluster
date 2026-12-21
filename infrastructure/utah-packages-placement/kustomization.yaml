@@ -25,6 +25,8 @@
 #   scratch.yaml    storage class konflux-scratch, served by a second
 #                   local-path provisioner with a per-node path under
 #                   /var/lib/konflux-cache/scratch.
+#   reaper.yaml     deletes finished build pods every 5 min (each keeps
+#                   4-5G of writable layer on the node until deleted).
 #   cache.yaml      the old bihar local PV/PVC for the cache workspace. No
 #                   pod mounts it now (placement.yaml swaps it out); kept for
 #                   rollback.
@@ -42,5 +44,6 @@ resources:
   - placement.yaml
   - cache.yaml
   - scratch.yaml
+  - reaper.yaml
 components:
   - ../../components/adopt-safe
