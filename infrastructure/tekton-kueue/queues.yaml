@@ -54,7 +54,7 @@ spec:
       flavors:
         - name: default-flavor
           resources:
-            - {name: tekton.dev/pipelineruns, nominalQuota: 16}
+            - {name: tekton.dev/pipelineruns, nominalQuota: 20}
             - {name: pac-repo-cluster, nominalQuota: 2}
             - {name: pac-repo-gtk-office-suite, nominalQuota: 3}
             - {name: pac-repo-hive-lite, nominalQuota: 2}
@@ -119,7 +119,7 @@ spec:
           resources:
             # Every default-tenant run; at least the sum of the
             # konflux-utah-packages quotas below.
-            - {name: tekton.dev/pipelineruns, nominalQuota: 16}
+            - {name: tekton.dev/pipelineruns, nominalQuota: 20}
     # utah-packages builds, one slot per run, per node. The patched
     # tekton-kueue controller labels an admitted run with its flavor's node
     # and utah-packages-placement/placement.yaml makes that the pods'
@@ -137,11 +137,16 @@ spec:
     #          min, bihar 6.1/15.7 min; PSI some k <=46% b <=44%, etcd p99
     #          <=8 ms. karnataka /var fell 179G -> 142G, mostly not Konflux
     #          (its cache+scratch there: 6G).
+    #   b8/k6  04:40-05:10Z  37 ok/h (k 19.7, b 17.2); p50 build-rpm k 13.8,
+    #          b 20.7 min; clone k 1.5, b 4.0 min. PSI k some ~30% full
+    #          ~25% (one 60s spike to 53/44%), b ~1-12%; etcd p99 <= 8 ms.
+    #          Finished pods kept 4-5G each on /var: reaper.yaml (#63).
+    #   b12/k6 bihar's disks are idle; its Wi-Fi is the limit.
     - coveredResources: [konflux-utah-packages]
       flavors:
         - name: node-bihar
           resources:
-            - {name: konflux-utah-packages, nominalQuota: 8}
+            - {name: konflux-utah-packages, nominalQuota: 12}
         - name: node-karnataka
           resources:
             - {name: konflux-utah-packages, nominalQuota: 6}
