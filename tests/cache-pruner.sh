@@ -156,6 +156,26 @@ wait "$holder"
 run FAKE_PODS=
 check "free lock: slot pruned" '[ ! -e $r/ws/target/debug/old ] && [ -e $r/ws/target.lock ]'
 
+# tuna-desktop's target lives below target/<key>/slotN while the CI lock is
+# target/<key>/slotN.lock, not beside the target directory.
+setup
+rm -rf "$r/ws/target"
+slot=$r/ws/target/cache-key/slot1
+mkdir -p "$slot/workspace/target/debug"
+echo sig > "$slot/workspace/target/CACHEDIR.TAG"
+echo data > "$slot/workspace/target/debug/old"
+old "$slot/workspace/target/debug/old"
+echo > "$r/ws/target/cache-key/slot1.lock"
+flock -n "$r/ws/target/cache-key/slot1.lock" -c 'sleep 3' & holder=$!
+sleep 1
+run FAKE_PODS=
+check "nested CI slot lock: slot skipped" \
+  '[ -e "$slot/workspace/target/debug/old" ] && grep -q "locked by a run" "$T/out" && [ "$rc" -eq 0 ]'
+wait "$holder"
+run FAKE_PODS=
+check "nested CI slot lock: free slot pruned" \
+  '[ ! -e "$slot/workspace/target/debug/old" ] && [ -e "$r/ws/target/cache-key/slot1.lock" ]'
+
 # No lock file: the pod check is repeated; busy before the slot stops the volume.
 setup; run FAKE_PODS= FAKE_BUSY_AFTER=1
 check "turns busy mid-run: stopped, nothing deleted" '[ -e $r/ws/target/debug/old ] && grep -q "stopped" $T/out'

@@ -141,9 +141,18 @@ spec:
                       protected "$d/" || echo "$d"
                     done
                   }
-                  # The CI's lock files for a slot: *lock* next to it.
+                  # Find lock files next to the target, plus matching sibling
+                  # locks for ancestor slot directories (e.g. slot1.lock for
+                  # target/<key>/slot1/<workspace>/target).
                   lock_files() {
                     find "$(dirname "$1")" -maxdepth 1 -type f -name '*lock*' ! -name Cargo.lock 2>/dev/null
+                    ancestor=$(dirname "$1")
+                    while [ "$ancestor" != "$root" ] && [ "$ancestor" != / ]; do
+                      name=$(basename "$ancestor")
+                      lock="$(dirname "$ancestor")/$name.lock"
+                      [ ! -f "$lock" ] || echo "$lock"
+                      ancestor=$(dirname "$ancestor")
+                    done
                   }
                   # Run $run_cmd while holding flock -n on every given file.
                   # Exit 75 if one is held.
