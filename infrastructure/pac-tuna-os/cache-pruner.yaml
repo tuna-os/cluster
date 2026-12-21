@@ -22,9 +22,13 @@
 #   4. deletes files not accessed or modified for MAX_AGE_DAYS, then, if the
 #      volume is still over its cap, the oldest files (by atime) of each slot
 #      until it is under.
-# Runs as nobody (65534, like pac-janitor) with DAC_OVERRIDE and FOWNER to
-# delete the build pods' files; nothing here needs uid 0. Disposable data:
-# a pruned file is one recompile (sccache).
+# Added capabilities take effect only for uid 0 because Kubernetes sets no
+# ambient capabilities (kubernetes/kubernetes#56374). The job runs as uid 0
+# with every capability dropped except DAC_OVERRIDE and FOWNER, so it can
+# unlink files whatever uid the build pods used. The pac-tuna-os namespace
+# has no pod-security label, so root is admitted. No fsGroup is set, so the
+# giant cache volumes are never chowned on mount. Disposable data: a pruned
+# file is one recompile (sccache).
 # Add a volume: mount it below at /caches/<pvc name> and give it a cap here.
 apiVersion: v1
 kind: ConfigMap
@@ -74,8 +78,9 @@ spec:
           restartPolicy: Never
           # Both volumes are local PVs on karnataka; the scheduler follows them.
           securityContext:
-            runAsNonRoot: true
-            runAsUser: 65534
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
             seccompProfile: {type: RuntimeDefault}
           containers:
             - name: pruner
@@ -84,10 +89,6 @@ spec:
               resources:
                 requests: {cpu: 50m, memory: 128Mi}
                 limits: {cpu: "1", memory: 512Mi}
-              # Nobody with the capabilities to delete files owned by the
-              # build pods' users. DAC_OVERRIDE also covers /tmp, which is
-              # root-owned; no fsGroup, so the giant cache volumes are
-              # never chowned on mount.
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -105,6 +106,8 @@ spec:
                   max_age=$(cat /config/max-age-days)
                   list=/tmp/files
                   slots=/tmp/slots
+                  failure_file=/tmp/delete-failures
+                  printf '0\n' > "$failure_file"
                   # A path is protected if it is, or is inside, one of these.
                   protected() {
                     case "$1" in
@@ -156,7 +159,12 @@ spec:
                     else
                       [ "$4" -le "$2" ] && [ "$5" -le "$2" ] || return 0
                     fi
-                    rm -f -- "$3"
+                    if ! rm -f -- "$3" || [ -e "$3" ]; then
+                      echo "$pvc: cannot delete $3" >&2
+                      failures=$(cat "$failure_file") || return 1
+                      printf '%s\n' "$((failures + 1))" > "$failure_file" || return 1
+                    fi
+                    return 0
                   }
                   # One pass over slot $slot_dir; $mode is age or cap.
                   prune_slot() {
@@ -235,6 +243,9 @@ spec:
                       echo "$pvc: $(used_kb "$root") KiB after cap prune"
                     fi
                   done < /config/caps
+                  failures=$(cat "$failure_file")
+                  echo "total delete failures: $failures"
+                  [ "$failures" -eq 0 ] || exit 1
           volumes:
             - name: caps
               configMap:

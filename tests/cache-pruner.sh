@@ -10,12 +10,13 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 
 # Extract the embedded script and point it at the temp tree.
 awk '/^                  set -eu$/{on=1} /^          volumes:$/{on=0} on' "$yaml" |
-  sed -e 's/^                  //' -e "s#/config#$T/config#g" -e "s#/caches#$T/caches#g" -e "s#/tmp/files#$T/files#g" -e "s#/tmp/slots#$T/slots#g" > "$T/prune.sh"
+  sed -e 's/^                  //' -e "s#/config#$T/config#g" -e "s#/caches#$T/caches#g" -e "s#/tmp/files#$T/files#g" -e "s#/tmp/slots#$T/slots#g" -e "s#/tmp/delete-failures#$T/delete-failures#g" > "$T/prune.sh"
 [ -s "$T/prune.sh" ] || { echo "FAIL could not extract script"; exit 1; }
 
 mkdir -p "$T/bin" "$T/config"
 echo 7 > "$T/config/max-age-days"
 echo "vol 1" > "$T/config/caps"
+REAL_RM=$(command -v rm)
 cat > "$T/bin/kubectl" <<'K'
 #!/bin/sh
 [ -n "${FAKE_FAIL:-}" ] && { echo "error: forbidden" >&2; exit 1; }
@@ -24,7 +25,15 @@ n=$(cat "$FAKE_DIR/calls" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FA
 if [ -n "${FAKE_BUSY_AFTER:-}" ] && [ "$n" -gt "$FAKE_BUSY_AFTER" ]; then printf 'Running late vol\n'; exit 0; fi
 printf '%s' "${FAKE_PODS:-}"
 K
+cat > "$T/bin/rm" <<'R'
+#!/bin/sh
+last=
+for arg do last=$arg; done
+[ "$last" != "${FAKE_RM_FAIL_PATH:-}" ] || exit 1
+exec "$REAL_RM" "$@"
+R
 chmod +x "$T/bin/kubectl"
+chmod +x "$T/bin/rm"
 
 old() { touch -t "$(date -u -d "@$(( $(date +%s) - 2592000 ))" +%Y%m%d%H%M.%S)" "$@"; }
 # A cargo target directory: cargo writes CACHEDIR.TAG at its top.
@@ -58,8 +67,19 @@ setup() {
     "$r/cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c" "$r/src/targets/a.rs" "$r/src/target-spec/b.rs" "$r/ws/sccache/blob"
 }
 # shellcheck disable=SC2034
-run() { env PATH="$T/bin:$PATH" HOSTNAME=me FAKE_DIR="$T" "$@" sh "$T/prune.sh" >"$T/out" 2>&1; rc=$?; }
+run() { env PATH="$T/bin:$PATH" HOSTNAME=me FAKE_DIR="$T" REAL_RM="$REAL_RM" "$@" sh "$T/prune.sh" >"$T/out" 2>&1; rc=$?; }
 r=$T/caches/vol
+
+if grep -Eq '^[[:space:]]+runAsUser: 0$' "$yaml"; then
+  echo "ok   manifest runs pruner as root"
+else
+  echo "FAIL manifest runs pruner as root"; fail=1
+fi
+if grep -Fq 'capabilities: {drop: [ALL], add: [DAC_OVERRIDE, FOWNER]}' "$yaml"; then
+  echo "ok   manifest keeps minimal capabilities"
+else
+  echo "FAIL manifest keeps minimal capabilities"; fail=1
+fi
 
 setup; run FAKE_PODS=
 check "old target file pruned" '[ ! -e $r/ws/target/debug/old ]'
@@ -127,6 +147,19 @@ check "pod-list failure mid-slot fails closed" \
 # A file touched after the scan is not removed.
 setup; touch "$r/ws/target/debug/old"; run FAKE_PODS=
 check "recently modified file kept" '[ -e $r/ws/target/debug/old ]'
+
+# A failed unlink is reported and fails the job without stopping other prunes.
+setup
+echo data > "$r/ws/target/debug/also-old"
+echo data > "$r/ws/target/debug/another-old"
+old "$r/ws/target/debug/also-old" "$r/ws/target/debug/another-old"
+run FAKE_PODS= FAKE_RM_FAIL_PATH="$r/ws/target/debug/old"
+if [ "$rc" -ne 0 ] && grep -Fq "vol: cannot delete $r/ws/target/debug/old" "$T/out" &&
+  [ ! -e "$r/ws/target/debug/also-old" ] && [ ! -e "$r/ws/target/debug/another-old" ]; then
+  echo "ok   failed delete fails job, logs path, continues pruning"
+else
+  echo "FAIL failed delete fails job, logs path, continues pruning"; fail=1
+fi
 
 # The deny-list as a unit: every pattern must match its path, and the real
 # slot must pass. find never descends under some of these, so only this
