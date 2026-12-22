@@ -103,6 +103,12 @@ description: Pipelines-as-Code push runs
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: WorkloadPriorityClass
+metadata: {name: tuna-urgent}
+value: 2000
+description: Hand-made default-tenant runs labelled tuna-os/urgent
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
 metadata: {name: tuna-pull-request}
 value: 100
 description: Pull-request, comment and hand-made runs
