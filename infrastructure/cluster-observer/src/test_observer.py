@@ -554,6 +554,19 @@ class Killswitch(unittest.TestCase):
         self.assertFalse(g({RS: good + "-  minRunners: 0\n+  minRunners: 1\n"}))
         self.assertFalse(g({RS: "@@\n-  maxRunners: 2\n+  maxRunners: 3\n"}))
         self.assertFalse(g({RS: "@@\n ctx\n"}))
+        # Each removed line needs its own `maxRunners: 0` in the same place.
+        self.assertFalse(g({RS: "@@ -1,3 +1,2 @@\n-  maxRunners: 2\n"}))
+        self.assertFalse(g({RS: "@@ -1,3 +1,2 @@\n-  maxRunners: 0\n"}))
+        self.assertFalse(g({RS: "@@\n+  maxRunners: 0\n"}))
+        self.assertFalse(g({RS: good + "@@ -9,3 +9,2 @@\n ctx\n-  maxRunners: 4\n"}))
+        self.assertFalse(g({RS: "@@\n-  maxRunners: 2\n ctx\n+  maxRunners: 0\n"}))
+        self.assertTrue(g({RS: good + "@@ -9,3 +9,3 @@\n ctx\n-  maxRunners: 4\n+  maxRunners: 0\n"}))
+        # The API's patches have no ---/+++ file headers: such lines are changes.
+        for line in ("----", "---- # doc", "+---", "---x: 1", "+++x: 1", "+++ b/x", "-", "+"):
+            with self.subTest(line=line):
+                self.assertFalse(g({RS: good + "@@ -9,3 +9,3 @@\n ctx\n" + line + "\n ctx\n"}))
+        self.assertTrue(g({RS: "@@ -1,2 +1,2 @@\n ctx\n-  maxRunners: 2\n\\ No newline at end of file\n"
+                               "+  maxRunners: 0\n\\ No newline at end of file"}))
 
 
 class KsGitHub(FakeGitHubPR):

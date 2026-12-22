@@ -1568,19 +1568,26 @@ def zero_max_runners(text):
 
 def killswitch_guard(kc):
     """Merge guard for the kill-switch PR: only kc['path'], and only
-    maxRunners lines changed, each to 0. `files` is {path: patch}."""
+    maxRunners lines changed, each to 0. Every run of changed lines must
+    replace each removed line with the same line set to 0, so a deleted,
+    added or moved setting is refused. `files` is {path: patch}, as the
+    GitHub files API returns it: hunks only, no ---/+++ file headers, so a
+    line that looks like one is a change (`----` deletes a `---` separator)."""
     def ok(files):
         if list(files) != [kc["killswitch_path"]]:
             return False
-        changed = [l for l in (files[kc["killswitch_path"]] or "").split("\n")
-                   if l[:1] and l[0] in "+-" and not l.startswith(("+++", "---"))]
-        if not changed:
-            return False
-        for l in changed:
-            m = MAXRUNNERS_RE.match(l[1:])
-            if not m or (l[0] == "+" and m.group(2) != "0"):
-                return False
-        return True
+        blocks = [([], [])]  # (removed, added) per run of changed lines
+        for l in (files[kc["killswitch_path"]] or "").split("\n"):
+            if l.startswith("\\"):  # the no-newline-at-end-of-file marker
+                continue
+            if l[:1] in ("-", "+"):
+                if not MAXRUNNERS_RE.match(l[1:]):
+                    return False
+                blocks[-1][l[0] == "+"].append(l[1:])
+            else:
+                blocks.append(([], []))
+        return (any(removed for removed, _ in blocks)
+                and all(added == [zero_max_runners(r) for r in removed] for removed, added in blocks))
     return ok
 
 
