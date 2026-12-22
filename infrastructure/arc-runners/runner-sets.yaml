@@ -365,24 +365,42 @@ spec:
                 value: |
                   #!/usr/bin/env bash
                   # ACTIONS_RUNNER_HOOK_JOB_STARTED for the tuna-iso-gpu scale set: runs before
-                  # every job, out of reach of any workflow. Only workflow_dispatch jobs may run:
-                  # iso-builder (full-matrix cells, runner=karnataka-gpu) and tunaOS from any
-                  # ref, installer (GPU screenshots) from its dev branch. Nothing else from those
-                  # repositories, and nothing from any other repository, may run.
+                  # every job, out of reach of any workflow. Admits only:
+                  #   iso-builder  workflow_dispatch, any ref (full-matrix cells, runner=karnataka-gpu)
+                  #   installer    workflow_dispatch on dev (GPU screenshots)
+                  #   tunaOS       build-icefish.yml (niri GPU session, publishes niri) on push to
+                  #                main, schedule and workflow_dispatch
+                  # Pull-request events and every other repository are refused.
                   # Test: infrastructure/arc-runners/test_job_started_hook.py
                   set -euo pipefail
                   deny() {
                     echo "::error::tuna-iso-gpu runner refused this job: $*" >&2
                     exit 1
                   }
-                  case "${GITHUB_REPOSITORY:-}" in
-                    tuna-os/iso-builder | tuna-os/tunaOS) ref= ;;
-                    tuna-os/installer) ref=refs/heads/dev ;;
-                    *) deny "repository '${GITHUB_REPOSITORY:-}' is not tuna-os/iso-builder, tuna-os/tunaOS or tuna-os/installer" ;;
+                  repo="${GITHUB_REPOSITORY:-}"
+                  event="${GITHUB_EVENT_NAME:-}"
+                  ref="${GITHUB_REF:-}"
+                  workflow="${GITHUB_WORKFLOW_REF:-}"
+                  icefish=tuna-os/tunaOS/.github/workflows/build-icefish.yml
+                  case "$repo" in
+                    tuna-os/iso-builder)
+                      [[ "$event" == workflow_dispatch ]] || deny "event '$event' of $repo is not workflow_dispatch"
+                      ;;
+                    tuna-os/installer)
+                      [[ "$event" == workflow_dispatch ]] || deny "event '$event' of $repo is not workflow_dispatch"
+                      [[ "$ref" == refs/heads/dev ]] || deny "ref '$ref' of $repo is not refs/heads/dev"
+                      ;;
+                    tuna-os/tunaOS)
+                      [[ "$workflow" == "$icefish"@* ]] || deny "workflow '$workflow' is not $icefish"
+                      case "$event" in
+                        push) [[ "$ref" == refs/heads/main ]] || deny "push ref '$ref' of $repo is not refs/heads/main" ;;
+                        schedule | workflow_dispatch) ;;
+                        *) deny "event '$event' of $repo is not push, schedule or workflow_dispatch" ;;
+                      esac
+                      ;;
+                    *) deny "repository '$repo' is not tuna-os/iso-builder, tuna-os/tunaOS or tuna-os/installer" ;;
                   esac
-                  [[ "${GITHUB_EVENT_NAME:-}" == "workflow_dispatch" ]] || deny "event '${GITHUB_EVENT_NAME:-}' is not workflow_dispatch"
-                  [[ -z "$ref" || "${GITHUB_REF:-}" == "$ref" ]] || deny "ref '${GITHUB_REF:-}' of ${GITHUB_REPOSITORY} is not $ref"
-                  echo "tuna-iso-gpu runner admitted workflow_dispatch from ${GITHUB_REPOSITORY}@${GITHUB_REF:-}"
+                  echo "tuna-iso-gpu runner admitted $event from $repo@$ref"
             image: localhost/tuna-ci-runner:24.04-2.338.2-202611070451
             imagePullPolicy: Never
             name: runner
