@@ -1569,13 +1569,15 @@ def killswitch_guard(kc):
     """Merge guard for the kill-switch PR: only kc['path'], and only
     maxRunners lines changed, each to 0. Every run of changed lines must
     replace each removed line with the same line set to 0, so a deleted,
-    added or moved setting is refused. `files` is {path: patch}."""
+    added or moved setting is refused. `files` is {path: patch}, as the
+    GitHub files API returns it: hunks only, no ---/+++ file headers, so a
+    line that looks like one is a change (`----` deletes a `---` separator)."""
     def ok(files):
         if list(files) != [kc["killswitch_path"]]:
             return False
         blocks = [([], [])]  # (removed, added) per run of changed lines
         for l in (files[kc["killswitch_path"]] or "").split("\n"):
-            if l.startswith(("+++", "---", "\\")):
+            if l.startswith("\\"):  # the no-newline-at-end-of-file marker
                 continue
             if l[:1] in ("-", "+"):
                 if not MAXRUNNERS_RE.match(l[1:]):
