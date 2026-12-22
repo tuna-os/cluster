@@ -210,7 +210,12 @@ spec:
     #   b8/k0  to 2026-12-22 13:15Z. bihar IO PSI some avg300 49% at 12:05Z and
     #          48% at 13:05Z (limit 30%): the SSD pair took 245 MB/s at 93%
     #          util, 226 of it from build pods. bihar to 5.
-    #   b5/k0
+    #   b5/k0  to 2026-12-22 18:10Z, 375 builds waiting (~13 h at 5). The reason
+    #          for k0 is gone: the reef agents moved to bihar at 17:08Z, and
+    #          karnataka has 10% CPU, 59 GB memory available, IO PSI some
+    #          0.1%, /var 123G free, etcd commit p99 <= 1 ms. karnataka to 3;
+    #          back to 0 if some avg60 stays over 30% or /var falls to 100G.
+    #   b5/k3
     - coveredResources: [konflux-utah-packages]
       flavors:
         - name: node-bihar
@@ -218,7 +223,7 @@ spec:
             - {name: konflux-utah-packages, nominalQuota: 5}
         - name: node-karnataka
           resources:
-            - {name: konflux-utah-packages, nominalQuota: 0}
+            - {name: konflux-utah-packages, nominalQuota: 3}
         # Only what konflux-aws lends (see cohortName above).
         - name: node-aws
           resources:
