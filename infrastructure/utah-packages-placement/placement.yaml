@@ -60,12 +60,30 @@ spec:
       expression: >-
         [
           'cdparanoia', 'cjson', 'colord', 'colord-gtk', 'distrobox', 'evolution-data-server',
-          'evtest', 'flatpak', 'fuse', 'fzf', 'gcr3', 'gnome-autoar', 'gnome-initial-setup',
-          'gnome-online-accounts', 'gnome-ponytail-daemon', 'grub2', 'gsm', 'gssdp', 'gstreamer1',
-          'gstreamer1-plugins-base', 'gtksourceview4', 'ilbc', 'intel-vpl-gpu-rt', 'kf5', 'lcms2',
-          'libappindicator', 'libass', 'libbs2b', 'libbytesize', 'libdaemon', 'libdecor',
-          'libdisplay-info', 'libgudev', 'libice', 'libosinfo', 'libpcap', 'libpciaccess',
-          'libshout', 'libxinerama', 'lpcnetfreedv', 'mesa-demos', 'protobuf3'
+          'evtest', 'flac', 'flatpak', 'fuse', 'fzf', 'gcr3', 'gnome-autoar',
+          'gnome-control-center', 'gnome-initial-setup', 'gnome-online-accounts',
+          'gnome-ponytail-daemon', 'grub2', 'gsm', 'gssdp', 'gstreamer1',
+          'gstreamer1-plugins-base', 'gtk2', 'gtk3', 'gtksourceview4', 'gupnp', 'gupnp-igd',
+          'gvfs', 'gweather-locations', 'hicolor-icon-theme', 'hidapi', 'hunspell', 'hunspell-en',
+          'hwdata', 'hwinfo', 'i2c-tools', 'ibus', 'ibus-unikey', 'ilbc', 'input-remapper',
+          'intel-mediasdk', 'intel-vpl-gpu-rt', 'iputils', 'iso-codes', 'isomd5sum', 'iw',
+          'json-glib', 'kde-settings', 'kf5', 'lame', 'lcms2', 'libappindicator',
+          'libaribcaption', 'libass', 'libatasmart', 'libayatana-appindicator', 'libayatana-ido',
+          'libblockdev', 'libbs2b', 'libburn', 'libbytesize', 'libcanberra', 'libcdio',
+          'libcdio-paranoia', 'libdaemon', 'libdatrie', 'libdecor', 'libdisplay-info',
+          'libdvdread', 'libglvnd', 'libgudev', 'libice', 'libosinfo', 'libpcap', 'libpciaccess',
+          'libphonenumber', 'libplist', 'libportal', 'libratbag', 'libsamplerate', 'libsecret',
+          'libshout', 'libsndfile', 'libtevent', 'libthai', 'libtheora', 'libunibreak',
+          'libusbmuxd', 'libva', 'libva-utils', 'libvdpau', 'libvisual', 'libvpx', 'libxcvt',
+          'libxdmcp', 'libxfixes', 'libxfont2', 'libxinerama', 'libxmu', 'libxrandr', 'libxt',
+          'lpcnetfreedv', 'mesa-demos', 'ntfs-3g', 'parted', 'passim', 'pipewire',
+          'pipewire-libs-extra', 'pixman', 'ppp', 'protobuf3', 'pulseaudio', 'pycairo',
+          'python-annotated-types', 'python-dasbus', 'python-dbus-next', 'python-distro',
+          'python-evdev', 'python-pam', 'python-psutil', 'python-pydantic-core',
+          'python-typing-inspection', 'rtkit', 'rust-just', 'sassc', 'shared-mime-info',
+          'snowball', 'sound-theme-freedesktop', 'soxr', 'spandsp', 'squashfs-tools',
+          'stix-fonts', 'webrtc-audio-processing', 'xdg-dbus-proxy', 'xdg-desktop-portal',
+          'xkbcomp'
         ]
     # The AWS machine has 128 GB for 16 builds, so there every package builds in
     # memory except the ones known to need more than 8 GB.
@@ -74,7 +92,8 @@ spec:
         has(object.metadata.labels) &&
         'appstudio.openshift.io/component' in object.metadata.labels &&
         (variables.node == 'aws-utah' ?
-          !['linux-firmware-main', 'webkitgtk-main'].exists(p,
+          !['intel-media-driver-free-main', 'linux-firmware-main', 'mozjs140-main',
+              'webkitgtk-main'].exists(p,
             object.metadata.labels['appstudio.openshift.io/component'] == p) :
           variables.node == 'bihar' && variables.smallMockRoots.exists(p,
             object.metadata.labels['appstudio.openshift.io/component'] == p + '-main'))
