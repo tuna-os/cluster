@@ -1,4 +1,4 @@
-# hive-lite reef spoke on karnataka, sessions as Jobs (tuna-os/hive#378).
+# hive-lite reef spoke on bihar, sessions as Jobs (tuna-os/hive#378).
 #
 # Secrets are created out of band on karnataka (see the hive-lite runbook in
 # hanthor/dotfiles home-k3s/hive-lite/README.md), never committed:
@@ -7,7 +7,7 @@
 #
 # The daemon uses the host network: its status port (127.0.0.1:3109) and
 # contribute listener (tailnet IP :3112, behind spindle's Caddy) stay where
-# they were, and the credential proxy listens on the pod bridge (10.42.0.1),
+# they were, and the credential proxy listens on the pod bridge (10.42.1.1),
 # reachable from session pods and not from the tailnet.
 apiVersion: v1
 kind: ServiceAccount
@@ -119,6 +119,65 @@ spec:
     requests:
       storage: 80Gi
 ---
+# The same two volumes on bihar's SSD pair, for reef's move there (2026-12-22):
+# karnataka ran at 63-106% CPU while bihar averaged 24%. The karnataka volumes
+# above stay as the way back.
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: bihar-hive-lite-reef-data}
+spec:
+  capacity: {storage: 40Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: hive-lite, name: reef-data-bihar}
+  local: {path: /var/lib/konflux-cache/hive-lite/data}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [bihar]}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: reef-data-bihar
+  namespace: hive-lite
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: ""
+  volumeName: bihar-hive-lite-reef-data
+  resources:
+    requests:
+      storage: 40Gi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: bihar-hive-lite-cache}
+spec:
+  capacity: {storage: 80Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: hive-lite, name: hive-lite-cache-bihar}
+  local: {path: /var/lib/konflux-cache/hive-lite/cache}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [bihar]}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hive-lite-cache-bihar
+  namespace: hive-lite
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: ""
+  volumeName: bihar-hive-lite-cache
+  resources:
+    requests:
+      storage: 80Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -161,7 +220,8 @@ spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       nodeSelector:
-        kubernetes.io/hostname: karnataka
+        kubernetes.io/hostname: bihar
+      tolerations: [{key: tuna-os/slow-link, operator: Exists, effect: NoSchedule}]
       securityContext:
         runAsUser: 1000
         runAsGroup: 1000
@@ -193,8 +253,8 @@ spec:
             - {name: files, mountPath: /var/home/james/.gemini/antigravity-cli/antigravity-oauth-token, subPath: antigravity-oauth-token, readOnly: true}
       volumes:
         - {name: home, emptyDir: {}}
-        - {name: data, persistentVolumeClaim: {claimName: reef-data}}
-        - {name: cache, persistentVolumeClaim: {claimName: hive-lite-cache}}
+        - {name: data, persistentVolumeClaim: {claimName: reef-data-bihar}}
+        - {name: cache, persistentVolumeClaim: {claimName: hive-lite-cache-bihar}}
         # host-visible log, symlinked from ~/.local/state/hive-lite/reef.log
         # (a home directory is not mountable under SELinux; this path is
         # labelled container_file_t)
