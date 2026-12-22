@@ -6,8 +6,7 @@
 # /var/lib/tuna-ci-scratch/local-path: on karnataka that is nvme1n1, the
 # disk etcd lives on; on bihar the QLC root disk. This second instance of the
 # same provisioner (name tunaos.org/konflux-scratch) serves only this class,
-# with its own paths per node; it picks one at random for each volume, which
-# on bihar spreads build IO over two disks:
+# with its own path per node:
 #   karnataka  /var/lib/tuna-ci-scratch/konflux-scratch  nvme1n1, which also
 #              carries etcd: fine while etcd WAL fsync p99 < 25 ms. Only
 #              this disk: karnataka's root NVMe (/var) is saturated by other
@@ -15,7 +14,12 @@
 #              gate at b16/k8 (2026-12-21), while nvme1n1 sat at ~9% util.
 #   bihar      /var/lib/konflux-cache/scratch  sda+sdb RAID0 (md "konflux",
 #              xfs, mounted by var-lib-konflux\x2dcache.mount, 2026-12-21)
-#              /var/lib/konflux-scratch        QLC root (/var)
+#              Only these disks: half the volumes used to go to
+#              /var/lib/konflux-scratch on the QLC root. On 2026-12-22 05:45Z
+#              that disk was 100% busy at 105 MB/s, md "konflux" about 0%, and
+#              the clone step took 119 s at the median (a full clone on the
+#              host takes 9 s). Volumes made there before are still deleted by
+#              this provisioner. If the SSDs saturate, add the path back.
 # Volumes made by k3s' provisioner before the switch are still deleted by it
 # (a PV records its provisioner).
 #
@@ -76,7 +80,7 @@ data:
     {
       "nodePathMap": [
         {"node": "karnataka", "paths": ["/var/lib/tuna-ci-scratch/konflux-scratch"]},
-        {"node": "bihar", "paths": ["/var/lib/konflux-cache/scratch", "/var/lib/konflux-scratch"]}
+        {"node": "bihar", "paths": ["/var/lib/konflux-cache/scratch"]}
       ]
     }
   setup: |-
