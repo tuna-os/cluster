@@ -8,7 +8,8 @@
 # controller labels the run tunaos.org/kueue-node=<host> (the mechanism of
 # tekton-kueue/kueue-node-policy.yaml, which only covers pac-tuna-os) and
 # this policy turns the label into the pods' nodeSelector. A pod without the
-# label still goes to bihar. (The policy keeps its old name.)
+# label still goes to bihar, except linux-firmware, which never does. (The
+# policy keeps its old name.)
 #
 # Cache: the shared cache workspace (claim konflux-build-cache-scratch, named
 # in upstream's .tekton/) is swapped for the node's own copy, hostPath
@@ -37,10 +38,21 @@ spec:
       matchLabels:
         pipelinesascode.tekton.dev/repository: utah-packages
   variables:
-    - name: node
+    - name: queuedNode
       expression: >-
         has(object.metadata.labels) && 'tunaos.org/kueue-node' in object.metadata.labels ?
           object.metadata.labels['tunaos.org/kueue-node'] : 'bihar'
+    # linux-firmware goes to karnataka when the queue picks bihar. bihar reaches
+    # the output registry over the internet (1.4 to 5 MB/s on 2026-12-22) and
+    # the registry drops a file after 60 seconds, so the package's 184 MB file
+    # cannot arrive. Kueue still counts the run against bihar's quota, so
+    # karnataka can have one build more than its own.
+    - name: node
+      expression: >-
+        variables.queuedNode == 'bihar' && has(object.metadata.labels) &&
+        'appstudio.openshift.io/component' in object.metadata.labels &&
+        object.metadata.labels['appstudio.openshift.io/component'] == 'linux-firmware-main' ?
+          'karnataka' : variables.queuedNode
     - name: cacheIndex
       expression: >-
         has(object.spec.volumes) ?
