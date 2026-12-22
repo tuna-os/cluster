@@ -97,6 +97,9 @@ spec:
     # and 11% some avg300 IO. Back to 4 if some avg300 stays over 30%.
     # 6 -> 4 on 2026-12-22 18:45Z: bihar IO PSI some avg60 66%, avg300 57%. The SSD
     # pair was 100% busy at only 49 MB/s written; three test pods led the stalls.
+    # 4 -> 2 on 2026-12-22 19:08Z: bihar IO PSI some avg300 88%, load 174. Two test
+    # pods wrote 128 of the 134 MB/s on the SSD pair (100% busy, BX500 drives).
+    # Raise again once a test writes less (gtk-office-suite #3295).
     - coveredResources: [pac-repo-tuna-desktop, pac-repo-gtk-office-suite]
       flavors:
         - name: node-karnataka
@@ -106,7 +109,7 @@ spec:
         - name: node-bihar
           resources:
             - {name: pac-repo-tuna-desktop, nominalQuota: 4}
-            - {name: pac-repo-gtk-office-suite, nominalQuota: 4}
+            - {name: pac-repo-gtk-office-suite, nominalQuota: 2}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
