@@ -85,7 +85,7 @@ spec:
     # 56-71% when each wrote ~45 GB (03:47-03:54Z); a run now writes ~20 GB
     # and bihar sat at 0-27% some avg60 (09:52-10:20Z). Raise a step at a
     # time while checks/hour rise and PSI stays <= 60% some / 30% full.
-    # gtk-office-suite: bihar only (its cache is a hostPath on both nodes too).
+    # gtk-office-suite: bihar only until 2026-12-22 19:35Z (its cache is a hostPath on both nodes too).
     # Two test runs on karnataka wrote ~65 MB/s to its root NVMe with some
     # avg60 at 87-92% (2026-12-21 21:25Z) while bihar sat at 15% CPU, 2% PSI.
     # 3 -> 4 on 2026-12-22 15:40Z: 17 runs waited, 17-20 min each for a test of
@@ -100,12 +100,16 @@ spec:
     # 4 -> 2 on 2026-12-22 19:08Z: bihar IO PSI some avg300 88%, load 174. Two test
     # pods wrote 128 of the 134 MB/s on the SSD pair (100% busy, BX500 drives).
     # Raise again once a test writes less (gtk-office-suite #3295).
+    # 2026-12-22 19:35Z: gtk-office-suite #3309 builds the tests without debug
+    # information: 9.2 GB of output instead of 26.6. A whole run from scratch on
+    # karnataka took 16 min and kept its IO PSI some avg60 at 5% or less, so
+    # karnataka gets 1. bihar stays at 2 until its avg300 is under 30%.
     - coveredResources: [pac-repo-tuna-desktop, pac-repo-gtk-office-suite]
       flavors:
         - name: node-karnataka
           resources:
             - {name: pac-repo-tuna-desktop, nominalQuota: 2}
-            - {name: pac-repo-gtk-office-suite, nominalQuota: 0}
+            - {name: pac-repo-gtk-office-suite, nominalQuota: 1}
         - name: node-bihar
           resources:
             - {name: pac-repo-tuna-desktop, nominalQuota: 4}
