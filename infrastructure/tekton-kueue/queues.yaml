@@ -176,12 +176,16 @@ spec:
     #   b16/k2 to 2026-12-21 22:50Z. karnataka CPU PSI some avg60 81%:
     #          hive-lite agents use ~24 of its 32 cores, one webkitgtk build
     #          4; bihar's CPU PSI is 3%. karnataka to 0.
-    #   b16/k0
+    #   b16/k0 to 2026-12-22 06:10Z, ~40 ok/h. bihar IO PSI some avg60 38-40%
+    #          (limit 30%), first with the QLC root at 100% util, then,
+    #          after #85, with the SSD pair at 100% (164-238 MB/s).
+    #          One step back.
+    #   b12/k0
     - coveredResources: [konflux-utah-packages]
       flavors:
         - name: node-bihar
           resources:
-            - {name: konflux-utah-packages, nominalQuota: 16}
+            - {name: konflux-utah-packages, nominalQuota: 12}
         - name: node-karnataka
           resources:
             - {name: konflux-utah-packages, nominalQuota: 0}
