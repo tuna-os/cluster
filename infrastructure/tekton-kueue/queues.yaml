@@ -26,6 +26,15 @@ metadata: {name: node-bihar}
 spec:
   nodeLabels: {kubernetes.io/hostname: bihar}
 ---
+# A spot machine on AWS that joins for hours when many utah-packages builds
+# wait (tuna-os/ci docs/decisions/0008, scripts/konflux-aws-node.py). There is
+# at most one, always with this name.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata: {name: node-aws}
+spec:
+  nodeLabels: {kubernetes.io/hostname: aws-utah}
+---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ClusterQueue
 metadata: {name: pipelines}
@@ -130,6 +139,11 @@ apiVersion: kueue.x-k8s.io/v1beta2
 kind: ClusterQueue
 metadata: {name: konflux}
 spec:
+  # No other queue here while no AWS machine is up. The starter script creates
+  # the ClusterQueue konflux-aws in this cohort (16 builds of node-aws, no
+  # LocalQueue) when the machine is Ready and deletes it before the machine
+  # goes, so runs are only sent to a machine that exists. Flux does not own it.
+  cohortName: konflux
   namespaceSelector: {}
   queueingStrategy: BestEffortFIFO
   resourceGroups:
@@ -139,7 +153,7 @@ spec:
           resources:
             # Every default-tenant run; at least the sum of the
             # konflux-utah-packages quotas below.
-            - {name: tekton.dev/pipelineruns, nominalQuota: 20}
+            - {name: tekton.dev/pipelineruns, nominalQuota: 24}
     # utah-packages builds, one slot per run, per node. The patched
     # tekton-kueue controller labels an admitted run with its flavor's node
     # and utah-packages-placement/placement.yaml makes that the pods'
@@ -203,6 +217,10 @@ spec:
           resources:
             - {name: konflux-utah-packages, nominalQuota: 5}
         - name: node-karnataka
+          resources:
+            - {name: konflux-utah-packages, nominalQuota: 0}
+        # Only what konflux-aws lends (see cohortName above).
+        - name: node-aws
           resources:
             - {name: konflux-utah-packages, nominalQuota: 0}
 ---

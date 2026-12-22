@@ -67,12 +67,17 @@ spec:
           'libdisplay-info', 'libgudev', 'libice', 'libosinfo', 'libpcap', 'libpciaccess',
           'libshout', 'libxinerama', 'lpcnetfreedv', 'mesa-demos', 'protobuf3'
         ]
+    # The AWS machine has 128 GB for 16 builds, so there every package builds in
+    # memory except the ones known to need more than 8 GB.
     - name: mockInMemory
       expression: >-
-        variables.node == 'bihar' && has(object.metadata.labels) &&
+        has(object.metadata.labels) &&
         'appstudio.openshift.io/component' in object.metadata.labels &&
-        variables.smallMockRoots.exists(p,
-          object.metadata.labels['appstudio.openshift.io/component'] == p + '-main')
+        (variables.node == 'aws-utah' ?
+          !['linux-firmware-main', 'webkitgtk-main'].exists(p,
+            object.metadata.labels['appstudio.openshift.io/component'] == p) :
+          variables.node == 'bihar' && variables.smallMockRoots.exists(p,
+            object.metadata.labels['appstudio.openshift.io/component'] == p + '-main'))
   mutations:
     # nodeSelector and tolerations are atomic in the Pod schema, which
     # ApplyConfiguration refuses to change: both use JSONPatch.
@@ -133,6 +138,14 @@ spec:
           object.spec.tolerations.exists(t, has(t.key) && t.key == "tuna-os/slow-link") ? [] :
             [JSONPatch{op: "add", path: "/spec/tolerations/-", value:
               Object.spec.tolerations{key: "tuna-os/slow-link", operator: "Exists", effect: "NoSchedule"}}]
+    # The AWS machine is tainted, so nothing else lands on it.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.node != 'aws-utah' ||
+          object.spec.tolerations.exists(t, has(t.key) && t.key == "tuna-os/aws-build") ? [] :
+            [JSONPatch{op: "add", path: "/spec/tolerations/-", value:
+              Object.spec.tolerations{key: "tuna-os/aws-build", operator: "Exists", effect: "NoSchedule"}}]
     # Requests sized to measured use (2026-12-21: ~0.4 CPU and ~180 MiB per
     # build-rpm pod against 2 CPU / 8Gi requested), so the Konflux quota in
     # tekton-kueue/queues.yaml, not bihar's allocatable, bounds concurrency.
