@@ -184,12 +184,15 @@ spec:
     #          after trimming the SSD pair, then 27-64% (limit 30%, avg300
     #          33%): the utah builds wrote 105 MB/s to the SSD pair and one
     #          gtk-office-suite test 176 MB/s to the QLC root. bihar to 8.
-    #   b8/k0
+    #   b8/k0  to 2026-12-22 13:15Z. bihar IO PSI some avg300 49% at 12:05Z and
+    #          48% at 13:05Z (limit 30%): the SSD pair took 245 MB/s at 93%
+    #          util, 226 of it from build pods. bihar to 5.
+    #   b5/k0
     - coveredResources: [konflux-utah-packages]
       flavors:
         - name: node-bihar
           resources:
-            - {name: konflux-utah-packages, nominalQuota: 8}
+            - {name: konflux-utah-packages, nominalQuota: 5}
         - name: node-karnataka
           resources:
             - {name: konflux-utah-packages, nominalQuota: 0}
