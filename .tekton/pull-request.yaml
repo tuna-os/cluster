@@ -1,11 +1,12 @@
 # Pipelines-as-Code: the required check on main, reported as
-# "Pipelines as Code CI / cluster-validate". Runs scripts/validate.sh in three
+# "Pipelines as Code CI / cluster-validate". Runs scripts/validate.sh in four
 # steps: kustomize build of every directory (and layer wiring), kubeconform
-# against the vendored schemas in schemas/, then the secret scan (no plaintext
-# Secret, every *.sops.yaml encrypted, gitleaks). No cluster access: the
-# pod gets no ServiceAccount token. Namespace pac-tuna-os, Repository CR in
-# infrastructure/pac-tuna-os/repo-cluster.yaml (pipelinerun_provenance:
-# default_branch, so a PR runs main's copy of this file).
+# against the vendored schemas in schemas/, the secret scan (no plaintext
+# Secret, every *.sops.yaml encrypted, gitleaks), then the Python unit tests.
+# No cluster access: the pod gets no ServiceAccount token. Namespace
+# pac-tuna-os, Repository CR in infrastructure/pac-tuna-os/repo-cluster.yaml
+# (pipelinerun_provenance: default_branch, so a PR runs main's copy of this
+# file).
 apiVersion: tekton.dev/v1
 kind: PipelineRun
 metadata:
@@ -82,3 +83,8 @@ spec:
               script: |
                 #!/bin/sh
                 exec sh scripts/validate.sh secrets
+            - name: tests
+              image: mirror.gcr.io/library/python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+              script: |
+                #!/bin/sh
+                exec sh scripts/validate.sh tests
