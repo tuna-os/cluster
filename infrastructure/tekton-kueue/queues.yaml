@@ -128,6 +128,27 @@ metadata: {name: tuna-push}
 value: 1000
 description: Pipelines-as-Code push runs
 ---
+# utah-packages-placement/superseded.yaml moves a build up one of these when it
+# replaces an older one that was still waiting, so it does not start again at
+# the back of the queue.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
+metadata: {name: tuna-push-waited-1}
+value: 1100
+description: Push runs that replaced a waiting build of the same package (1 of 3)
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
+metadata: {name: tuna-push-waited-2}
+value: 1200
+description: Push runs that replaced a waiting build of the same package (2 of 3)
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
+metadata: {name: tuna-push-waited-3}
+value: 1300
+description: Push runs that replaced a waiting build of the same package (3 of 3)
+---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: WorkloadPriorityClass
 metadata: {name: tuna-urgent}

@@ -29,6 +29,8 @@
 #                   4-5G of writable layer on the node until deleted).
 #   pruner.yaml     deletes PipelineRuns/TaskRuns finished > 24 h ago, hourly
 #                   (was hand-applied; adopted here, paged so it fits 1Gi).
+#   superseded.yaml cancels a waiting build when a newer push to main queued
+#                   the same package, every 5 min (starts as log-only).
 #   cache.yaml      the old bihar local PV/PVC for the cache workspace. No
 #                   pod mounts it now (placement.yaml swaps it out); kept for
 #                   rollback.
@@ -48,5 +50,6 @@ resources:
   - scratch.yaml
   - reaper.yaml
   - pruner.yaml
+  - superseded.yaml
 components:
   - ../../components/adopt-safe
