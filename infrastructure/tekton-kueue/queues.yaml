@@ -48,6 +48,7 @@ spec:
         - pac-repo-tunaos
         - pac-repo-tunaos-packages
         - pac-repo-other
+        - pac-light
         - pac-manual
       flavors:
         - name: default-flavor
@@ -60,6 +61,7 @@ spec:
             - {name: pac-repo-tunaos, nominalQuota: 8}   # 4 pipelines per PR, 2 PRs at once (38 queued 2026-12-20)
             - {name: pac-repo-tunaos-packages, nominalQuota: 3}
             - {name: pac-repo-other, nominalQuota: 2}
+            - {name: pac-light, nominalQuota: 6}   # seconds each, 0.1 CPU requested
             # PipelineRuns created by hand (agents' experiments, manual e2e).
             - {name: pac-manual, nominalQuota: 4}
     # tuna-check's cache is a hostPath on both nodes (repo-tuna-desktop.yaml).
