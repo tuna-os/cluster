@@ -51,52 +51,23 @@ spec:
       expression: >-
         object.spec.containers.map(c, c.name == 'step-build' && has(c.volumeMounts) &&
           c.volumeMounts.exists(m, m.mountPath == '/workspace/source')).indexOf(true)
-    # Packages whose mock chroot stayed under 4 GB when sampled every 20-60 s
-    # on bihar (2026-12-22, `du` of /var/lib/mock). On AWS a chroot in memory
-    # cut the median build from about 390 to 160 s (tuna-os/ci decision 0008).
-    # An unlisted package keeps its chroot on disk: add it here only after
-    # measuring it, because several large ones do not fit in bihar's 62 GB.
-    - name: smallMockRoots
-      expression: >-
-        [
-          'cdparanoia', 'cjson', 'colord', 'colord-gtk', 'distrobox', 'evolution-data-server',
-          'evtest', 'flac', 'flatpak', 'fuse', 'fzf', 'gcr3', 'gnome-autoar',
-          'gnome-control-center', 'gnome-initial-setup', 'gnome-online-accounts',
-          'gnome-ponytail-daemon', 'grub2', 'gsm', 'gssdp', 'gstreamer1',
-          'gstreamer1-plugins-base', 'gtk2', 'gtk3', 'gtksourceview4', 'gupnp', 'gupnp-igd',
-          'gvfs', 'gweather-locations', 'hicolor-icon-theme', 'hidapi', 'hunspell', 'hunspell-en',
-          'hwdata', 'hwinfo', 'i2c-tools', 'ibus', 'ibus-unikey', 'ilbc', 'input-remapper',
-          'intel-mediasdk', 'intel-vpl-gpu-rt', 'iputils', 'iso-codes', 'isomd5sum', 'iw',
-          'json-glib', 'kde-settings', 'kf5', 'lame', 'lcms2', 'libappindicator',
-          'libaribcaption', 'libass', 'libatasmart', 'libayatana-appindicator', 'libayatana-ido',
-          'libblockdev', 'libbs2b', 'libburn', 'libbytesize', 'libcanberra', 'libcdio',
-          'libcdio-paranoia', 'libdaemon', 'libdatrie', 'libdecor', 'libdisplay-info',
-          'libdvdread', 'libglvnd', 'libgudev', 'libice', 'libosinfo', 'libpcap', 'libpciaccess',
-          'libphonenumber', 'libplist', 'libportal', 'libratbag', 'libsamplerate', 'libsecret',
-          'libshout', 'libsndfile', 'libtevent', 'libthai', 'libtheora', 'libunibreak',
-          'libusbmuxd', 'libva', 'libva-utils', 'libvdpau', 'libvisual', 'libvpx', 'libxcvt',
-          'libxdmcp', 'libxfixes', 'libxfont2', 'libxinerama', 'libxmu', 'libxrandr', 'libxt',
-          'lpcnetfreedv', 'mesa-demos', 'ntfs-3g', 'parted', 'passim', 'pipewire',
-          'pipewire-libs-extra', 'pixman', 'ppp', 'protobuf3', 'pulseaudio', 'pycairo',
-          'python-annotated-types', 'python-dasbus', 'python-dbus-next', 'python-distro',
-          'python-evdev', 'python-pam', 'python-psutil', 'python-pydantic-core',
-          'python-typing-inspection', 'rtkit', 'rust-just', 'sassc', 'shared-mime-info',
-          'snowball', 'sound-theme-freedesktop', 'soxr', 'spandsp', 'squashfs-tools',
-          'stix-fonts', 'webrtc-audio-processing', 'xdg-dbus-proxy', 'xdg-desktop-portal',
-          'xkbcomp'
-        ]
-    # The AWS machine has 128 GB for 16 builds, so there every package builds in
-    # memory except the ones known to need more than 8 GB.
+    # Mock chroot in memory on bihar and AWS, except for packages that need more
+    # than the volume's 8 GB. On bihar a build otherwise waits for package
+    # installs on the SATA disks: about 7 builds an hour with the CPU 88% idle
+    # (2026-12-22). Its quota of 3 builds can use 24 GB of its 62 GB this way.
+    # AWS has 128 GB for 16 builds. Measured on AWS on 2026-12-22: openrgb filled
+    # the 8 GB, protobuf reached 7.1 GB and device-mapper-persistent-data 7.0 GB
+    # before they failed, and librsvg2 failed there but built on karnataka's disk.
+    # Recheck the memory before raising bihar's quota in tekton-kueue/queues.yaml.
     - name: mockInMemory
       expression: >-
+        variables.node in ['aws-utah', 'bihar'] &&
         has(object.metadata.labels) &&
         'appstudio.openshift.io/component' in object.metadata.labels &&
-        (variables.node == 'aws-utah' ?
-          !['intel-media-driver-free-main', 'linux-firmware-main', 'mozjs140-main',
-              'webkitgtk-main'].exists(p,
-            object.metadata.labels['appstudio.openshift.io/component'] == p) :
-          variables.node == 'bihar' && variables.smallMockRoots.exists(p,
-            object.metadata.labels['appstudio.openshift.io/component'] == p + '-main'))
+        !['device-mapper-persistent-data-main', 'intel-media-driver-free-main', 'librsvg2-main',
+            'linux-firmware-main', 'mozjs140-main', 'openrgb-main', 'protobuf-main',
+            'webkitgtk-main'].exists(p,
+          object.metadata.labels['appstudio.openshift.io/component'] == p)
   mutations:
     # nodeSelector and tolerations are atomic in the Pod schema, which
     # ApplyConfiguration refuses to change: both use JSONPatch.
@@ -135,7 +106,7 @@ spec:
                 Object.spec.containers.volumeMounts{name: "mock-root", mountPath: "/var/lib/mock", subPath: "lib"}},
              JSONPatch{op: "add", path: "/spec/containers/" + string(variables.buildIndex) + "/volumeMounts/-",
               value: Object.spec.containers.volumeMounts{name: "mock-root", mountPath: "/var/cache/mock", subPath: "cache"}}]
-    # Small chroots: /var/lib/mock in memory, counted against the step's own
+    # /var/lib/mock in memory, counted against the step's own
     # 32Gi memory limit. A chroot over 8Gi fails its build ("No space left on
     # device") rather than taking the node's memory. /var/cache/mock stays on
     # mock-root.
