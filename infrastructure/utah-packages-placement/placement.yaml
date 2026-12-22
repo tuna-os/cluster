@@ -51,6 +51,28 @@ spec:
       expression: >-
         object.spec.containers.map(c, c.name == 'step-build' && has(c.volumeMounts) &&
           c.volumeMounts.exists(m, m.mountPath == '/workspace/source')).indexOf(true)
+    # Packages whose mock chroot stayed under 4 GB when sampled every 20-60 s
+    # on bihar (2026-12-22, `du` of /var/lib/mock). On AWS a chroot in memory
+    # cut the median build from about 390 to 160 s (tuna-os/ci decision 0008).
+    # An unlisted package keeps its chroot on disk: add it here only after
+    # measuring it, because several large ones do not fit in bihar's 62 GB.
+    - name: smallMockRoots
+      expression: >-
+        [
+          'cdparanoia', 'cjson', 'colord', 'colord-gtk', 'distrobox', 'evolution-data-server',
+          'evtest', 'flatpak', 'fuse', 'fzf', 'gcr3', 'gnome-autoar', 'gnome-initial-setup',
+          'gnome-online-accounts', 'gnome-ponytail-daemon', 'grub2', 'gsm', 'gssdp', 'gstreamer1',
+          'gstreamer1-plugins-base', 'gtksourceview4', 'ilbc', 'intel-vpl-gpu-rt', 'kf5', 'lcms2',
+          'libappindicator', 'libass', 'libbs2b', 'libbytesize', 'libdaemon', 'libdecor',
+          'libdisplay-info', 'libgudev', 'libice', 'libosinfo', 'libpcap', 'libpciaccess',
+          'libshout', 'libxinerama', 'lpcnetfreedv', 'mesa-demos', 'protobuf3'
+        ]
+    - name: mockInMemory
+      expression: >-
+        variables.node == 'bihar' && has(object.metadata.labels) &&
+        'appstudio.openshift.io/component' in object.metadata.labels &&
+        variables.smallMockRoots.exists(p,
+          object.metadata.labels['appstudio.openshift.io/component'] == p + '-main')
   mutations:
     # nodeSelector and tolerations are atomic in the Pod schema, which
     # ApplyConfiguration refuses to change: both use JSONPatch.
@@ -84,9 +106,22 @@ spec:
                 "accessModes": dyn(["ReadWriteOnce"]), "storageClassName": dyn("konflux-scratch"),
                 "resources": dyn({"requests": {"storage": "50Gi"}})}}})}},
              JSONPatch{op: "add", path: "/spec/containers/" + string(variables.buildIndex) + "/volumeMounts/-",
-              value: Object.spec.containers.volumeMounts{name: "mock-root", mountPath: "/var/lib/mock", subPath: "lib"}},
+              value: variables.mockInMemory ?
+                Object.spec.containers.volumeMounts{name: "mock-memory", mountPath: "/var/lib/mock"} :
+                Object.spec.containers.volumeMounts{name: "mock-root", mountPath: "/var/lib/mock", subPath: "lib"}},
              JSONPatch{op: "add", path: "/spec/containers/" + string(variables.buildIndex) + "/volumeMounts/-",
               value: Object.spec.containers.volumeMounts{name: "mock-root", mountPath: "/var/cache/mock", subPath: "cache"}}]
+    # Small chroots: /var/lib/mock in memory, counted against the step's own
+    # 32Gi memory limit. A chroot over 8Gi fails its build ("No space left on
+    # device") rather than taking the node's memory. /var/cache/mock stays on
+    # mock-root.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.buildIndex < 0 || !variables.mockInMemory ||
+          object.spec.volumes.exists(v, v.name == 'mock-memory') ? [] :
+            [JSONPatch{op: "add", path: "/spec/volumes/-", value: {"name": dyn("mock-memory"),
+              "emptyDir": dyn({"medium": "Memory", "sizeLimit": "8Gi"})}}]
     # Tekton's default pod template already adds this toleration; this keeps
     # the policy correct on its own.
     - patchType: JSONPatch
