@@ -80,6 +80,10 @@ spec:
     # 3 -> 4 on 2026-12-22 15:40Z: 17 runs waited, 17-20 min each for a test of
     # 8-11 min, with bihar at 46% CPU, 47 GiB free and 45% some avg60 IO.
     # A test run uses 0.6-2 cores and up to 5 GiB.
+    # 4 -> 6 on 2026-12-22 17:00Z: the test cache moved from the QLC root to the
+    # SSD pair (gtk-office-suite #3297: six warm slots, no fsync in dpkg), and
+    # Wi-Fi power saving is off (downloads 3.7 -> 7.2 MB/s). bihar had 1% CPU
+    # and 11% some avg300 IO. Back to 4 if some avg300 stays over 30%.
     - coveredResources: [pac-repo-tuna-desktop, pac-repo-gtk-office-suite]
       flavors:
         - name: node-karnataka
@@ -89,7 +93,7 @@ spec:
         - name: node-bihar
           resources:
             - {name: pac-repo-tuna-desktop, nominalQuota: 4}
-            - {name: pac-repo-gtk-office-suite, nominalQuota: 4}
+            - {name: pac-repo-gtk-office-suite, nominalQuota: 6}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
