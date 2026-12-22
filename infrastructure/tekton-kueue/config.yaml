@@ -9,6 +9,10 @@
 #    without a PaC repository label (made by hand) one pac-manual token, and
 #    a repository not listed here one pac-repo-other token. A new Repository
 #    CR therefore works at once with 2 slots; list it here to give it its own.
+#    A run labelled tuna-os/light=true (seconds of work, such as the
+#    actions-security checks) takes one pac-light token instead, so it does
+#    not wait behind its repository's long tests. The label comes from the
+#    default branch's .tekton, so a pull request cannot give it to itself.
 #    Namespaces other than pac-tuna-os only take the global token.
 #    (PaC's own Repository concurrency_limit is not used: in PaC v0.55 it
 #    turns cancel-in-progress into an error, and its queue releases runs
@@ -38,6 +42,7 @@ data:
               ? [resource("konflux-utah-packages", 1)] : []) :
           plrNamespace != "pac-tuna-os" ? [] :
           !(has(pipelineRun.metadata.labels) && "pipelinesascode.tekton.dev/repository" in pipelineRun.metadata.labels) ? [resource("pac-manual", 1)] :
+          "tuna-os/light" in pipelineRun.metadata.labels && pipelineRun.metadata.labels["tuna-os/light"] == "true" ? [resource("pac-light", 1)] :
           pipelineRun.metadata.labels["pipelinesascode.tekton.dev/repository"] in
             ["cluster", "gtk-office-suite", "hive-lite", "installer", "spindle", "tuna-desktop", "tunaos", "tunaos-packages"]
             ? [resource("pac-repo-" + pipelineRun.metadata.labels["pipelinesascode.tekton.dev/repository"], 1)]
