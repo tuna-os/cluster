@@ -80,7 +80,8 @@ data:
     {
       "nodePathMap": [
         {"node": "karnataka", "paths": ["/var/lib/tuna-ci-scratch/konflux-scratch"]},
-        {"node": "bihar", "paths": ["/var/lib/konflux-cache/scratch", "/var/lib/konflux-cache/scratch2", "/var/lib/konflux-scratch"]}
+        {"node": "bihar", "paths": ["/var/lib/konflux-cache/scratch", "/var/lib/konflux-cache/scratch2", "/var/lib/konflux-scratch"]},
+        {"node": "aws-utah", "paths": ["/var/lib/konflux-scratch"]}
       ]
     }
   setup: |-
