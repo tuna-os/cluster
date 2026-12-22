@@ -365,17 +365,23 @@ spec:
                 value: |
                   #!/usr/bin/env bash
                   # ACTIONS_RUNNER_HOOK_JOB_STARTED for the tuna-iso-gpu scale set: runs before
-                  # every job, out of reach of any workflow. iso-builder routes only
-                  # workflow_dispatch full-matrix cells here (runner=karnataka-gpu), so nothing
-                  # else from that repository, and nothing from any other repository, may run.
+                  # every job, out of reach of any workflow. Only workflow_dispatch jobs may run:
+                  # iso-builder (full-matrix cells, runner=karnataka-gpu) and tunaOS from any
+                  # ref, installer (GPU screenshots) from its dev branch. Nothing else from those
+                  # repositories, and nothing from any other repository, may run.
+                  # Test: infrastructure/arc-runners/test_job_started_hook.py
                   set -euo pipefail
-                  repo=tuna-os/iso-builder
                   deny() {
                     echo "::error::tuna-iso-gpu runner refused this job: $*" >&2
                     exit 1
                   }
-                  [[ "${GITHUB_REPOSITORY:-}" == "$repo" ]] || deny "repository '${GITHUB_REPOSITORY:-}' is not $repo"
+                  case "${GITHUB_REPOSITORY:-}" in
+                    tuna-os/iso-builder | tuna-os/tunaOS) ref= ;;
+                    tuna-os/installer) ref=refs/heads/dev ;;
+                    *) deny "repository '${GITHUB_REPOSITORY:-}' is not tuna-os/iso-builder, tuna-os/tunaOS or tuna-os/installer" ;;
+                  esac
                   [[ "${GITHUB_EVENT_NAME:-}" == "workflow_dispatch" ]] || deny "event '${GITHUB_EVENT_NAME:-}' is not workflow_dispatch"
+                  [[ -z "$ref" || "${GITHUB_REF:-}" == "$ref" ]] || deny "ref '${GITHUB_REF:-}' of ${GITHUB_REPOSITORY} is not $ref"
                   echo "tuna-iso-gpu runner admitted workflow_dispatch from ${GITHUB_REPOSITORY}@${GITHUB_REF:-}"
             image: localhost/tuna-ci-runner:24.04-2.338.2-202611070451
             imagePullPolicy: Never
