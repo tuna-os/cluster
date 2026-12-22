@@ -9,7 +9,7 @@ to restore. Host files named here live on the node, not in this repository.
 | What | Where |
 |---|---|
 | etcd data | `/var/lib/rancher/k3s/server/db/etcd`, bind mount (`/etc/fstab`) of `/var/lib/tuna-ci-scratch/k3s-etcd` on vg1/tuna_ci_scratch = nvme1n1 (Crucial P3, QLC). `k3s.service.d/10-etcd-mount.conf` stops k3s starting on an empty dir. |
-| Shares that disk | CI scratch on purpose: the ARC `tuna-ci-scratch` pool slots, k3s `local-path` volumes on karnataka, the `konflux-scratch` second path, other host data. |
+| Shares that disk | containerd (`/var/lib/rancher/k3s/agent/containerd`) and the kubelet (`/var/lib/kubelet`), both bind mounts from it. CI scratch on purpose: the ARC `tuna-ci-scratch` pool slots, k3s `local-path` volumes on karnataka, the `konflux-scratch` second path, other host data. |
 | Local snapshots | `/var/lib/rancher/k3s/server/db/snapshots` (root NVMe, a different disk): `etcd-snapshot-schedule-cron: "7 * * * *"`, retention 48 (two days). |
 | Off-node copies | bihar `/var/backups/etcd-karnataka` (0700, files 0600), kept 3 days. Copied hourly at :20 by James's user timer `hive-lite-etcd-offhost.timer` → `~/.local/share/hive-lite/etcd-offhost.sh`; log `~/.local/state/hive-lite/etcd-offhost.log`. |
 | Server token | karnataka `/var/lib/rancher/k3s/server/token` (root 0600). The same full token is on bihar as `/etc/rancher/k3s/join-token` (root 0600), so a snapshot plus bihar is enough to rebuild. Never print it. |
@@ -34,13 +34,21 @@ The Konflux CR (`konflux`, also outside this repository) gives the build-service
 integration-service controllers 512Mi: at 128Mi each re-read its binary from disk at
 about 36 MB/s.
 
+2026-12-22, 03:30Z: k3s lost its leader lease again after slow etcd writes and
+was back about a minute later. hive-lite's Rust builds had just been allowed
+more parallel pull requests, the likely cause. Their limits were lowered, and
+`hive-lite-trim-cargo.timer` (James's user timer on karnataka, every 5 min) now
+trims idle units from the shared Cargo cache when `/var` has under 100G free.
+
 ## Health gates
 
 - etcd WAL fsync p99 under 25 ms: `curl -s 127.0.0.1:2381/metrics | grep etcd_disk_wal_fsync_duration_seconds_bucket`
   (diff two samples for a window). Normal is ≤ 8 ms; a synthetic 2.2 GB/s
   writer on nvme1n1 raised it to ≤ 16 ms (2026-12-21).
 - Both nodes Ready; `kubectl get --raw '/readyz?verbose' | grep etcd`.
-- karnataka `/var` at least 100G free.
+- karnataka `/var` at least 100G free: `df -h /var` on the host. The kubelet and
+  cluster-observer do not see this disk (their "root" is the scratch disk); only
+  host timers watch it (`hive-lite-headroom`, `hive-lite-trim-cargo`).
 
 Before moving a sustained heavy writer onto nvme1n1, measure the fsync p99
 under it. `system.slice` has an io.latency target of 5 ms on nvme1n1
@@ -83,7 +91,7 @@ Set as `kubelet-arg` in each node's `/etc/rancher/k3s/config.yaml`
 
 | Node | Reserved | Image GC high/low |
 |---|---|---|
-| karnataka | `kube-reserved=memory=8Gi`, `system-reserved=memory=6Gi`; CPU is `reserved-cpus=0,1,16,17` (static CPU manager, supersedes CPU in the two flags) | 87 / 84: GC starts near 118G free on `/var`, above the 100G floor |
+| karnataka | `kube-reserved=memory=8Gi`, `system-reserved=memory=6Gi`; CPU is `reserved-cpus=0,1,16,17` (static CPU manager, supersedes CPU in the two flags) | 87 / 84, of the scratch disk (nvme1n1), where images live. Neither image GC nor kubelet eviction protects `/var` |
 | bihar | `kube-reserved=cpu=1,memory=2Gi`, `system-reserved=cpu=500m,memory=2Gi` | 90 / 85 |
 
 Measured 2026-12-21: karnataka `k3s.service` 5.7G anon (k3s-server RSS 5.4G),

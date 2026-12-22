@@ -25,6 +25,10 @@ infrastructure/
   registry-cache/         zot pull-through image cache on bihar (node-mirror.yaml: the NodePort, guarded)
   build-cache/            sccache over rclone WebDAV on bihar, plus nightly eviction
   tekton-config/          the one key we own in Tekton's config-defaults (guarded)
+  kueue/                  Kueue, the admission queue for PipelineRuns
+  tekton-kueue/           hands PipelineRuns to Kueue: queues, per-repository caps, priorities
+  utah-packages-placement/ node placement, scratch volumes and cleanup for the utah-packages Konflux builds
+  monitoring-crds/        the ServiceMonitor CRD only: the Konflux operator needs it
   arc-runners/            ARC controller and tuna-ci runner sets as HelmReleases (not adopted yet)
   cluster-observer/       read-only health checks every 30 min that file, refresh and close GitHub issues for hive-lite
 docs/control-plane.md     karnataka's k3s server: etcd disk, snapshots, restore runbook, kubelet reservations
@@ -39,6 +43,25 @@ scripts/validate.sh       the PR check, runnable locally
 Each directory under `infrastructure/` and `apps/` is one Flux
 Kustomization (`flux-system/<layer>-<dir>`, e.g. `infra-build-cache`,
 `apps-hive-lite-reef`), so each can be suspended, diffed and pruned on its own.
+
+## CI admission
+
+PipelineRuns in `pac-tuna-os` (Pipelines-as-Code) and `default-tenant`
+(Konflux) wait as pending until Kueue admits them. A namespace opts in with
+the label `tunaos.org/admission=kueue`.
+
+- **Caps** per repository and per node are the quotas in
+  `infrastructure/tekton-kueue/queues.yaml`; the comments there hold the
+  measurements behind each number. `Repository.concurrency_limit` stays unset.
+- **Priorities**, highest first: `tuna-urgent` 2000, `tuna-push` 1000,
+  `tuna-pull-request` 100. `config.yaml` assigns them. `tuna-urgent` is for a
+  hand-made test build that should not wait behind a full package rebuild:
+  label the PipelineRun `tuna-os/urgent: "true"`. It works in
+  `default-tenant` only.
+- **A check that stays "queued" on GitHub** after its PipelineRun finished
+  means the PaC watcher missed the result, which happens when k3s restarts
+  during the run. Annotating the run does not send it again. Push a new
+  commit to rerun the check.
 
 ## How a change gets to the cluster
 
@@ -110,8 +133,7 @@ No plaintext Secret ever enters git; the check fails on one.
   labels. See `hanthor/dotfiles` `home-k3s/`.
 - Operator-managed objects: Konflux and Tekton (except the
   `config-defaults` key in `infrastructure/tekton-config`), KubeVirt, CDI.
-- Konflux tenants, front-door, lemonade, Frappe LMS, corral VMs: not
-  imported.
+- Konflux tenants, front-door, lemonade, corral VMs: not imported.
 
 ## ARC runner sets
 
