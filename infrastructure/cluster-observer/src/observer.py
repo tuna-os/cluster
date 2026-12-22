@@ -1296,8 +1296,9 @@ def load_host(path, now, stale_minutes):
 def scrub(obj, private):
     """Last line of defence before anything leaves the cluster: redact
     secrets and e-mail addresses in every string, and blank any non-public
-    namespace name that slipped into a value or key."""
-    pat = re.compile(r"(?<![\w.-])(%s)(?![\w.-])" % "|".join(
+    namespace name that slipped into a value or key. A dot separates names
+    (service.namespace.svc.cluster.local); a hyphen is part of one."""
+    pat = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(
         re.escape(n) for n in sorted(private, key=len, reverse=True))) if private else None
 
     def s(x):

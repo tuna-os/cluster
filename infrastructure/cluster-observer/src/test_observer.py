@@ -409,6 +409,17 @@ class Report(unittest.TestCase):
         out = o.scrub({"x": ["deployment in life/web", "lifetime ok", "life-web ok"], "life": 1}, ["life"])
         self.assertEqual(out, {"x": ["deployment in [private]/web", "lifetime ok", "life-web ok"], "[private]": 1})
 
+    def test_scrub_catches_a_name_inside_a_dns_name(self):
+        for text, want in (
+                ("service.life.svc.cluster.local", "service.[private].svc.cluster.local"),
+                ("http://home-proxy.home-proxy.svc:8080", "http://[private].[private].svc:8080"),
+                ("lookup web.life: no such host", "lookup web.[private]: no such host"),
+                ("cannot reach life.", "cannot reach [private]."),
+                ("web.lifetime.svc", "web.lifetime.svc"),
+                ("life-web.apps.svc", "life-web.apps.svc")):
+            with self.subTest(text):
+                self.assertEqual(o.scrub(text, ["life", "home-proxy"]), want)
+
     def test_missing_host_data(self):
         ob, _ = observed()
         _, md, _ = build(ob, host=None)
