@@ -42,6 +42,8 @@ pod churn.
 
 Not visible from a pod, so not checked: the host journal (why k3s
 restarted), host disk beyond the root filesystem and the scratch volume, containerd's image store.
+On karnataka `node.fs` is the scratch disk, because `/var/lib/kubelet` is bind-mounted from it: the
+`root` finding and the kill-switch do **not** cover karnataka's `/var`.
 
 ## Issues
 
