@@ -8,7 +8,7 @@ spec:
   template:
     metadata:
       annotations:
-        tunaos.org/config-revision: "2"
+        tunaos.org/config-revision: "3"
     spec:
       containers:
         - name: manager
