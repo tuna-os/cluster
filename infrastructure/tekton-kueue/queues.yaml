@@ -95,6 +95,8 @@ spec:
     # SSD pair (gtk-office-suite #3297: six warm slots, no fsync in dpkg), and
     # Wi-Fi power saving is off (downloads 3.7 -> 7.2 MB/s). bihar had 1% CPU
     # and 11% some avg300 IO. Back to 4 if some avg300 stays over 30%.
+    # 6 -> 4 on 2026-12-22 18:45Z: bihar IO PSI some avg60 66%, avg300 57%. The SSD
+    # pair was 100% busy at only 49 MB/s written; three test pods led the stalls.
     - coveredResources: [pac-repo-tuna-desktop, pac-repo-gtk-office-suite]
       flavors:
         - name: node-karnataka
@@ -104,7 +106,7 @@ spec:
         - name: node-bihar
           resources:
             - {name: pac-repo-tuna-desktop, nominalQuota: 4}
-            - {name: pac-repo-gtk-office-suite, nominalQuota: 6}
+            - {name: pac-repo-gtk-office-suite, nominalQuota: 4}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
@@ -215,12 +217,15 @@ spec:
     #          karnataka has 10% CPU, 59 GB memory available, IO PSI some
     #          0.1%, /var 123G free, etcd commit p99 <= 1 ms. karnataka to 3;
     #          back to 0 if some avg60 stays over 30% or /var falls to 100G.
-    #   b5/k3
+    #   b5/k3  to 2026-12-22 18:45Z. bihar IO PSI some avg60 66%, avg300 57% (limit
+    #          30%), mostly gtk-office-suite tests; karnataka 3%, /var 149G. The
+    #          AWS machine now runs 16 more. bihar to 3.
+    #   b3/k3
     - coveredResources: [konflux-utah-packages]
       flavors:
         - name: node-bihar
           resources:
-            - {name: konflux-utah-packages, nominalQuota: 5}
+            - {name: konflux-utah-packages, nominalQuota: 3}
         - name: node-karnataka
           resources:
             - {name: konflux-utah-packages, nominalQuota: 3}
