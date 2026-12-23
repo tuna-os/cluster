@@ -65,7 +65,8 @@ def ci_cost(path):
         return None
     cells = lambda l: [c.strip() for c in l.strip().strip("|").split("|")]
     cols = cells(tab[0])
-    rows = [dict(zip(cols, cells(l))) for l in tab[2:2 + MAX_ROWS]]
+    # strict=False: a ragged row in the generated table must not stop the report.
+    rows = [dict(zip(cols, cells(l), strict=False)) for l in tab[2:2 + MAX_ROWS]]
     return {"generated_at": gen.group(1) if gen else None, "columns": cols, "rows": rows,
             "rows_total": len(tab) - 2}
 

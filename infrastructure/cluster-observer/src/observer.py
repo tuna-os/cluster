@@ -690,7 +690,7 @@ class Observer:
         for k in [k for k, v in runs.items() if self.now - ts(v[0]) > dt.timedelta(hours=24)]:
             del runs[k]
         out = {}
-        for done, repo, pipeline, event, reason in runs.values():
+        for _done, repo, _pipeline, _event, reason in runs.values():
             e = out.setdefault(repo, {"runs": 0, "ok": 0, "failed": 0, "timeout": 0, "cancelled": 0})
             e["runs"] += 1
             e[self.run_class(reason)] += 1
