@@ -16,12 +16,15 @@ MANIFEST = Path(__file__).with_name("runner-sets.yaml")
 ISO_BUILDER = "tuna-os/iso-builder"
 TUNAOS = "tuna-os/tunaOS"
 INSTALLER = "tuna-os/installer"
+DESKTOP = "tuna-os/tuna-desktop"
 DISPATCH = "workflow_dispatch"
 DEV = "refs/heads/dev"
 MAIN = "refs/heads/main"
 TOPIC = "refs/heads/topic"
 WORKFLOWS = f"{TUNAOS}/.github/workflows"
 ICEFISH = f"{WORKFLOWS}/build-icefish.yml"
+RUNA = f"{DESKTOP}/.github/workflows/runa-gpu.yml"
+RUNA_BRANCH = "refs/heads/claude/upbeat-dirac-m6jn8d"
 
 
 def hook_script():
@@ -60,6 +63,8 @@ class JobStartedHook(unittest.TestCase):
             (TUNAOS, "schedule", MAIN, f"{ICEFISH}@{MAIN}"),
             (TUNAOS, DISPATCH, MAIN, f"{ICEFISH}@{MAIN}"),
             (TUNAOS, DISPATCH, TOPIC, f"{ICEFISH}@{TOPIC}"),
+            (DESKTOP, DISPATCH, MAIN, f"{RUNA}@{MAIN}"),
+            (DESKTOP, DISPATCH, RUNA_BRANCH, f"{RUNA}@{RUNA_BRANCH}"),
         ):
             with self.subTest(job=job):
                 result = self.run_hook(*job)
@@ -110,6 +115,33 @@ class JobStartedHook(unittest.TestCase):
                     (TUNAOS, event, MAIN, workflow_ref),
                     f"workflow '{workflow_ref or ''}' is not {ICEFISH}",
                 )
+
+    def test_refuses_other_tuna_desktop_events(self):
+        for event in ("pull_request", "pull_request_target", "merge_group", "push", "schedule", "", None):
+            self.assert_refused(
+                (DESKTOP, event, MAIN, f"{RUNA}@{MAIN}"),
+                f"event '{event or ''}' of {DESKTOP} is not workflow_dispatch",
+            )
+
+    def test_refuses_other_tuna_desktop_refs(self):
+        for ref in (TOPIC, "refs/pull/1/merge", f"{RUNA_BRANCH}2", "refs/tags/main", "", None):
+            self.assert_refused(
+                (DESKTOP, DISPATCH, ref, f"{RUNA}@{ref or ''}"),
+                f"ref '{ref or ''}' of {DESKTOP} is not {MAIN}",
+            )
+
+    def test_refuses_other_tuna_desktop_workflows(self):
+        for workflow_ref in (
+            f"{DESKTOP}/.github/workflows/ci.yml@{MAIN}",
+            f"someone/tuna-desktop/.github/workflows/runa-gpu.yml@{MAIN}",
+            f"{RUNA}.yml@{MAIN}",
+            "",
+            None,
+        ):
+            self.assert_refused(
+                (DESKTOP, DISPATCH, MAIN, workflow_ref),
+                f"workflow '{workflow_ref or ''}' is not {RUNA}",
+            )
 
     def test_refuses_installer_off_dev(self):
         for ref in (MAIN, "refs/heads/dev2", "refs/heads/x/dev", "refs/tags/dev", "", None):
