@@ -2,7 +2,9 @@
 # Validate this repository: the same checks the required PR check
 # "Pipelines as Code CI / cluster-validate" runs (.tekton/pull-request.yaml).
 #
-#   scripts/validate.sh            all stages (needs kustomize, kubeconform, gitleaks)
+#   scripts/validate.sh            all stages (needs kustomize, kubeconform, gitleaks;
+#                                  lint is skipped when ruff is not installed)
+#   scripts/validate.sh lint       ruff check the Python code (rules: ruff.toml)
 #   scripts/validate.sh render     kustomize build every directory, check layer wiring
 #   scripts/validate.sh schemas    kubeconform the rendered output (run render first)
 #   scripts/validate.sh secrets    no plaintext Secret, every *.sops.yaml encrypted, gitleaks
@@ -16,6 +18,11 @@ OUT=${OUT:-.out}
 stage=${1:-all}
 fail=0
 err() { echo "FAIL: $*" >&2; fail=1; }
+
+lint() {
+  command -v ruff > /dev/null || { err "ruff is not installed"; return 0; }
+  ruff check --no-cache infrastructure scripts || err "ruff check"
+}
 
 layers() {
   find . -name kustomization.yaml ! -path './.git/*' ! -path './components/*' ! -path "./$OUT/*" \
@@ -115,11 +122,14 @@ secrets() {
 }
 
 case $stage in
+  lint) lint ;;
   render) render ;;
   schemas) schemas ;;
   secrets) secrets ;;
-  all) render; schemas; secrets ;;
-  *) echo "usage: $0 [render|schemas|secrets|all]" >&2; exit 2 ;;
+  all)
+    if command -v ruff > /dev/null; then lint; else echo "SKIP: ruff not installed" >&2; fi
+    render; schemas; secrets ;;
+  *) echo "usage: $0 [lint|render|schemas|secrets|all]" >&2; exit 2 ;;
 esac
 [ "$fail" = 0 ] && echo "validate $stage: ok"
 exit "$fail"
