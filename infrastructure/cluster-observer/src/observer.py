@@ -99,8 +99,14 @@ SECRET_PATTERNS = [
 
 
 def redact(line):
-    for p in SECRET_PATTERNS:
-        line = p.sub("[redacted]", line)
+    # Repeat until nothing matches: a replacement can complete another match
+    # ("https://a:https://b:c@x@h"). It ends because each replacement shortens
+    # the line or removes an "@"; a new pattern must not match "[redacted]".
+    before = None
+    while line != before:
+        before = line
+        for p in SECRET_PATTERNS:
+            line = p.sub("[redacted]", line)
     return line
 
 
