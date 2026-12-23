@@ -22,7 +22,8 @@
 #     and changes at most LIMIT packages per run.
 #
 # MODE=log sends every change as a server-side dry run, so permissions and
-# admission are tested too. MODE=cancel does it for real.
+# admission are tested too. MODE=cancel does it for real: on since 2026-12-23,
+# after a log run chose 60 of 60 builds correctly on a real push.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: konflux-superseded, namespace: default-tenant}
@@ -83,7 +84,7 @@ spec:
                 - {name: tmp, mountPath: /tmp}
               env:
                 - {name: HOME, value: /tmp}
-                - {name: MODE, value: log}
+                - {name: MODE, value: cancel}
                 - {name: LIMIT, value: "60"}
               command: [/bin/sh, -c]
               args:
