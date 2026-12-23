@@ -1,0 +1,8 @@
+# Python lint for infrastructure/ and scripts/:
+#   ruff check infrastructure scripts
+# E9: syntax errors, F: pyflakes, B: flake8-bugbear.
+# py312 is the cluster-observer image's Python.
+target-version = "py312"
+
+[lint]
+select = ["E9", "F", "B"]
