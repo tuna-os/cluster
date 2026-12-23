@@ -6,6 +6,7 @@ import os
 import unittest
 
 import observer as o
+from fuzz_observer import Fuzz  # noqa: F401  (discover only loads test*.py)
 
 CFG = json.load(open(os.path.join(os.path.dirname(__file__), "..", "config.json")))
 NOW = dt.datetime(2026, 12, 19, 22, 30, tzinfo=dt.timezone.utc)
