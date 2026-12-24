@@ -2,12 +2,13 @@
 # Validate this repository: the same checks the required PR check
 # "Pipelines as Code CI / cluster-validate" runs (.tekton/pull-request.yaml).
 #
-#   scripts/validate.sh            all stages (needs kustomize, kubeconform, gitleaks;
+#   scripts/validate.sh            all stages (needs kustomize, kubeconform, gitleaks, python3;
 #                                  lint is skipped when ruff is not installed)
 #   scripts/validate.sh lint       ruff check the Python code (rules: ruff.toml)
 #   scripts/validate.sh render     kustomize build every directory, check layer wiring
 #   scripts/validate.sh schemas    kubeconform the rendered output (run render first)
 #   scripts/validate.sh secrets    no plaintext Secret, every *.sops.yaml encrypted, gitleaks
+#   scripts/validate.sh tests      the Python unit tests (standard library only)
 #
 # SOURCE names the Flux GitRepository of this repository (default flux-system).
 #
@@ -121,15 +122,23 @@ secrets() {
   gitleaks dir . --config .gitleaks.toml --redact --no-banner --exit-code 1 || err "gitleaks found a secret"
 }
 
+tests() {
+  for d in infrastructure/cluster-observer/src infrastructure/pac-tuna-os infrastructure/arc-runners; do
+    echo "unit tests in $d"
+    python3 -B -m unittest discover -s "$d" -p 'test_*.py' || err "unit tests in $d"
+  done
+}
+
 case $stage in
   lint) lint ;;
   render) render ;;
   schemas) schemas ;;
   secrets) secrets ;;
+  tests) tests ;;
   all)
     if command -v ruff > /dev/null; then lint; else echo "SKIP: ruff not installed" >&2; fi
-    render; schemas; secrets ;;
-  *) echo "usage: $0 [lint|render|schemas|secrets|all]" >&2; exit 2 ;;
+    render; schemas; secrets; tests ;;
+  *) echo "usage: $0 [lint|render|schemas|secrets|tests|all]" >&2; exit 2 ;;
 esac
 [ "$fail" = 0 ] && echo "validate $stage: ok"
 exit "$fail"
