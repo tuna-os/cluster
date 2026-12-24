@@ -3,8 +3,16 @@
 # exited container keeps its writable layer: each build-rpm pod leaves
 # 4-5G on the node's /var. At ~16 builds/h on karnataka that took /var from
 # 179G to 117G free in 40 minutes (2026-12-21). The TaskRun already holds
-# the result; only the pod (and its logs) go. Running pods have no
-# Succeeded/Failed phase and are never touched.
+# the result; only the pod goes. Running pods have no Succeeded/Failed phase
+# and are never touched.
+#
+# A failed pod's logs are the only record of why the build failed (mesa and
+# linux-firmware on 2026-12-24 left none), so the end of each failed step's
+# log is first saved in ConfigMap faillog-<pod>. The PipelineRun owns it, so
+# it goes when pruner.yaml prunes that run, 6 h after it ended (its TaskRuns go
+# sooner). Read one with
+#   kubectl get cm -n default-tenant faillog-<pod> -o jsonpath='{.data.log}'
+# Saving is best effort: it never keeps a pod from being deleted.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: konflux-pod-reaper, namespace: default-tenant}
@@ -16,6 +24,12 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list, delete]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -61,11 +75,34 @@ spec:
                 - -c
                 - |
                   set -eu
+                  save_log() {
+                    json=$(kubectl get -n default-tenant "$1" -o json) || return 0
+                    log=$(printf '%s' "$json" |
+                      jq -r '.status.containerStatuses[]? | select((.state.terminated.exitCode // 0) != 0) | .name' |
+                      while read -r step; do
+                        echo "== $step"
+                        kubectl logs -n default-tenant "$1" -c "$step" --tail=400 --limit-bytes=4000000 2>&1 </dev/null |
+                          cut -c1-500 | tail -c 100000
+                      done | tail -c 300000)
+                    [ -n "$log" ] || return 0
+                    # The log goes through stdin: an argument may not exceed 128 KiB.
+                    printf '%s\n' "$log" | jq -Rs --argjson pod "$(printf '%s' "$json" |
+                      jq -c '{name: .metadata.name, run: .metadata.labels["tekton.dev/pipelineRun"], uid: .metadata.labels["tekton.dev/pipelineRunUID"]}')" '{
+                        apiVersion: "v1", kind: "ConfigMap",
+                        metadata: {
+                          name: ("faillog-" + $pod.name), namespace: "default-tenant",
+                          labels: {"tuna-os/faillog": "true"},
+                          ownerReferences: [{apiVersion: "tekton.dev/v1", kind: "PipelineRun", name: $pod.run, uid: $pod.uid}]
+                        },
+                        data: {log: .}
+                      }' | kubectl create -f - || return 0
+                  }
                   for phase in Succeeded Failed; do
                     kubectl get pods -n default-tenant \
                       -l pipelinesascode.tekton.dev/repository=utah-packages \
                       --field-selector "status.phase=$phase" -o name |
                     while read -r pod; do
+                      if [ "$phase" = Failed ]; then save_log "$pod" </dev/null || true; fi
                       kubectl delete -n default-tenant "$pod" --ignore-not-found --wait=false
                     done
                   done
