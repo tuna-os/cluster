@@ -123,7 +123,7 @@ secrets() {
 }
 
 tests() {
-  for d in infrastructure/cluster-observer/src infrastructure/pac-tuna-os infrastructure/arc-runners; do
+  for d in infrastructure/cluster-observer/src infrastructure/pac-tuna-os infrastructure/arc-runners scripts; do
     echo "unit tests in $d"
     python3 -B -m unittest discover -s "$d" -p 'test_*.py' || err "unit tests in $d"
   done
