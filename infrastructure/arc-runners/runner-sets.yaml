@@ -421,7 +421,7 @@ spec:
                 devices.kubevirt.io/kvm: "1"
                 devices.kubevirt.io/tun: "1"
                 ephemeral-storage: 60Gi
-                memory: 16Gi
+                memory: 28Gi
                 tunaos.org/dri-render: "1"
               requests:
                 cpu: "4"
