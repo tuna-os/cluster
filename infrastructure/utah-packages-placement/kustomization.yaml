@@ -31,6 +31,8 @@
 #                   (was hand-applied; adopted here, paged so it fits 1Gi).
 #   superseded.yaml cancels a waiting build when a newer push to main queued
 #                   the same package, every 5 min.
+#   factory.yaml    refreshes the published packages builds compile against
+#                   (cache/factory) on each node, every 6 h.
 #   cache.yaml      the old bihar local PV/PVC for the cache workspace. No
 #                   pod mounts it now (placement.yaml swaps it out); kept for
 #                   rollback.
@@ -51,5 +53,6 @@ resources:
   - reaper.yaml
   - pruner.yaml
   - superseded.yaml
+  - factory.yaml
 components:
   - ../../components/adopt-safe
