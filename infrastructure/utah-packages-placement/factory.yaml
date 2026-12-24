@@ -31,7 +31,7 @@ kind: ConfigMap
 metadata: {name: konflux-factory-refresh, namespace: default-tenant}
 data:
   refresh.py: |
-    import ctypes, gzip, hashlib, json, os, re, shutil, subprocess, sys
+    import ctypes, gzip, hashlib, http.client, json, os, re, shutil, subprocess, sys
     import tarfile, time, urllib.request
     import xml.etree.ElementTree as ET
     from pathlib import Path
@@ -71,15 +71,43 @@ data:
         sys.exit("stop: the disks stayed busy for 15 minutes")
 
 
-    class Checked:
-        """A layer's bytes, hashed as they are read."""
+    class Blob:
+        """A layer's bytes, hashed as they are read. A dropped connection resumes."""
 
-        def __init__(self, stream):
-            self.stream, self.sha, self.since = stream, hashlib.sha256(), 0
+        def __init__(self, layer, auth):
+            self.url = f"https://ghcr.io/v2/{REPO}/blobs/{layer['digest']}"
+            self.size, self.auth = layer["size"], auth
+            self.sha, self.at, self.since, self.drops = hashlib.sha256(), 0, 0, 0
+            self.stream = None
+
+        def connect(self):
+            self.stream = get(self.url, Authorization=self.auth, Range=f"bytes={self.at}-")
+            start = self.stream.headers.get("Content-Range", "")
+            if self.at and not start.startswith(f"bytes {self.at}-"):
+                sys.exit("the registry did not resume the download")
 
         def read(self, size=-1):
-            data = self.stream.read(size)
+            while self.at < self.size:
+                try:
+                    if self.stream is None:
+                        self.connect()
+                    data = self.stream.read(size)
+                except (OSError, http.client.HTTPException) as error:
+                    data, reason = b"", error
+                else:
+                    reason = "closed early"
+                if data:
+                    break
+                self.stream = None
+                self.drops += 1
+                print(f"dropped at {self.at >> 20} MiB ({reason})", flush=True)
+                if self.drops > 20:
+                    sys.exit("stop: too many dropped connections")
+                time.sleep(min(5 * self.drops, 30))
+            else:
+                return b""
             self.sha.update(data)
+            self.at += len(data)
             self.since += len(data)
             if self.since > 256 << 20:
                 self.since = 0
@@ -101,23 +129,21 @@ data:
 
 
     def unpack(layer, auth):
-        digest = layer["digest"]
-        with get(f"https://ghcr.io/v2/{REPO}/blobs/{digest}", Authorization=auth) as response:
-            checked = Checked(response)
-            with gzip.GzipFile(fileobj=checked) as plain:
-                with tarfile.open(fileobj=plain, mode="r|") as tar:
-                    for member in tar:
-                        name = member.name.removeprefix("./")
-                        if name.startswith("repository/") and (member.isfile() or member.isdir()):
-                            member.name = name.removeprefix("repository/")
-                            if member.name:
-                                tar.extract(member, new, filter="data")
-                while plain.read(1 << 20):
-                    pass
-            while checked.read(1 << 20):
+        blob = Blob(layer, auth)
+        with gzip.GzipFile(fileobj=blob) as plain:
+            with tarfile.open(fileobj=plain, mode="r|") as tar:
+                for member in tar:
+                    name = member.name.removeprefix("./")
+                    if name.startswith("repository/") and (member.isfile() or member.isdir()):
+                        member.name = name.removeprefix("repository/")
+                        if member.name:
+                            tar.extract(member, new, filter="data")
+            while plain.read(1 << 20):
                 pass
-        if "sha256:" + checked.sha.hexdigest() != digest:
-            sys.exit(f"layer {digest}: wrong checksum")
+        while blob.read(1 << 20):
+            pass
+        if "sha256:" + blob.sha.hexdigest() != layer["digest"]:
+            sys.exit(f"layer {layer['digest']}: wrong checksum")
 
 
     def packages(tree):
