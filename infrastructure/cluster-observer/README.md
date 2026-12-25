@@ -22,6 +22,7 @@ the next run reads them (the ConfigMap is mounted, no rebuild).
 | Signal (fingerprint prefix) | Fires when | Issue goes to |
 |---|---|---|
 | `pac-queue/<ns>` | TaskRun creation-to-first-step p90 over the last 60 min > 10 min (5+ samples; TaskRuns still waiting count with their wait so far) | tuna-os/cluster |
+| `pac-admission/<ns>` | PipelineRun creation-to-`status.startTime`, per repository: a repository's p90 over the last 60 min > 15 min, or any run pending > 15 min (pending runs count with their age; runs that finished without starting are left out) | tuna-os/cluster |
 | `pac-pending/<ns>/<reason>` | a PaC pod unschedulable > 10 min; reason from the scheduler message: `insufficient-cpu`, `insufficient-memory`, `pvc-node-pin`, `pvc-missing`, `taint`, `node-selector`, combined with `+` | tuna-os/cluster |
 | `quota/<ns>/<name>` | a ResourceQuota resource >= 95% used (pac-tuna-os, hive-lite, tuna-ci); counts TaskRuns refused with ExceededResourceQuota | tuna-os/cluster |
 | `node-cpu/<node>` | CPU requested > 90% of allocatable and used < 50% (mean over 90 min): over-reservation | tuna-os/cluster |
@@ -112,6 +113,7 @@ every issue body links to its section of `reports/latest.md`.
 |---|---|---|
 | Open findings (`#open-findings`) | every public finding, its issue, its section | this run |
 | PaC queue (`#pac-queue`) | TaskRun queue p50/p90/max, last 1 h and 24 h, waiting now | TaskRuns; 24 h kept in state |
+| PaC admission (`#pac-admission`) | per repo: PipelineRun admission wait p50/p90/max, last 1 h and 24 h, pending now | PipelineRuns; 24 h kept in state |
 | PaC runs (`#pac-runs`) | per repo: runs, ok/failed/timeout %, cancelled, queue p50/p90, last 24 h | PipelineRuns; kept in state |
 | Pending pods (`#pending-pods`) | Pending pods per namespace and scheduler reason, oldest | pods |
 | Nodes (`#nodes`) | CPU and memory: allocatable, requested, used; CPU requests by namespace | pods, metrics API |
