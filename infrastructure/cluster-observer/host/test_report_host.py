@@ -14,6 +14,13 @@ _spec = importlib.util.spec_from_file_location(
 rh = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rh)
 
+# discover only loads test*.py; load the fuzz tests by path, as for report-host.py.
+_fuzz = importlib.util.spec_from_file_location(
+    "fuzz_report_host", Path(__file__).with_name("fuzz_report_host.py"))
+fuzz = importlib.util.module_from_spec(_fuzz)
+_fuzz.loader.exec_module(fuzz)
+Fuzz = fuzz.Fuzz
+
 LINE = ("2026-12-19T22:30:00Z avail=2048M swap=100/8192M tmp=12% var= 345G "
         "psi(mem=0.12 io=3.40) karnataka cpu=45% mem=60%; bihar cpu=5% mem=20%;")
 

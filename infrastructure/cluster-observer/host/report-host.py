@@ -30,7 +30,7 @@ def headroom(path):
     """Last line of headroom.log -> fields. Format (headroom.sh):
     <ts> avail=<M>M swap=<used>/<total>M tmp=<n>% var= <n>G psi(mem=<x> io=<y>) <node> cpu=..; ... WARN ..."""
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             lines = [l for l in f.read().splitlines() if l.strip()]
     except OSError:
         return None
@@ -38,8 +38,9 @@ def headroom(path):
         return None
     line = lines[-1]
     g = lambda pat: (re.search(pat, line) or [None, None])[1]
+    avail = g(r"avail=(\d{1,12})M")  # bounded: an absurd number would overflow the division
     out = {"measured_at": line.split()[0],
-           "mem_available_gib": round(int(g(r"avail=(\d+)M")) / 1024, 1) if g(r"avail=(\d+)M") else None,
+           "mem_available_gib": round(int(avail) / 1024, 1) if avail else None,
            "swap_used_mib": g(r"swap=(\d+)/"), "swap_total_mib": g(r"swap=\d+/(\d+)M"),
            "tmp_used_pct": g(r"tmp=(\d+)%"), "var_free_gib": g(r"var=\s*(\d+)G"),
            "psi_mem_some_avg10": g(r"psi\(mem=([\d.]+)"), "psi_io_some_avg10": g(r"io=([\d.]+)\)"),
@@ -52,7 +53,7 @@ def headroom(path):
 def ci_cost(path):
     """The '## Per repo' table of ci-cost.md -> columns, rows."""
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             text = f.read()
     except OSError:
         return None
