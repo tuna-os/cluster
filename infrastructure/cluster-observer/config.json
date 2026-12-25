@@ -128,6 +128,13 @@
     "killswitch_branch": "cluster-observer/disk-killswitch",
     "killswitch_path": "infrastructure/arc-runners/runner-sets.yaml"
   },
+  "run_comment": {
+    "namespace": "pac-tuna-os",
+    "repo": "tuna-os/gtk-office-suite",
+    "pipeline": "gtk-office-suite-test",
+    "task": "test",
+    "step": "test"
+  },
   "report": {
     "enabled": true,
     "repo": "tuna-os/cluster",

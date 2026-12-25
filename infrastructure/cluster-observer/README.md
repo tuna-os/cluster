@@ -71,6 +71,22 @@ is counted in the job log and never filed. Flux objects sourced from the
 private `home-cluster` repository are skipped. Log lines are redacted (tokens,
 keys, email addresses, credentials in URLs).
 
+## Successful-run comments
+
+PaC shows log lines only for failed checks. For successful
+`gtk-office-suite-test` runs the observer keeps one comment on the pull request
+(tuna-os/gtk-office-suite#3295) with the run name, head SHA, and the disk I/O,
+target slot (or all-slots-busy) and unchanged-paths lines. It uses the
+observer's token; the PipelineRun gets none. The run executes pull request
+code, so only whole lines of the exact expected shape are used and no free log
+text is copied. The numbers are still what the log says, so code in the run can
+print false ones: read them as diagnostics, not as evidence.
+
+A run is reported once, up to 30 minutes after it ends. One that is pruned
+(`max-keep-runs`) or replaced by a newer run before then is not reported.
+Settings are under `"run_comment"` in `config.json`; delete the key to turn it
+off. A dry run writes no comment.
+
 ## Disk kill-switch (ci#60 step 6)
 
 At or above `disk.killswitch_pct` (90) on the root or tuna-ci-scratch
@@ -171,10 +187,10 @@ The ConfigMap is not in git: Flux neither manages nor prunes it.
 
 ## GitHub token (a person creates it)
 
-The observer writes issues and the `reports/` pull request with one token, in
-the Secret `cluster-observer/github`, key `token`. Without it every run is a
-dry run: it logs the findings and the report and writes the report ConfigMap,
-nothing on GitHub.
+The observer writes issues, successful-run comments and the `reports/` pull
+request with one token, in the Secret `cluster-observer/github`, key `token`.
+Without it every run is a dry run: it logs the findings and the report and
+writes the report ConfigMap, nothing on GitHub.
 
 1. GitHub, Settings, Developer settings, Fine-grained tokens, Generate:
    - Resource owner: `tuna-os`
@@ -185,15 +201,16 @@ nothing on GitHub.
 
      | Permission | Access | Used for |
      |---|---|---|
-     | Issues | Read and write | file, refresh and close finding issues; labels |
+     | Issues | Read and write | file, refresh and close finding issues; labels; successful-run comments |
      | Contents | Read and write | the `cluster-observer/report` branch and its commit (reports/** only) |
      | Pull requests | Read and write | open, refresh and squash-merge the report PR |
      | Checks | Read | see that **Pipelines as Code CI / cluster-validate** passed before merging |
      | Metadata | Read | added automatically |
 
-     Nothing else. Contents and Pull requests are only used on tuna-os/cluster;
-     scope them there if the token is per repository (GitHub fine-grained
-     tokens apply one permission set to every selected repo).
+     Nothing else. Contents and Pull requests are only used on tuna-os/cluster.
+     tuna-os/gtk-office-suite needs Issues read and write, for the
+     successful-run comments. A fine-grained token applies one permission set
+     to every repository it selects.
    - Expiry: the longest the org allows; note the date.
 2. If the org requires approval for fine-grained tokens, approve it under
    tuna-os, Settings, Personal access tokens, Pending requests.

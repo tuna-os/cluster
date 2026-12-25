@@ -24,6 +24,7 @@ token, to tuna-os/cluster `reports/` by a squash-merged pull request.
 
 import argparse
 import base64
+import collections
 import datetime as dt
 import hashlib
 import json
@@ -1084,6 +1085,99 @@ def _container_limit(pod, cname):
     return None
 
 
+# ------------------------------------------------- successful-run comments
+
+RUN_MARKER = "<!-- cluster-observer run-log: %s -->"
+# The log is written partly by pull request code. Only whole lines of these
+# shapes are used, and the comment is rebuilt from their numbers. They search
+# the log in place: splitting it would cost an object per line.
+DISK_RE = re.compile(r"^==> disk I/O at end: rbytes=([0-9]{1,12}) MB wbytes=([0-9]{1,12}) MB$", re.M)
+SLOT_RE = re.compile(r"^(?:target slot [0-9]|all target slots busy; building in a private target directory)$", re.M)
+KEPT_RE = re.compile(r"^([0-9]{1,9}) of ([0-9]{1,9}) paths are unchanged since this target directory's last build$", re.M)
+# Per request. The slot and unchanged-paths lines come early in the log and the
+# disk line at its end; the decoded text can take four bytes per character.
+RUN_LOG_BYTES = 2 * 2**20
+
+
+def run_log_lines(head, tail):
+    """The reported lines. The slot line is printed before any pull request
+    code runs, so the first match counts. The unchanged-paths line comes from
+    a script in the pull request's own checkout: its number is no more
+    trustworthy than the rest of the log. Disk I/O is printed last, so the last
+    match counts."""
+    disk = collections.deque(DISK_RE.finditer(tail), maxlen=1)
+    slot, kept = SLOT_RE.search(head), KEPT_RE.search(head)
+    return ["==> disk I/O at end: rbytes=%d MB wbytes=%d MB" % tuple(map(int, disk[0].groups()))
+            if disk else "(no disk I/O line in the log)",
+            slot.group() if slot else "(no target slot line in the log)",
+            "%d of %d paths are unchanged since this target directory's last build" % tuple(map(int, kept.groups()))
+            if kept else "(no unchanged-paths line in the log)"]
+
+
+def _run_log(kube, ns, prun, task, step):
+    """(start, end) of the step's log; None when the run skipped the task."""
+    for ref in prun["status"].get("childReferences", []) or []:
+        if ref.get("kind") == "TaskRun" and ref.get("pipelineTaskName") == task:
+            tr = kube.get("/apis/tekton.dev/v1/namespaces/%s/taskruns/%s" % (ns, ref["name"]))
+            url = "/api/v1/namespaces/%s/pods/%s/log?container=step-%s&limitBytes=%d" % (
+                ns, tr["status"]["podName"], step, RUN_LOG_BYTES)
+            return kube.get(url, raw=True), kube.get(url + "&tailLines=200", raw=True)
+    return None
+
+
+def run_comments(gh, cfg, kube, state, now, dry, log):
+    """One comment per pull request with the lines of its newest successful run
+    of the configured pipeline, posted with the observer's own token: the
+    PipelineRun, which runs pull request code, gets none."""
+    c = cfg.get("run_comment")
+    if not c:
+        return
+    ns, repo, marker = c["namespace"], c["repo"], RUN_MARKER % c["pipeline"]
+    org, name = repo.split("/")
+    newest = {}  # PR number -> (completionTime, PipelineRun)
+    for p in kube.items("/apis/tekton.dev/v1/namespaces/%s/pipelineruns" % ns):
+        lab, st = p["metadata"].get("labels", {}) or {}, p.get("status", {}) or {}
+        want = {"url-org": org, "url-repository": name, "original-prname": c["pipeline"]}
+        pr = lab.get("pipelinesascode.tekton.dev/pull-request", "")
+        done = st.get("completionTime")
+        if (not all(lab.get("pipelinesascode.tekton.dev/" + k) == v for k, v in want.items())
+                or not pr.isdigit() or not done
+                or not any(x.get("type") == "Succeeded" and x.get("status") == "True" for x in st.get("conditions", []))):
+            continue
+        if pr not in newest or done > newest[pr][0]:
+            newest[pr] = (done, p)
+    reported = state.data.setdefault("run_comments", {})  # PR number -> completionTime
+    for k in [k for k, v in reported.items() if (now - ts(v)).days > 30]:
+        del reported[k]
+    me = None
+    for pr, (done, p) in sorted(newest.items()):
+        if done <= reported.get(pr, ""):
+            continue
+        run = p["metadata"]["name"]
+        try:
+            logs = _run_log(kube, ns, p, c["task"], c["step"])
+            if logs:
+                sha = p["metadata"]["labels"].get("pipelinesascode.tekton.dev/sha", "")
+                body = "\n".join([marker, "**%s** succeeded: run `%s`, head `%s`." % (
+                    c["pipeline"], run, sha if re.fullmatch(r"[0-9a-f]{40}", sha) else "unknown"),
+                    "", "```text"] + run_log_lines(*logs) + ["```"])
+                if dry:
+                    log("run comment: would comment on %s#%s for %s (dry run)" % (repo, pr, run))
+                    continue
+                me = me or gh.login()
+                old = next((x for x in gh.comments(repo, int(pr))
+                            if (x.get("user") or {}).get("login") == me and (x.get("body") or "").startswith(marker)), None)
+                if not old:
+                    gh.comment(repo, int(pr), body)
+                elif old["body"] != body:
+                    gh.edit_comment(repo, old["id"], body)
+                log("run comment: %s#%s reports %s" % (repo, pr, run))
+            if not dry:
+                reported[pr] = done
+        except Exception as e:  # not marked: the next run retries
+            log("run comment: %s#%s %s: %s: %s" % (repo, pr, run, type(e).__name__, short(e, 200)))
+
+
 # ---------------------------------------------------------------- GitHub
 
 class GitHub:
@@ -1124,6 +1218,21 @@ class GitHub:
 
     def comment(self, repo, num, body):
         return self.call("POST", "/repos/%s/issues/%d/comments" % (repo, num), {"body": body})[0]
+
+    def login(self):
+        return self.call("GET", "/user")[0]["login"]
+
+    def comments(self, repo, num):
+        """The comments, one page in memory at a time."""
+        url = "/repos/%s/issues/%d/comments?per_page=100" % (repo, num)
+        while url:
+            data, link = self.call("GET", url)
+            yield from data
+            m = re.search(r'<([^>]+)>; rel="next"', link)
+            url = m.group(1) if m else None
+
+    def edit_comment(self, repo, cid, body):
+        self.call("PATCH", "/repos/%s/issues/comments/%d" % (repo, cid), {"body": body})
 
     def ensure_label(self, repo, name, color, desc):
         try:
@@ -1825,6 +1934,11 @@ def main(argv=None):
             run_killswitch(gh, cfg, obs, lambda m: print(m))
         except Exception as e:
             print("killswitch: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+    if not a.no_github:
+        try:
+            run_comments(gh, cfg, kube, state, obs.now, dry, print)
+        except Exception as e:
+            print("run comment: %s: %s" % (type(e).__name__, e), file=sys.stderr)
     try:
         do_report(a, cfg, kube, obs, public, links, state, gh, dry)
     except Exception as e:

@@ -3,6 +3,7 @@
 import datetime as dt
 import json
 import os
+import tracemalloc
 import unittest
 
 import observer as o
@@ -718,6 +719,144 @@ class KsRun(unittest.TestCase):
         gh = KsGitHub(pr=True)
         self.assertIsNone(o.run_killswitch(gh, cfg, self.obs(), lambda m: None))
         self.assertEqual(gh.calls, [])
+
+
+# ----------------------------------------------------------- run comments
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+RUNS = "/apis/tekton.dev/v1/namespaces/pac-tuna-os/pipelineruns"
+LOG = """==> GTK4
+target slot 1 is over 40 GB; emptying it
+target slot 1
+3 of 7 paths are unchanged since this target directory's last build
+target slot 5
+@someone [click](http://evil.example)
+==> disk I/O at end: rbytes=999 MB wbytes=999 MB
+==> disk I/O at end: rbytes=12 MB wbytes=345 MB
+"""
+
+
+def _prun(name="gtk-office-suite-test-abcde", done="2026-12-19T22:00:00Z", status="True", repo="gtk-office-suite"):
+    lab = {"pipelinesascode.tekton.dev/url-org": "tuna-os", "pipelinesascode.tekton.dev/url-repository": repo,
+           "pipelinesascode.tekton.dev/original-prname": "gtk-office-suite-test",
+           "pipelinesascode.tekton.dev/pull-request": "42", "pipelinesascode.tekton.dev/sha": SHA}
+    return {"metadata": {"name": name, "labels": lab},
+            "status": {"completionTime": done, "conditions": [{"type": "Succeeded", "status": status}],
+                       "childReferences": [{"kind": "TaskRun", "name": name + "-test", "pipelineTaskName": "test"}]}}
+
+
+class LogKube(FakeKube):
+    def __init__(self, runs, log=LOG):
+        fx = {RUNS: runs}
+        for r in runs:
+            n = r["metadata"]["name"]
+            fx["/apis/tekton.dev/v1/namespaces/pac-tuna-os/taskruns/%s-test" % n] = {"status": {"podName": n + "-pod"}}
+        super().__init__(fx)
+        self.log = log
+
+    def get(self, path, raw=False):
+        if "/log?" in path:
+            if self.log is None:
+                raise RuntimeError("404 pod not found")
+            return self.log
+        return super().get(path)
+
+
+class CommentGitHub:
+    def __init__(self, comments=()):
+        self.existing, self.writes = list(comments), []
+
+    def login(self):
+        return "observer"
+
+    def comments(self, repo, num):
+        return self.existing
+
+    def comment(self, repo, num, body):
+        self.writes.append(("create", repo, num, body))
+
+    def edit_comment(self, repo, cid, body):
+        self.writes.append(("edit", repo, cid, body))
+
+
+class RunComments(unittest.TestCase):
+    def post(self, runs=None, gh=None, st=None, log=LOG, dry=False):
+        gh, st = gh or CommentGitHub(), st or FakeState()
+        o.run_comments(gh, CFG, LogKube([_prun()] if runs is None else runs, log), st, NOW, dry, lambda m: None)
+        return gh, st
+
+    def test_creates_one_comment_from_matched_values_only(self):
+        gh, _ = self.post()
+        [(verb, repo, num, body)] = gh.writes
+        self.assertEqual((verb, repo, num), ("create", "tuna-os/gtk-office-suite", 42))
+        for want in ("gtk-office-suite-test-abcde", SHA, "rbytes=12 MB wbytes=345 MB", "target slot 1\n",
+                     "3 of 7 paths are unchanged"):
+            self.assertIn(want, body)
+        for bad in ("999", "slot 5", "40 GB", "someone", "evil"):
+            self.assertNotIn(bad, body)
+
+    def test_busy_slots_and_free_text_around_a_line(self):
+        log = ("all target slots busy; building in a private target directory\n"
+               "==> disk I/O at end: rbytes=1 MB wbytes=2 MB @someone\n")
+        [(_, _, _, body)] = self.post(log=log)[0].writes
+        self.assertIn("all target slots busy", body)
+        self.assertNotIn("someone", body)
+        self.assertNotIn("rbytes=1", body)
+
+    def test_large_many_line_log_stays_within_memory(self):
+        # pull request code writes the log: many short lines must not cost a
+        # string (or a match) each; one non-BMP character makes the text wide
+        disk = "==> disk I/O at end: rbytes=%d MB wbytes=2 MB\n"
+        log = "\U0001F41D\ntarget slot 1\n" + "xx\n" * 200000 + "".join(disk % i for i in range(20000))
+        tracemalloc.start()
+        try:
+            lines = o.run_log_lines(log, log)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(lines[:2], ["==> disk I/O at end: rbytes=19999 MB wbytes=2 MB", "target slot 1"])
+        self.assertLess(peak, 2**20)
+
+    def test_comment_pages_are_read_only_until_the_marked_one(self):
+        class Paged(o.GitHub):
+            pages = 0
+
+            def call(self, method, path, body=None):
+                self.pages += 1
+                return [{"id": self.pages}], '<https://api.github.com/next>; rel="next"' if self.pages < 3 else ""
+
+        gh = Paged(None)
+        self.assertEqual(next(x for x in gh.comments("tuna-os/gtk-office-suite", 42) if x["id"] == 1), {"id": 1})
+        self.assertEqual(gh.pages, 1)
+
+    def test_reported_run_is_not_reposted_and_newer_run_updates(self):
+        gh, st = self.post()
+        mine = {"id": 7, "user": {"login": "observer"}, "body": gh.writes[0][3]}
+        self.assertEqual(self.post(gh=CommentGitHub([mine]), st=st)[0].writes, [])
+        newer = _prun("gtk-office-suite-test-fghij", "2026-12-19T22:10:00Z")
+        [(verb, _, cid, body)] = self.post([_prun(), newer], CommentGitHub([mine]), st)[0].writes
+        self.assertEqual((verb, cid), ("edit", 7))
+        self.assertIn("fghij", body)
+        # the newer run was pruned: the older one must not come back
+        self.assertEqual(self.post([_prun()], CommentGitHub([mine]), st)[0].writes, [])
+
+    def test_someone_elses_marked_comment_is_left_alone(self):
+        theirs = {"id": 3, "user": {"login": "stranger"}, "body": o.RUN_MARKER % "gtk-office-suite-test"}
+        self.assertEqual(self.post(gh=CommentGitHub([theirs]))[0].writes[0][0], "create")
+
+    def test_dry_run_writes_nothing(self):
+        gh, st = self.post(dry=True)
+        self.assertEqual(gh.writes, [])
+        self.assertFalse(st.data.get("run_comments"))
+
+    def test_only_successful_runs_of_the_configured_repo(self):
+        for run_ in (_prun(status="False"), _prun(status="Unknown"), _prun(repo="other")):
+            self.assertEqual(self.post([run_])[0].writes, [])
+
+    def test_unreadable_log_is_retried(self):
+        gh, st = self.post(log=None)
+        self.assertEqual(gh.writes, [])
+        self.assertEqual(len(self.post(st=st)[0].writes), 1)
 
 
 if __name__ == "__main__":
