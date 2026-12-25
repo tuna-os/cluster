@@ -24,6 +24,7 @@ token, to tuna-os/cluster `reports/` by a squash-merged pull request.
 
 import argparse
 import base64
+import collections
 import datetime as dt
 import hashlib
 import json
@@ -1088,27 +1089,27 @@ def _container_limit(pod, cname):
 
 RUN_MARKER = "<!-- cluster-observer run-log: %s -->"
 # The log is written partly by pull request code. Only whole lines of these
-# shapes are used, and the comment is rebuilt from their numbers.
-DISK_RE = re.compile(r"==> disk I/O at end: rbytes=([0-9]{1,12}) MB wbytes=([0-9]{1,12}) MB")
-SLOT_RE = re.compile(r"target slot ([0-9])")
-BUSY_LINE = "all target slots busy; building in a private target directory"
-KEPT_RE = re.compile(r"([0-9]{1,9}) of ([0-9]{1,9}) paths are unchanged since this target directory's last build")
-RUN_LOG_BYTES = 8 * 2**20  # per request: a huge log must not exhaust the observer's memory
+# shapes are used, and the comment is rebuilt from their numbers. They search
+# the log in place: splitting it would cost an object per line.
+DISK_RE = re.compile(r"^==> disk I/O at end: rbytes=([0-9]{1,12}) MB wbytes=([0-9]{1,12}) MB$", re.M)
+SLOT_RE = re.compile(r"^(?:target slot [0-9]|all target slots busy; building in a private target directory)$", re.M)
+KEPT_RE = re.compile(r"^([0-9]{1,9}) of ([0-9]{1,9}) paths are unchanged since this target directory's last build$", re.M)
+# Per request. The slot and unchanged-paths lines come early in the log and the
+# disk line at its end; the decoded text can take four bytes per character.
+RUN_LOG_BYTES = 2 * 2**20
 
 
 def run_log_lines(head, tail):
-    """The reported lines. Slot and unchanged paths are printed before any
-    pull request code runs, so the first match counts; disk I/O after it, so
-    the last."""
-    def first(pat):
-        return next((m for m in map(pat.fullmatch, head.split("\n")) if m), None)
-
-    disk = [m for m in map(DISK_RE.fullmatch, tail.split("\n")) if m]
-    slot = next((m for m in head.split("\n") if m == BUSY_LINE or SLOT_RE.fullmatch(m)), None)
-    kept = first(KEPT_RE)
-    return ["==> disk I/O at end: rbytes=%d MB wbytes=%d MB" % tuple(map(int, disk[-1].groups()))
+    """The reported lines. The slot line is printed before any pull request
+    code runs, so the first match counts. The unchanged-paths line comes from
+    a script in the pull request's own checkout: its number is no more
+    trustworthy than the rest of the log. Disk I/O is printed last, so the last
+    match counts."""
+    disk = collections.deque(DISK_RE.finditer(tail), maxlen=1)
+    slot, kept = SLOT_RE.search(head), KEPT_RE.search(head)
+    return ["==> disk I/O at end: rbytes=%d MB wbytes=%d MB" % tuple(map(int, disk[0].groups()))
             if disk else "(no disk I/O line in the log)",
-            slot or "(no target slot line in the log)",
+            slot.group() if slot else "(no target slot line in the log)",
             "%d of %d paths are unchanged since this target directory's last build" % tuple(map(int, kept.groups()))
             if kept else "(no unchanged-paths line in the log)"]
 
@@ -1222,13 +1223,13 @@ class GitHub:
         return self.call("GET", "/user")[0]["login"]
 
     def comments(self, repo, num):
-        out, url = [], "/repos/%s/issues/%d/comments?per_page=100" % (repo, num)
+        """The comments, one page in memory at a time."""
+        url = "/repos/%s/issues/%d/comments?per_page=100" % (repo, num)
         while url:
             data, link = self.call("GET", url)
-            out += data
+            yield from data
             m = re.search(r'<([^>]+)>; rel="next"', link)
             url = m.group(1) if m else None
-        return out
 
     def edit_comment(self, repo, cid, body):
         self.call("PATCH", "/repos/%s/issues/comments/%d" % (repo, cid), {"body": body})

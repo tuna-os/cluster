@@ -187,10 +187,10 @@ The ConfigMap is not in git: Flux neither manages nor prunes it.
 
 ## GitHub token (a person creates it)
 
-The observer writes issues and the `reports/` pull request with one token, in
-the Secret `cluster-observer/github`, key `token`. Without it every run is a
-dry run: it logs the findings and the report and writes the report ConfigMap,
-nothing on GitHub.
+The observer writes issues, successful-run comments and the `reports/` pull
+request with one token, in the Secret `cluster-observer/github`, key `token`.
+Without it every run is a dry run: it logs the findings and the report and
+writes the report ConfigMap, nothing on GitHub.
 
 1. GitHub, Settings, Developer settings, Fine-grained tokens, Generate:
    - Resource owner: `tuna-os`
@@ -203,13 +203,14 @@ nothing on GitHub.
      |---|---|---|
      | Issues | Read and write | file, refresh and close finding issues; labels; successful-run comments |
      | Contents | Read and write | the `cluster-observer/report` branch and its commit (reports/** only) |
-     | Pull requests | Read and write | open, refresh and squash-merge the report PR; successful-run comments |
+     | Pull requests | Read and write | open, refresh and squash-merge the report PR |
      | Checks | Read | see that **Pipelines as Code CI / cluster-validate** passed before merging |
      | Metadata | Read | added automatically |
 
-     Nothing else. Contents and Pull requests are only used on tuna-os/cluster;
-     scope them there if the token is per repository (GitHub fine-grained
-     tokens apply one permission set to every selected repo).
+     Nothing else. Contents and Pull requests are only used on tuna-os/cluster.
+     tuna-os/gtk-office-suite needs Issues read and write, for the
+     successful-run comments. A fine-grained token applies one permission set
+     to every repository it selects.
    - Expiry: the longest the org allows; note the date.
 2. If the org requires approval for fine-grained tokens, approve it under
    tuna-os, Settings, Personal access tokens, Pending requests.

@@ -3,6 +3,7 @@
 import datetime as dt
 import json
 import os
+import tracemalloc
 import unittest
 
 import observer as o
@@ -801,6 +802,32 @@ class RunComments(unittest.TestCase):
         self.assertIn("all target slots busy", body)
         self.assertNotIn("someone", body)
         self.assertNotIn("rbytes=1", body)
+
+    def test_large_many_line_log_stays_within_memory(self):
+        # pull request code writes the log: many short lines must not cost a
+        # string (or a match) each; one non-BMP character makes the text wide
+        disk = "==> disk I/O at end: rbytes=%d MB wbytes=2 MB\n"
+        log = "\U0001F41D\ntarget slot 1\n" + "xx\n" * 200000 + "".join(disk % i for i in range(20000))
+        tracemalloc.start()
+        try:
+            lines = o.run_log_lines(log, log)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(lines[:2], ["==> disk I/O at end: rbytes=19999 MB wbytes=2 MB", "target slot 1"])
+        self.assertLess(peak, 2**20)
+
+    def test_comment_pages_are_read_only_until_the_marked_one(self):
+        class Paged(o.GitHub):
+            pages = 0
+
+            def call(self, method, path, body=None):
+                self.pages += 1
+                return [{"id": self.pages}], '<https://api.github.com/next>; rel="next"' if self.pages < 3 else ""
+
+        gh = Paged(None)
+        self.assertEqual(next(x for x in gh.comments("tuna-os/gtk-office-suite", 42) if x["id"] == 1), {"id": 1})
+        self.assertEqual(gh.pages, 1)
 
     def test_reported_run_is_not_reposted_and_newer_run_updates(self):
         gh, st = self.post()
