@@ -2,6 +2,7 @@
   "mode": "live",
   "collectors": [
     "pac-queue",
+    "pac-admission",
     "pac-pending",
     "node-cpu",
     "quota",
@@ -56,6 +57,9 @@
     "queue_window_minutes": 60,
     "queue_p90_minutes": 10,
     "queue_min_samples": 5,
+    "admission_window_minutes": 60,
+    "admission_p90_minutes": 15,
+    "admission_pending_minutes": 15,
     "pending_min_age_minutes": 10,
     "red_last_n": 5,
     "red_min_distinct_prs": 3,

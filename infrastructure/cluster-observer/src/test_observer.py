@@ -199,8 +199,9 @@ def _taskrun(name, created, first_step):
 
 
 def _prun(name, reason, done="2026-12-19T21:00:00Z"):
-    return {"metadata": {"name": name, "labels": PAC, "annotations": {}},
-            "status": {"completionTime": done, "conditions": [{"type": "Succeeded", "status": "False" if reason != "Succeeded" else "True",
+    return {"metadata": {"name": name, "labels": PAC, "annotations": {}, "creationTimestamp": "2026-12-19T20:00:00Z"},
+            "status": {"startTime": "2026-12-19T20:00:00Z", "childReferences": [{"kind": "TaskRun", "name": name + "-t"}],
+                       "completionTime": done, "conditions": [{"type": "Succeeded", "status": "False" if reason != "Succeeded" else "True",
                                                                "reason": reason}]}}
 
 
@@ -303,6 +304,87 @@ class Disk(unittest.TestCase):
         ob.run()
         self.assertIn("no-such-collector", ob.errors)
         self.assertIn("AttributeError", ob.errors["no-such-collector"])
+
+
+def _admit(name, created, started=None, status="Unknown", reason="Running", repo="tunaOS", children=True):
+    """A PipelineRun at minute offsets before NOW."""
+    at = lambda m: o.iso(NOW - dt.timedelta(minutes=m))
+    st = {"conditions": [{"type": "Succeeded", "status": status, "reason": reason}]}
+    if started is not None:
+        st["startTime"] = at(started)
+        if children:
+            st["childReferences"] = [{"kind": "TaskRun", "name": name + "-t"}]
+    return {"metadata": {"name": name, "uid": name + "-uid-000000", "creationTimestamp": at(created),
+                         "labels": dict(PAC, **{"pipelinesascode.tekton.dev/url-repository": repo})},
+            "status": st}
+
+
+class Admission(unittest.TestCase):
+    RUNS = "/apis/tekton.dev/v1/namespaces/pac-tuna-os/pipelineruns"
+    FP = "pac-admission/pac-tuna-os"
+
+    def observe(self, runs, st=None, now=NOW):
+        ob = o.Observer(FakeKube(dict(FIXTURE, **{self.RUNS: runs})), CFG, st or FakeState(), now)
+        ob.c_pac_admission()
+        return ob
+
+    def repo(self, ob, name="tunaOS"):
+        return ob.m["pac_admission"]["pac-tuna-os"]["by_repo"].get("tuna-os/" + name)
+
+    def test_started_wait_is_creation_to_start(self):
+        ob = self.observe([_admit("a", 30, 26)])
+        self.assertEqual(self.repo(ob)["last_1h"], {"n": 1, "p50": 4.0, "p90": 4.0, "max": 4.0})
+        self.assertEqual(ob.findings, [])  # under threshold
+
+    def test_pending_counts_its_age(self):
+        ob = self.observe([_admit("a", 10, reason="PipelineRunPending")])
+        r = self.repo(ob)
+        self.assertEqual((r["pending_now"], r["oldest_pending_min"], r["last_1h"]["max"]), (1, 10, 10.0))
+        self.assertEqual(ob.findings, [])
+
+    def test_long_pending_run_fires(self):
+        # p90 of this repo stays low: the one stuck run is enough
+        runs = [_admit("s%d" % i, 30, 30) for i in range(20)] + [_admit("stuck", 16, reason="PipelineRunPending")]
+        ob = self.observe(runs)
+        self.assertEqual([f.fp for f in ob.findings], [self.FP])
+        self.assertIn("`stuck` (tuna-os/tunaOS) 16 min", "\n".join(ob.findings[0].evidence))
+
+    def test_p90_is_per_repo(self):
+        runs = [_admit("ok%d" % i, 30, 30) for i in range(30)] + [_admit("slow", 40, 20, repo="hive-lite")]
+        ob = self.observe(runs)
+        self.assertEqual([f.fp for f in ob.findings], [self.FP])
+        self.assertIn("tuna-os/hive-lite", ob.findings[0].title)
+        self.assertNotIn("tunaOS", ob.findings[0].title)
+
+    def test_old_spike_does_not_fire(self):
+        ob = self.observe([_admit("a", 200, 90, status="True", reason="Succeeded")])
+        self.assertEqual(ob.findings, [])
+        self.assertEqual(self.repo(ob)["last_1h"]["n"], 0)
+        self.assertEqual(self.repo(ob)["last_24h"]["max"], 110.0)
+
+    def test_finished_without_starting_is_left_out(self):
+        ob = self.observe([_admit("a", 90, status="False", reason="Cancelled"),
+                           _admit("b", 90, 1, status="False", reason="Cancelled", children=False)])
+        self.assertIsNone(self.repo(ob))
+        self.assertEqual(ob.findings, [])
+
+    def test_history_outlives_pruning_for_24h(self):
+        st = FakeState()
+        self.observe([_admit("a", 30, 10, status="True", reason="Succeeded")], st)
+        ob = self.observe([], st)
+        self.assertEqual(self.repo(ob)["last_1h"]["max"], 20.0)
+        self.assertEqual([f.fp for f in ob.findings], [self.FP])
+        ob = self.observe([], st, NOW + dt.timedelta(hours=25))
+        self.assertIsNone(self.repo(ob))
+        self.assertEqual(ob.findings, [])
+
+    def test_report_section(self):
+        ob = self.observe([_admit("a", 30, 26), _admit("b", 7, reason="PipelineRunPending")])
+        r, md, _ = build(ob)
+        self.assertIn("## PaC admission", md)
+        self.assertIn("| tuna-os/tunaOS | 1 | 2 | 4.0/7.0/7.0 | 2 | 4.0/7.0/7.0 |", md)
+        self.assertEqual(o.SECTIONS["pac-admission"], "pac-admission")
+        self.assertIn("pac-admission", CFG["collectors"])
 
 
 class FakeKube:
