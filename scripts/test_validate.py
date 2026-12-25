@@ -84,6 +84,17 @@ class ValidateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("SKIP: ruff not installed", result.stderr)
 
+    def test_tests_stage_runs_every_directory_with_tests(self):
+        args = self.tmp / "python-args"
+        self.stub("python3", f'echo "$@" >> "{args}"')
+        result = self.validate("tests")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = set(re.findall(r" discover -s (\S+) ", args.read_text()))
+        have = {str(f.parent.relative_to(REPO))
+                for top in ("infrastructure", "apps", "scripts")
+                for f in (REPO / top).rglob("test_*.py")}
+        self.assertEqual(have - run, set())
+
     def test_required_check_runs_every_stage(self):
         pipeline = (REPO / ".tekton/pull-request.yaml").read_text()
         stages = re.findall(r"^ +exec sh scripts/validate\.sh (\w+)$", pipeline, re.M)
