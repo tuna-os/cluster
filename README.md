@@ -66,13 +66,15 @@ the label `tunaos.org/admission=kueue`.
 ## How a change gets to the cluster
 
 1. Branch from `main`, edit manifests, run `scripts/validate.sh` (needs
-   `kustomize`, `kubeconform`, `gitleaks`, `python3`).
+   `kustomize`, `kubeconform`, `gitleaks`, `python3`; `ruff` for the Python
+   lint, which is skipped without it).
 2. Open a pull request. Pipelines-as-Code runs the required check
-   **Pipelines as Code CI / cluster-validate** on the cluster: `kustomize build`
-   of every directory, layer wiring (every layer includes `adopt-safe`, every
-   Flux path exists), kubeconform against `schemas/`, the secret scan (no
-   plaintext `Secret`, every `*.sops.yaml` encrypted, gitleaks), and the Python
-   unit tests. The pipeline
+   **Pipelines as Code CI / cluster-validate** on the cluster: `ruff check` of
+   the Python code (rules in `ruff.toml`), `kustomize build` of every
+   directory, layer wiring (every layer includes `adopt-safe`, every Flux path
+   exists), kubeconform against `schemas/`, the secret scan (no plaintext
+   `Secret`, every `*.sops.yaml` encrypted, gitleaks), and the Python unit
+   tests. The pipeline
    comes from `main` (`pipelinerun_provenance: default_branch`): a PR cannot
    change its own check.
 3. Merge.

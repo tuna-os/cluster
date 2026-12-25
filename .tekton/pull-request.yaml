@@ -1,10 +1,11 @@
 # Pipelines-as-Code: the required check on main, reported as
-# "Pipelines as Code CI / cluster-validate". Runs scripts/validate.sh in four
-# steps: kustomize build of every directory (and layer wiring), kubeconform
-# against the vendored schemas in schemas/, the secret scan (no plaintext
-# Secret, every *.sops.yaml encrypted, gitleaks), then the Python unit tests.
-# No cluster access: the pod gets no ServiceAccount token. Namespace
-# pac-tuna-os, Repository CR in infrastructure/pac-tuna-os/repo-cluster.yaml
+# "Pipelines as Code CI / cluster-validate". Runs scripts/validate.sh in five
+# steps: ruff on the Python code (rules in ruff.toml), kustomize build of
+# every directory (and layer wiring), kubeconform against the vendored
+# schemas in schemas/, the secret scan (no plaintext Secret, every
+# *.sops.yaml encrypted, gitleaks), then the Python unit tests. No cluster
+# access: the pod gets no ServiceAccount token. Namespace pac-tuna-os,
+# Repository CR in infrastructure/pac-tuna-os/repo-cluster.yaml
 # (pipelinerun_provenance: default_branch, so a PR runs main's copy of this
 # file).
 apiVersion: tekton.dev/v1
@@ -66,6 +67,11 @@ spec:
                 git fetch -q --depth 1 "$REPO" "$REV"
                 git checkout -q FETCH_HEAD
                 git log -1 --oneline
+            - name: lint
+              image: ghcr.io/astral-sh/ruff:0.17.8-alpine@sha256:028b3cbe224e189fa87224f41538cb7ed3d1e320982a4fabcfac2c2ec5d50a2b
+              script: |
+                #!/bin/sh
+                exec sh scripts/validate.sh lint
             - name: render
               image: registry.k8s.io/kustomize/kustomize:v5.8.0@sha256:98424842862ed35fa666dbaac02159623567e1e9e184d91382fa665e89023258
               script: |
