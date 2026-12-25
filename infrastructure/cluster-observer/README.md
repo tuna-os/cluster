@@ -229,7 +229,7 @@ cd infrastructure/cluster-observer/src
 python3 -m unittest discover -s .           # tests
 TAG=$(sha256sum observer.py | cut -c1-12)
 podman build -t localhost/cluster-observer:$TAG -f Containerfile .
-podman save localhost/cluster-observer:$TAG | sudo k3s ctr images import -   # on karnataka
+podman save localhost/cluster-observer:$TAG | sudo k3s ctr -n k8s.io images import --label io.cri-containerd.pinned=pinned -   # on karnataka; pinned so image GC keeps it
 ```
 
 Then set the tag in `cronjob.yaml` in the same PR as the code change. A
