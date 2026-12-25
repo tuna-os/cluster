@@ -1,3 +1,6 @@
+# Unused since 2026-12-21: placement.yaml swaps this claim for the node's
+# hostPath /var/lib/konflux-cache/cache. Kept for rollback.
+#
 # The build-rpm task's shared cache workspace (PipelineRun workspace
 # "cache", claimName konflux-build-cache-scratch, named in upstream's
 # .tekton/). Pre-bound PV/PVC pair on bihar; the PV keeps its data when the

@@ -1,12 +1,14 @@
 # Pipelines-as-Code: the required check on main, reported as
-# "Pipelines as Code CI / cluster-validate". Runs scripts/validate.sh in four
-# steps: kustomize build of every directory (and layer wiring), kubeconform
-# against the vendored schemas in schemas/, then the secret scan (no plaintext
-# Secret, every *.sops.yaml encrypted, gitleaks), then tests/cache-pruner.sh.
-# No cluster access: the
-# pod gets no ServiceAccount token. Namespace pac-tuna-os, Repository CR in
-# infrastructure/pac-tuna-os/repo-cluster.yaml (pipelinerun_provenance:
-# default_branch, so a PR runs main's copy of this file).
+# "Pipelines as Code CI / cluster-validate". Runs scripts/validate.sh in six
+# steps: ruff on the Python code (rules in ruff.toml), kustomize build of
+# every directory (and layer wiring), kubeconform against the vendored
+# schemas in schemas/, the secret scan (no plaintext Secret, every
+# *.sops.yaml encrypted, gitleaks), the Python unit tests, and the cache-pruner
+# tests. No cluster
+# access: the pod gets no ServiceAccount token. Namespace pac-tuna-os,
+# Repository CR in infrastructure/pac-tuna-os/repo-cluster.yaml
+# (pipelinerun_provenance: default_branch, so a PR runs main's copy of this
+# file).
 apiVersion: tekton.dev/v1
 kind: PipelineRun
 metadata:
@@ -66,6 +68,11 @@ spec:
                 git fetch -q --depth 1 "$REPO" "$REV"
                 git checkout -q FETCH_HEAD
                 git log -1 --oneline
+            - name: lint
+              image: ghcr.io/astral-sh/ruff:0.17.8-alpine@sha256:028b3cbe224e189fa87224f41538cb7ed3d1e320982a4fabcfac2c2ec5d50a2b
+              script: |
+                #!/bin/sh
+                exec sh scripts/validate.sh lint
             - name: render
               image: registry.k8s.io/kustomize/kustomize:v5.8.0@sha256:98424842862ed35fa666dbaac02159623567e1e9e184d91382fa665e89023258
               script: |
@@ -83,6 +90,11 @@ spec:
               script: |
                 #!/bin/sh
                 exec sh scripts/validate.sh secrets
+            - name: tests
+              image: mirror.gcr.io/library/python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+              script: |
+                #!/bin/sh
+                exec sh scripts/validate.sh tests
             - name: cache-pruner
               image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
               script: |

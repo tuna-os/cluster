@@ -6,6 +6,7 @@ import os
 import unittest
 
 import observer as o
+from fuzz_observer import Fuzz  # noqa: F401  (discover only loads test*.py)
 
 CFG = json.load(open(os.path.join(os.path.dirname(__file__), "..", "config.json")))
 NOW = dt.datetime(2026, 12, 19, 22, 30, tzinfo=dt.timezone.utc)
@@ -267,10 +268,10 @@ class Disk(unittest.TestCase):
         return {f.fp: f for f in ob.findings}
 
     def test_below_threshold_is_quiet(self):
-        self.assertEqual(self.run_disk(79, 79), {})
+        self.assertEqual(self.run_disk(69, 69), {})
 
-    def test_root_and_scratch_fire_at_80(self):
-        fs = self.run_disk(80, 95)
+    def test_root_and_scratch_fire_at_70(self):
+        fs = self.run_disk(70, 95)
         self.assertEqual(set(fs), {"disk/karnataka/root", "disk/karnataka/tuna-ci-scratch"})
         self.assertEqual(o.collector_of("disk/karnataka/root"), "disk")
 
@@ -409,6 +410,17 @@ class Report(unittest.TestCase):
         out = o.scrub({"x": ["deployment in life/web", "lifetime ok", "life-web ok"], "life": 1}, ["life"])
         self.assertEqual(out, {"x": ["deployment in [private]/web", "lifetime ok", "life-web ok"], "[private]": 1})
 
+    def test_scrub_catches_a_name_inside_a_dns_name(self):
+        for text, want in (
+                ("service.life.svc.cluster.local", "service.[private].svc.cluster.local"),
+                ("http://home-proxy.home-proxy.svc:8080", "http://[private].[private].svc:8080"),
+                ("lookup web.life: no such host", "lookup web.[private]: no such host"),
+                ("cannot reach life.", "cannot reach [private]."),
+                ("web.lifetime.svc", "web.lifetime.svc"),
+                ("life-web.apps.svc", "life-web.apps.svc")):
+            with self.subTest(text):
+                self.assertEqual(o.scrub(text, ["life", "home-proxy"]), want)
+
     def test_missing_host_data(self):
         ob, _ = observed()
         _, md, _ = build(ob, host=None)
@@ -543,6 +555,19 @@ class Killswitch(unittest.TestCase):
         self.assertFalse(g({RS: good + "-  minRunners: 0\n+  minRunners: 1\n"}))
         self.assertFalse(g({RS: "@@\n-  maxRunners: 2\n+  maxRunners: 3\n"}))
         self.assertFalse(g({RS: "@@\n ctx\n"}))
+        # Each removed line needs its own `maxRunners: 0` in the same place.
+        self.assertFalse(g({RS: "@@ -1,3 +1,2 @@\n-  maxRunners: 2\n"}))
+        self.assertFalse(g({RS: "@@ -1,3 +1,2 @@\n-  maxRunners: 0\n"}))
+        self.assertFalse(g({RS: "@@\n+  maxRunners: 0\n"}))
+        self.assertFalse(g({RS: good + "@@ -9,3 +9,2 @@\n ctx\n-  maxRunners: 4\n"}))
+        self.assertFalse(g({RS: "@@\n-  maxRunners: 2\n ctx\n+  maxRunners: 0\n"}))
+        self.assertTrue(g({RS: good + "@@ -9,3 +9,3 @@\n ctx\n-  maxRunners: 4\n+  maxRunners: 0\n"}))
+        # The API's patches have no ---/+++ file headers: such lines are changes.
+        for line in ("----", "---- # doc", "+---", "---x: 1", "+++x: 1", "+++ b/x", "-", "+"):
+            with self.subTest(line=line):
+                self.assertFalse(g({RS: good + "@@ -9,3 +9,3 @@\n ctx\n" + line + "\n ctx\n"}))
+        self.assertTrue(g({RS: "@@ -1,2 +1,2 @@\n ctx\n-  maxRunners: 2\n\\ No newline at end of file\n"
+                               "+  maxRunners: 0\n\\ No newline at end of file"}))
 
 
 class KsGitHub(FakeGitHubPR):

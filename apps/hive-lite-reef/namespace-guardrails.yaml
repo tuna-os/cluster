@@ -19,16 +19,17 @@ metadata:
   namespace: hive-lite
 spec:
   hard:
-    # reef on karnataka: max_parallel = 8 sessions x (2 CPU / 8Gi limits),
-    # plus the daemon. Limits stay at half the node's 32 cores so
-    # Konflux/CI keep the rest; requests are what sessions really use.
+    # reef on karnataka: max_parallel = 10 sessions x (2 CPU / 12Gi limits),
+    # plus the daemon, twice: after a restart the old sessions still count
+    # while they terminate, and new ones were refused (2026-12-21).
+    # max_parallel bounds the sessions; requests are what they really use.
     requests.cpu: "8"
-    limits.cpu: "20"
+    limits.cpu: "48"
     requests.memory: 16Gi
-    limits.memory: 80Gi
+    limits.memory: 256Gi
     # Pods beyond this stay Pending, which is the point: admission
     # control instead of host load 100+ (2026-12-18).
-    pods: "12"
+    pods: "24"
     persistentvolumeclaims: "4"
 ---
 apiVersion: v1
@@ -48,7 +49,7 @@ spec:
         memory: 512Mi
       max:
         cpu: "4"
-        memory: 8Gi
+        memory: 12Gi
 ---
 # Sessions are preemptible background work: below Konflux/CI and the
 # daemon, above nothing. The daemon itself must not be evicted by its

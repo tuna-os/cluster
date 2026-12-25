@@ -1,7 +1,21 @@
-# Pins utah-packages build pods to bihar (see kustomization.yaml).
+# Places utah-packages build pods (see kustomization.yaml).
 # Matches CREATE of pods in default-tenant labelled
 # pipelinesascode.tekton.dev/repository=utah-packages: PaC puts the label on
 # the PipelineRun and Tekton copies it to every TaskRun pod.
+#
+# Node: Kueue picks it. The konflux ClusterQueue (tekton-kueue/queues.yaml)
+# admits each run through a per-node flavor; the patched tekton-kueue
+# controller labels the run tunaos.org/kueue-node=<host> (the mechanism of
+# tekton-kueue/kueue-node-policy.yaml, which only covers pac-tuna-os) and
+# this policy turns the label into the pods' nodeSelector. A pod without the
+# label still goes to bihar, except linux-firmware, which never does. (The
+# policy keeps its old name.)
+#
+# Cache: the shared cache workspace (claim konflux-build-cache-scratch, named
+# in upstream's .tekton/) is swapped for the node's own copy, hostPath
+# /var/lib/konflux-cache/cache (bihar: SATA RAID0; karnataka: root NVMe).
+# type Directory: a node without the directory (array not mounted) fails the
+# pod instead of filling the disk under the mount point.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
 metadata:
@@ -23,6 +37,49 @@ spec:
     objectSelector:
       matchLabels:
         pipelinesascode.tekton.dev/repository: utah-packages
+  variables:
+    - name: queuedNode
+      expression: >-
+        has(object.metadata.labels) && 'tunaos.org/kueue-node' in object.metadata.labels ?
+          object.metadata.labels['tunaos.org/kueue-node'] : 'bihar'
+    # linux-firmware goes to karnataka when the queue picks bihar. bihar reaches
+    # the output registry over the internet (1.4 to 5 MB/s on 2026-12-22) and
+    # the registry drops a file after 60 seconds, so the package's 184 MB file
+    # cannot arrive. Kueue still counts the run against bihar's quota, so
+    # karnataka can have one build more than its own.
+    - name: node
+      expression: >-
+        variables.queuedNode == 'bihar' && has(object.metadata.labels) &&
+        'appstudio.openshift.io/component' in object.metadata.labels &&
+        object.metadata.labels['appstudio.openshift.io/component'] == 'linux-firmware-main' ?
+          'karnataka' : variables.queuedNode
+    - name: cacheIndex
+      expression: >-
+        has(object.spec.volumes) ?
+          object.spec.volumes.map(v, has(v.persistentVolumeClaim) &&
+            v.persistentVolumeClaim.claimName == 'konflux-build-cache-scratch').indexOf(true) : -1
+    # build-rpm pod's mock step (has volumeMounts: Tekton always adds some).
+    - name: buildIndex
+      expression: >-
+        object.spec.containers.map(c, c.name == 'step-build' && has(c.volumeMounts) &&
+          c.volumeMounts.exists(m, m.mountPath == '/workspace/source')).indexOf(true)
+    # Mock chroot in memory on bihar and AWS, except for packages that need more
+    # than the volume's 8 GB. On bihar a build otherwise waits for package
+    # installs on the SATA disks: about 7 builds an hour with the CPU 88% idle
+    # (2026-12-22). Its quota of 3 builds can use 24 GB of its 62 GB this way.
+    # AWS has 128 GB for 16 builds. Measured on AWS on 2026-12-22: openrgb filled
+    # the 8 GB, protobuf reached 7.1 GB and device-mapper-persistent-data 7.0 GB
+    # before they failed, and librsvg2 failed there but built on karnataka's disk.
+    # Recheck the memory before raising bihar's quota in tekton-kueue/queues.yaml.
+    - name: mockInMemory
+      expression: >-
+        variables.node in ['aws-utah', 'bihar'] &&
+        has(object.metadata.labels) &&
+        'appstudio.openshift.io/component' in object.metadata.labels &&
+        !['device-mapper-persistent-data-main', 'intel-media-driver-free-main', 'librsvg2-main',
+            'linux-firmware-main', 'mozjs140-main', 'openrgb-main', 'protobuf-main',
+            'webkitgtk-main'].exists(p,
+          object.metadata.labels['appstudio.openshift.io/component'] == p)
   mutations:
     # nodeSelector and tolerations are atomic in the Pod schema, which
     # ApplyConfiguration refuses to change: both use JSONPatch.
@@ -30,8 +87,48 @@ spec:
       jsonPatch:
         expression: >-
           !has(object.spec.nodeSelector) ?
-            [JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"kubernetes.io/hostname": "bihar"}}] :
-            [JSONPatch{op: "add", path: "/spec/nodeSelector/" + jsonpatch.escapeKey("kubernetes.io/hostname"), value: "bihar"}]
+            [JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"kubernetes.io/hostname": variables.node}}] :
+            [JSONPatch{op: "add", path: "/spec/nodeSelector/" + jsonpatch.escapeKey("kubernetes.io/hostname"), value: variables.node}]
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.cacheIndex < 0 ? [] :
+            [JSONPatch{op: "replace", path: "/spec/volumes/" + string(variables.cacheIndex), value:
+              Object.spec.volumes{name: object.spec.volumes[variables.cacheIndex].name,
+                hostPath: Object.spec.volumes.hostPath{path: "/var/lib/konflux-cache/cache", type: "Directory"}}}]
+    # Mock root: step-build's mock chroot (/var/lib/mock, ~10 GiB of dnf
+    # installs per build) and its package cache (/var/cache/mock, ~4 GiB)
+    # otherwise land in the container's overlay layer on
+    # the node's root disk; on bihar that saturated the QLC root (95% util)
+    # while the SATA RAID0 idled. A generic ephemeral volume on the
+    # konflux-scratch class (scratch.yaml) spreads it over the node's scratch
+    # disks and is deleted with the pod.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.buildIndex < 0 ||
+          (has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == 'mock-root')) ? [] :
+            [JSONPatch{op: "add", path: "/spec/volumes/-", value: {"name": dyn("mock-root"),
+              "ephemeral": dyn({"volumeClaimTemplate": {"spec": {
+                "accessModes": dyn(["ReadWriteOnce"]), "storageClassName": dyn("konflux-scratch"),
+                "resources": dyn({"requests": {"storage": "50Gi"}})}}})}},
+             JSONPatch{op: "add", path: "/spec/containers/" + string(variables.buildIndex) + "/volumeMounts/-",
+              value: variables.mockInMemory ?
+                Object.spec.containers.volumeMounts{name: "mock-memory", mountPath: "/var/lib/mock"} :
+                Object.spec.containers.volumeMounts{name: "mock-root", mountPath: "/var/lib/mock", subPath: "lib"}},
+             JSONPatch{op: "add", path: "/spec/containers/" + string(variables.buildIndex) + "/volumeMounts/-",
+              value: Object.spec.containers.volumeMounts{name: "mock-root", mountPath: "/var/cache/mock", subPath: "cache"}}]
+    # /var/lib/mock in memory, counted against the step's own
+    # 32Gi memory limit. A chroot over 8Gi fails its build ("No space left on
+    # device") rather than taking the node's memory. /var/cache/mock stays on
+    # mock-root.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.buildIndex < 0 || !variables.mockInMemory ||
+          object.spec.volumes.exists(v, v.name == 'mock-memory') ? [] :
+            [JSONPatch{op: "add", path: "/spec/volumes/-", value: {"name": dyn("mock-memory"),
+              "emptyDir": dyn({"medium": "Memory", "sizeLimit": "8Gi"})}}]
     # Tekton's default pod template already adds this toleration; this keeps
     # the policy correct on its own.
     - patchType: JSONPatch
@@ -43,6 +140,40 @@ spec:
           object.spec.tolerations.exists(t, has(t.key) && t.key == "tuna-os/slow-link") ? [] :
             [JSONPatch{op: "add", path: "/spec/tolerations/-", value:
               Object.spec.tolerations{key: "tuna-os/slow-link", operator: "Exists", effect: "NoSchedule"}}]
+    # The AWS machine is tainted, so nothing else lands on it.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.node != 'aws-utah' ||
+          object.spec.tolerations.exists(t, has(t.key) && t.key == "tuna-os/aws-build") ? [] :
+            [JSONPatch{op: "add", path: "/spec/tolerations/-", value:
+              Object.spec.tolerations{key: "tuna-os/aws-build", operator: "Exists", effect: "NoSchedule"}}]
+    # Requests sized to measured use (2026-12-21: ~0.4 CPU and ~180 MiB per
+    # build-rpm pod against 2 CPU / 8Gi requested), so the Konflux quota in
+    # tekton-kueue/queues.yaml, not bihar's allocatable, bounds concurrency.
+    # Only lowers a request (never above a limit); limits are unchanged.
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          object.spec.containers.exists(c, has(c.resources) && has(c.resources.requests) &&
+            'cpu' in c.resources.requests &&
+            quantity(c.resources.requests['cpu']).isGreaterThan(quantity(c.name == 'step-build' ? '500m' : '100m'))) ?
+          Object{spec: Object.spec{containers: object.spec.containers.filter(c,
+            has(c.resources) && has(c.resources.requests) && 'cpu' in c.resources.requests &&
+            quantity(c.resources.requests['cpu']).isGreaterThan(quantity(c.name == 'step-build' ? '500m' : '100m'))
+          ).map(c, Object.spec.containers{name: c.name, resources: Object.spec.containers.resources{
+            requests: {'cpu': c.name == 'step-build' ? '500m' : '100m'}}})}} : Object{}
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          object.spec.containers.exists(c, has(c.resources) && has(c.resources.requests) &&
+            'memory' in c.resources.requests &&
+            quantity(c.resources.requests['memory']).isGreaterThan(quantity(c.name == 'step-build' ? '1Gi' : '256Mi'))) ?
+          Object{spec: Object.spec{containers: object.spec.containers.filter(c,
+            has(c.resources) && has(c.resources.requests) && 'memory' in c.resources.requests &&
+            quantity(c.resources.requests['memory']).isGreaterThan(quantity(c.name == 'step-build' ? '1Gi' : '256Mi'))
+          ).map(c, Object.spec.containers{name: c.name, resources: Object.spec.containers.resources{
+            requests: {'memory': c.name == 'step-build' ? '1Gi' : '256Mi'}}})}} : Object{}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicyBinding

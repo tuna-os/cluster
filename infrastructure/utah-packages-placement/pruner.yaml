@@ -1,0 +1,85 @@
+# Prunes finished PipelineRuns and TaskRuns in default-tenant (Konflux)
+# that completed more than 6 h ago, by name. Deleting a PipelineRun takes
+# its TaskRuns and their pods with it.
+#
+# Was applied by hand on 2026-12-17 (bitnami/kubectl:latest, 256Mi). It was
+# OOMKilled on every run from 2026-12-20: one `kubectl get pipelineruns -o
+# jsonpath` held all ~3600 runs (each with its full pipelineSpec in status)
+# in memory, so nothing was pruned. Now it pages through the API 100 items
+# at a time with jq and deletes each page in batches; limit 1Gi as headroom.
+#
+# Retention cut from 24 h to 6 h on 2026-12-21: a backlog of ~2700 finished
+# runs (all still carrying the PaC finalizer and state labels) helped stall
+# the PaC watcher, so no pac-tuna-os status was reported for over an hour.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: tekton-pruner, namespace: default-tenant}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: tekton-pruner, namespace: default-tenant}
+rules:
+  - apiGroups: [tekton.dev]
+    resources: [pipelineruns, taskruns]
+    verbs: [get, list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: tekton-pruner, namespace: default-tenant}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: tekton-pruner}
+subjects:
+  - {kind: ServiceAccount, name: tekton-pruner, namespace: default-tenant}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: tekton-pruner, namespace: default-tenant}
+spec:
+  schedule: "23 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          serviceAccountName: tekton-pruner
+          restartPolicy: Never
+          nodeSelector: {kubernetes.io/hostname: karnataka}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: pruner
+              # alpine/k8s 1.36.5: kubectl, jq and busybox sh (as reaper.yaml).
+              image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+              imagePullPolicy: IfNotPresent
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {cpu: 500m, memory: 1Gi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              command: [/bin/sh, -c]
+              args:
+                - |
+                  set -eu
+                  cutoff=$(date -u -d "@$(( $(date +%s) - 21600 ))" +%Y-%m-%dT%H:%M:%SZ)
+                  echo "pruning finished runs completed before $cutoff"
+                  for kind in pipelineruns taskruns; do
+                    n=0; cont=""
+                    while :; do
+                      page=$(kubectl get --raw "/apis/tekton.dev/v1/namespaces/default-tenant/$kind?limit=100${cont:+&continue=$cont}")
+                      names=$(printf '%s' "$page" | jq -r --arg c "$cutoff" \
+                        '.items[] | select(.status.completionTime != null and .status.completionTime < $c) | .metadata.name')
+                      if [ -n "$names" ]; then
+                        printf '%s\n' "$names" | xargs -n 50 kubectl delete "$kind" -n default-tenant --ignore-not-found --wait=false >/dev/null
+                        n=$((n + $(printf '%s\n' "$names" | wc -l)))
+                      fi
+                      cont=$(printf '%s' "$page" | jq -r '.metadata.continue // ""')
+                      [ -n "$cont" ] || break
+                    done
+                    echo "$kind: deleted $n"
+                  done

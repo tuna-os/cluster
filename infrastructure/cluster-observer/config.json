@@ -114,7 +114,7 @@
     "used_pct": 85
   },
   "disk": {
-    "used_pct": 80,
+    "used_pct": 70,
     "scratch_storage_class": "tuna-ci-scratch",
     "killswitch_enabled": true,
     "killswitch_pct": 90,

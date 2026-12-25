@@ -16,37 +16,42 @@ spec:
 # rustup, cargo registry, apt archives, pinned tools (sccache) and two
 # flock'd cargo target slots (scripts/ci-pac-job wipes one past 30 GB; rustc
 # output is shared through sccache.build-cache) for tuna-desktop runs. RWO is
-# per node, so every run lands on karnataka with it.
+# per node, so every run lands on the PV's node.
 #
-# Static local PV on karnataka's NVMe (/var/lib/k3s-fast), not local-path:
-# local-path puts volumes on /var/lib/tuna-ci-scratch, which is a QLC SSD on
-# karnataka that thrashes under writes (a cold build wrote ~29 GB in seconds
-# there and stalled the node, 2026-12-19). Moved off bihar (2026-12-20): its
-# disk saturated (IO pressure ~70%, load 110) and tuna-check runs crawled
-# past 45 min. 44.6G in use when moved, 42.3G of it cargo target slots,
-# which were left behind. Disposable: deleting the directory costs one cold
-# run (compiles come back from sccache).
-# Create the directory first: ssh karnataka sudo mkdir -p /var/lib/k3s-fast/pac-tuna-desktop-cache
+# Static local PV on bihar (/var/lib/bihar-volumes), moved back from
+# karnataka (2026-12-20): one tuna-check's rust-lld links held karnataka's
+# root NVMe at 64-85% IO pressure (221 GiB written in 3 h, 100% util, 49 ms
+# write await), 26 runs queued behind the quota, while bihar sat idle.
+# Benchmark at tuna-desktop main c8e39404 (pac-manual): bihar 30.6 min
+# (cold target slot; clone 12.5 of it over bihar's slow link) and 18.1 min
+# with a warm slot, against 32.2 min cold on karnataka and 31.3 min for
+# karnataka production runs. Seeded with karnataka's toolchains, registry
+# and apt archives (not target/). Disposable: deleting the directory costs
+# one cold run (compiles come back from sccache, 98-100% hits).
+# Since 2026-12-21 the PV is a hostPath without node affinity, at
+# /var/lib/tuna-ci-cache/tuna-desktop on every node (a symlink to
+# /var/lib/bihar-volumes/pac-tuna-desktop-cache on bihar and to
+# /var/lib/k3s-fast/pac-tuna-desktop-cache on karnataka). Each node keeps its
+# own copy, so a run uses whichever node Kueue admits it to (queues.yaml:
+# node-karnataka first, node-bihar overflow) — including PR branches whose
+# .tekton still mounts this PVC rather than tuna-desktop#2156's hostPath.
+# Create on each node: sudo install -d -m 0777 <dir> && sudo ln -sfn <dir> /var/lib/tuna-ci-cache/tuna-desktop
 apiVersion: v1
 kind: PersistentVolume
-metadata: {name: karnataka-fast-pac-tuna-desktop-cache}
+metadata: {name: any-node-pac-tuna-desktop-cache}
 spec:
-  capacity: {storage: 100Gi}
-  accessModes: [ReadWriteOnce]
+  capacity: {storage: 200Gi}
+  accessModes: [ReadWriteMany]
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""
   claimRef: {namespace: pac-tuna-os, name: tuna-desktop-cache}
-  local: {path: /var/lib/k3s-fast/pac-tuna-desktop-cache}
-  nodeAffinity:
-    required:
-      nodeSelectorTerms:
-        - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [karnataka]}]
+  hostPath: {path: /var/lib/tuna-ci-cache/tuna-desktop, type: Directory}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: tuna-desktop-cache, namespace: pac-tuna-os}
+metadata: {name: tuna-desktop-cache, namespace: pac-tuna-os, labels: {janitor.tuna-os.org/retain: "true"}}
 spec:
-  accessModes: [ReadWriteOnce]
+  accessModes: [ReadWriteMany]
   storageClassName: ""
-  volumeName: karnataka-fast-pac-tuna-desktop-cache
-  resources: {requests: {storage: 100Gi}}
+  volumeName: any-node-pac-tuna-desktop-cache
+  resources: {requests: {storage: 200Gi}}

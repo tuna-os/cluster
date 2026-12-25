@@ -25,6 +25,7 @@ kind: PersistentVolumeClaim
 metadata:
   name: spindle-ci-cache
   namespace: pac-tuna-os
+  labels: {janitor.tuna-os.org/retain: "true"}
   # local-path: provision on bihar; karnataka's scratch disk is a QLC SSD
   # that thrashes under heavy writes. The PVC pins every pod to bihar.
   annotations: {volume.kubernetes.io/selected-node: bihar}

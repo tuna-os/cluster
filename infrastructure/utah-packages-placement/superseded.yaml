@@ -1,0 +1,161 @@
+# Cancels a WAITING utah-packages build when a newer push to main has a build
+# of the same package. Every push that touches tools/, config/ or .tekton/
+# queues all ~400 packages again; on 2026-12-22 two such pushes 76 minutes
+# apart left over 200 packages queued twice.
+#
+# Pipelines-as-Code's cancel-in-progress is not used: it also stops running
+# builds, and webkitgtk (about 2.5 h) might then never finish.
+#
+# Rules:
+#   - Only runs still PipelineRunPending are cancelled. The patch tests that
+#     value again, so a build that started meanwhile refuses it and goes on.
+#   - The newer build must be waiting, running or succeeded, from another
+#     commit. Failed and cancelled runs do not count.
+#   - A new build joins the back of the queue. With pushes closer together than
+#     a full rebuild, packages near the end would never build. So the newer
+#     build first moves up one priority class (tuna-push, then
+#     tuna-push-waited-1 to -3, tekton-kueue/queues.yaml) from the class of the
+#     build it replaces. Kueue takes the priority from the run's label and
+#     resets a priority written to the Workload (tested 2026-12-22). The
+#     konflux ClusterQueue never preempts: this only changes the order.
+#   - It stops when the API server is not ready or the node's disks are busy,
+#     and changes at most LIMIT packages per run.
+#
+# MODE=log sends every change as a server-side dry run, so permissions and
+# admission are tested too. MODE=cancel does it for real: on since 2026-12-23,
+# after a log run chose 60 of 60 builds correctly on a real push.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: konflux-superseded, namespace: default-tenant}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: konflux-superseded, namespace: default-tenant}
+rules:
+  - apiGroups: [tekton.dev]
+    resources: [pipelineruns]
+    verbs: [get, list, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: konflux-superseded, namespace: default-tenant}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: konflux-superseded}
+subjects:
+  - {kind: ServiceAccount, name: konflux-superseded, namespace: default-tenant}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: konflux-superseded, namespace: default-tenant}
+spec:
+  schedule: "2-59/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 280
+      ttlSecondsAfterFinished: 7200
+      template:
+        spec:
+          serviceAccountName: konflux-superseded
+          restartPolicy: Never
+          nodeSelector: {kubernetes.io/hostname: karnataka}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile: {type: RuntimeDefault}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}
+          containers:
+            - name: superseded
+              # alpine/k8s 1.36.5: kubectl, jq and busybox sh (as pruner.yaml).
+              image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+              imagePullPolicy: IfNotPresent
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {cpu: 500m, memory: 1Gi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: MODE, value: cancel}
+                - {name: LIMIT, value: "60"}
+              command: [/bin/sh, -c]
+              args:
+                - |
+                  set -eu
+                  ns=default-tenant; work=${WORK:-/tmp}
+                  case $MODE in
+                    cancel) dry="" ;;
+                    log) dry="--dry-run=server" ;;
+                    *) echo "unknown MODE $MODE"; exit 1 ;;
+                  esac
+                  safe() {
+                    [ "$(kubectl get --raw /readyz)" = ok ] || { echo "stop: API server not ready"; return 1; }
+                    io=$(sed -n 's/^some .*avg60=\([0-9]*\).*/\1/p' "${PRESSURE:-/proc/pressure/io}")
+                    [ "${io:-100}" -le 30 ] || { echo "stop: disk pressure ${io:-unknown}%"; return 1; }
+                  }
+                  safe || exit 0
+
+                  # One small line per run. A failed page ends the job: a
+                  # partial list must not decide anything.
+                  : > "$work/runs"; cont=""
+                  while :; do
+                    kubectl get --raw "/apis/tekton.dev/v1/namespaces/$ns/pipelineruns?labelSelector=pipelinesascode.tekton.dev%2Frepository%3Dutah-packages&limit=100${cont:+&continue=$cont}" > "$work/page"
+                    jq -c '.items[]
+                      | .metadata as $m | ($m.labels // {}) as $l
+                      | select($l["pipelinesascode.tekton.dev/event-type"] == "push"
+                          and $m.annotations["pipelinesascode.tekton.dev/source-branch"] == "refs/heads/main")
+                      | {name: $m.name, at: $m.creationTimestamp,
+                         package: $l["appstudio.openshift.io/component"],
+                         sha: $l["pipelinesascode.tekton.dev/sha"],
+                         class: ($l["kueue.x-k8s.io/priority-class"] // ""),
+                         waiting: (.spec.status == "PipelineRunPending"),
+                         stopped: ((.spec.status // "" | test("^(Cancelled|StoppedRunFinally|CancelledRunFinally)$"))
+                           or any(.status.conditions[]?; .type == "Succeeded" and .status == "False"))}
+                      | select(.package and .sha)' "$work/page" >> "$work/runs"
+                    cont=$(jq -r '.metadata.continue // ""' "$work/page")
+                    [ -n "$cont" ] || break
+                  done
+
+                  # package, newer run, is it waiting, its class now, its new
+                  # class, older waiting runs (comma separated)
+                  jq -rs '
+                    ["tuna-push", "tuna-push-waited-1", "tuna-push-waited-2", "tuna-push-waited-3"] as $classes
+                    | def level: .class as $c | ($classes | index($c)) // 0;
+                    map(select(.stopped | not)) | group_by(.package)[]
+                    | max_by(.at) as $new
+                    | map(select(.waiting and .at < $new.at and .sha != $new.sha)) as $old
+                    | select($old | length > 0)
+                    | ([($old | map(level) | max) + 1, 3] | min) as $up
+                    | ([$up, ($new | level)] | max) as $to
+                    | [$new.package, $new.name, $new.waiting,
+                       (if $new.class == "" then "none" else $new.class end),
+                       $classes[$to], ($old | map(.name) | join(","))] | @tsv' "$work/runs" > "$work/plan"
+                  echo "mode $MODE: $(wc -l < "$work/runs") runs, $(wc -l < "$work/plan") packages with an older waiting build"
+
+                  n=0; cancelled=0; refused=0
+                  while read -r package new waiting class to old; do
+                    [ "$n" -lt "$LIMIT" ] || { echo "stop: limit $LIMIT, the next run goes on"; break; }
+                    if [ $((n % 10)) = 9 ]; then safe || break; fi
+                    n=$((n + 1))
+                    # Move the newer build up first; if that fails, keep the older one.
+                    if [ "$waiting" = true ] && [ "$class" != "$to" ]; then
+                      kubectl label pipelinerun "$new" -n "$ns" "kueue.x-k8s.io/priority-class=$to" --overwrite $dry >/dev/null ||
+                        { echo "$package: could not move $new up, kept $old"; refused=$((refused + 1)); continue; }
+                    fi
+                    for run in $(echo "$old" | tr , ' '); do
+                      if kubectl patch pipelinerun "$run" -n "$ns" --type=json $dry -p '[{"op":"test","path":"/spec/status","value":"PipelineRunPending"},{"op":"replace","path":"/spec/status","value":"Cancelled"}]' >/dev/null; then
+                        cancelled=$((cancelled + 1)); echo "$package: cancel $run, keep $new ($class -> $to)"
+                      else
+                        refused=$((refused + 1)); echo "$package: $run was not cancelled (it may have started)"
+                      fi
+                    done
+                  done < "$work/plan"
+                  echo "mode $MODE: cancelled $cancelled, refused $refused"

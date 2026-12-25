@@ -61,6 +61,9 @@ data:
         - batch/job
       externalFrameworks:
         - pipelineruns.tekton.dev
+    # PipelineRun Workloads never report PodsReady, so this is in fact the
+    # longest a run may take. Keep it above the longest PipelineRun timeout
+    # (4h, utah-packages): at 2h Kueue stopped webkitgtk on 2026-12-22.
     waitForPodsReady:
-      timeout: 2h
-      recoveryTimeout: 2h
+      timeout: 4h30m
+      recoveryTimeout: 4h30m

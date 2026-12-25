@@ -1,0 +1,320 @@
+# Refreshes the package tree utah-packages builds compile against.
+#
+# Each node keeps the published utah-packages repository unpacked in
+# /var/lib/konflux-cache/cache/factory; build-rpm-package.yaml uses it for
+# BuildRequires on the project's own packages. It was unpacked by hand on
+# 2026-12-12 and nothing refreshed it, so by 2026-12-24 builds still compiled
+# against 12-day-old packages, and libmediainfo failed because it needs a
+# newer libzen than the tree had.
+#
+# Every 6 h, on each node:
+#   - Resolve ghcr.io/projectbluefin/utah-packages:latest. Stop if the tree
+#     already has that digest (factory/.digest).
+#   - Verify its cosign signature: builds read the tree with gpgcheck=0.
+#   - Unpack /repository to factory.next, checking the layer digests, and
+#     check that every package the metadata lists is there.
+#   - Hard-link the packages of the tree in use that the new one dropped: a
+#     build that has read the old metadata can still fetch them.
+#   - Exchange factory and factory.next in one atomic step (a build that finds
+#     no tree goes on without it). The old tree stays as factory.previous.
+#
+# It does not start below MIN_FREE_GB, and waits while the disks are busy.
+# The cache key names the exact packages of a build root, so only builds whose
+# root changed miss the cache.
+#
+# Rollback: suspend both CronJobs, then exchange the trees on the node:
+#   mv --exchange factory factory.previous
+#
+# Not covered: aws-utah, which has its own cache volume.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: konflux-factory-refresh, namespace: default-tenant}
+data:
+  refresh.py: |
+    import ctypes, gzip, hashlib, http.client, json, os, re, shutil, subprocess, sys
+    import tarfile, time, urllib.request
+    import xml.etree.ElementTree as ET
+    from pathlib import Path
+
+    REPO = "projectbluefin/utah-packages"
+    COSIGN = "https://github.com/sigstore/cosign/releases/download/v2.4.1/cosign-linux-amd64"
+    COSIGN_SHA256 = "8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b"
+    IDENTITY = (r"^https://github[.]com/projectbluefin/utah-packages/[.]github/workflows/"
+                r"(rebuild-rpms|publish-repository)[.]yml@refs/heads/main$")
+    ISSUER = "https://token.actions.githubusercontent.com"
+    MANIFEST = "application/vnd.oci.image.manifest.v1+json"
+
+    cache = Path(os.environ.get("CACHE", "/cache"))
+    tmp = Path(os.environ.get("TMPDIR", "/tmp"))
+    min_free = int(os.environ.get("MIN_FREE_GB", "90"))
+    live, new, old = (cache / n for n in ("factory", "factory.next", "factory.previous"))
+
+
+    def get(url, **headers):
+        return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120)
+
+
+    def disk_pressure():
+        text = Path("/proc/pressure/io").read_text()
+        return float(re.search(r"^some .*?avg60=([\d.]+)", text, re.M)[1])
+
+
+    def free_gb():
+        return shutil.disk_usage(cache).free / 1e9
+
+
+    def wait_for_disk():
+        for _ in range(60):
+            if disk_pressure() <= 30:
+                return
+            time.sleep(15)
+        sys.exit("stop: the disks stayed busy for 15 minutes")
+
+
+    class Blob:
+        """A layer's bytes, hashed as they are read. A dropped connection resumes."""
+
+        def __init__(self, layer, auth):
+            self.url = f"https://ghcr.io/v2/{REPO}/blobs/{layer['digest']}"
+            self.size, self.auth = layer["size"], auth
+            self.sha, self.at, self.since, self.drops = hashlib.sha256(), 0, 0, 0
+            self.stream = None
+
+        def connect(self):
+            self.stream = get(self.url, Authorization=self.auth, Range=f"bytes={self.at}-")
+            start = self.stream.headers.get("Content-Range", "")
+            if self.at and not start.startswith(f"bytes {self.at}-"):
+                sys.exit("the registry did not resume the download")
+
+        def read(self, size=-1):
+            while self.at < self.size:
+                try:
+                    if self.stream is None:
+                        self.connect()
+                    data = self.stream.read(size)
+                except (OSError, http.client.HTTPException) as error:
+                    data, reason = b"", error
+                else:
+                    reason = "closed early"
+                if data:
+                    break
+                self.stream = None
+                self.drops += 1
+                print(f"dropped at {self.at >> 20} MiB ({reason})", flush=True)
+                if self.drops > 20:
+                    sys.exit("stop: too many dropped connections")
+                time.sleep(min(5 * self.drops, 30))
+            else:
+                return b""
+            self.sha.update(data)
+            self.at += len(data)
+            self.since += len(data)
+            if self.since > 256 << 20:
+                self.since = 0
+                wait_for_disk()
+            return data
+
+
+    def verify(digest):
+        cosign = tmp / "cosign"
+        data = get(COSIGN).read()
+        if hashlib.sha256(data).hexdigest() != COSIGN_SHA256:
+            sys.exit("cosign: wrong checksum")
+        cosign.write_bytes(data)
+        cosign.chmod(0o755)
+        subprocess.run([cosign, "verify", f"ghcr.io/{REPO}@{digest}",
+                        "--certificate-identity-regexp", IDENTITY,
+                        "--certificate-oidc-issuer", ISSUER],
+                       check=True, stdout=subprocess.DEVNULL)
+
+
+    def unpack(layer, auth):
+        blob = Blob(layer, auth)
+        with gzip.GzipFile(fileobj=blob) as plain:
+            with tarfile.open(fileobj=plain, mode="r|") as tar:
+                for member in tar:
+                    name = member.name.removeprefix("./")
+                    if name.startswith("repository/") and (member.isfile() or member.isdir()):
+                        member.name = name.removeprefix("repository/")
+                        if member.name:
+                            tar.extract(member, new, filter="data")
+            while plain.read(1 << 20):
+                pass
+        while blob.read(1 << 20):
+            pass
+        if "sha256:" + blob.sha.hexdigest() != layer["digest"]:
+            sys.exit(f"layer {layer['digest']}: wrong checksum")
+
+
+    def packages(tree):
+        """The paths the repository metadata of a tree lists."""
+        md = ET.parse(tree / "repodata/repomd.xml").getroot()
+        ns = {"r": "http://linux.duke.edu/metadata/repo"}
+        href = md.find("r:data[@type='primary']/r:location", ns).get("href")
+        if not href.endswith(".gz"):
+            sys.exit(f"{href}: not gzip")
+        with gzip.open(tree / href) as f:
+            return {e.get("href") for _, e in ET.iterparse(f)
+                    if e.tag == "{http://linux.duke.edu/metadata/common}location"}
+
+
+    def exchange(a, b):
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.renameat2(-100, bytes(a), -100, bytes(b), 2):  # AT_FDCWD, RENAME_EXCHANGE
+            raise OSError(ctypes.get_errno(), "renameat2")
+
+
+    def main():
+        token = json.load(get(f"https://ghcr.io/token?scope=repository:{REPO}:pull"))["token"]
+        auth = f"Bearer {token}"
+        raw = get(f"https://ghcr.io/v2/{REPO}/manifests/latest",
+                  Authorization=auth, Accept=MANIFEST).read()
+        digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+        manifest = json.loads(raw)
+        if manifest.get("mediaType") != MANIFEST:
+            sys.exit(f"unexpected manifest type {manifest.get('mediaType')}")
+        stamp = live / ".digest"
+        if stamp.exists() and stamp.read_text().strip() == digest:
+            print("already at", digest)
+            return
+        # A tree left by a stopped run, then the one before the tree in use.
+        for path in (new, old):
+            if path.exists():
+                shutil.rmtree(path)
+        if free_gb() < min_free:
+            sys.exit(f"stop: {free_gb():.0f} GB free, need {min_free}")
+        wait_for_disk()
+        verify(digest)
+        print("verified", digest, flush=True)
+        new.mkdir(mode=0o755)
+        for layer in manifest["layers"]:
+            unpack(layer, auth)
+        wanted = packages(new)
+        missing = [p for p in wanted if not (new / p).is_file()]
+        if not wanted or missing:
+            sys.exit(f"{len(wanted)} packages listed, {len(missing)} missing: {missing[:5]}")
+        kept = 0
+        if live.exists():
+            for path in packages(live) - wanted:
+                source, target = live / path, new / path
+                if ".." not in Path(path).parts and source.is_file() and not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    os.link(source, target)
+                    kept += 1
+        (new / ".digest").write_text(digest + "\n")
+        os.sync()
+        if live.exists():
+            exchange(new, live)
+            new.rename(old)
+        else:
+            new.rename(live)
+        print(f"now at {digest}: {len(wanted)} packages, {kept} old ones kept for running builds")
+
+
+    main()
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: konflux-factory-refresh-karnataka, namespace: default-tenant}
+spec:
+  schedule: "25 1,7,13,19 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 7200
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          nodeSelector: {kubernetes.io/hostname: karnataka}
+          tolerations:
+            - {key: tuna-os/slow-link, operator: Exists, effect: NoSchedule}
+          securityContext:
+            # The cache belongs to root and has the host's SELinux label.
+            runAsUser: 0
+            seLinuxOptions: {type: spc_t}
+            seccompProfile: {type: RuntimeDefault}
+          volumes:
+            - name: cache
+              hostPath: {path: /var/lib/konflux-cache/cache, type: Directory}
+            - name: script
+              configMap: {name: konflux-factory-refresh}
+            - name: tmp
+              emptyDir: {sizeLimit: 512Mi}
+          containers:
+            - name: refresh
+              # alpine/k8s 1.36.5: python3 (as superseded.yaml).
+              image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+              imagePullPolicy: IfNotPresent
+              resources:
+                requests: {cpu: 50m, memory: 256Mi}
+                limits: {cpu: "1", memory: 1Gi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: cache, mountPath: /cache}
+                - {name: script, mountPath: /script, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: TMPDIR, value: /tmp}
+                - {name: MIN_FREE_GB, value: "90"}
+              command: [python3, -I, /script/refresh.py]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: konflux-factory-refresh-bihar, namespace: default-tenant}
+spec:
+  schedule: "55 1,7,13,19 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 7200
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          nodeSelector: {kubernetes.io/hostname: bihar}
+          tolerations:
+            - {key: tuna-os/slow-link, operator: Exists, effect: NoSchedule}
+          securityContext:
+            # The cache belongs to root and has the host's SELinux label.
+            runAsUser: 0
+            seLinuxOptions: {type: spc_t}
+            seccompProfile: {type: RuntimeDefault}
+          volumes:
+            - name: cache
+              hostPath: {path: /var/lib/konflux-cache/cache, type: Directory}
+            - name: script
+              configMap: {name: konflux-factory-refresh}
+            - name: tmp
+              emptyDir: {sizeLimit: 512Mi}
+          containers:
+            - name: refresh
+              # alpine/k8s 1.36.5: python3 (as superseded.yaml).
+              image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+              imagePullPolicy: IfNotPresent
+              resources:
+                requests: {cpu: 50m, memory: 256Mi}
+                limits: {cpu: "1", memory: 1Gi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: cache, mountPath: /cache}
+                - {name: script, mountPath: /script, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: TMPDIR, value: /tmp}
+                - {name: MIN_FREE_GB, value: "90"}
+              command: [python3, -I, /script/refresh.py]

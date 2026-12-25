@@ -1,0 +1,23 @@
+diff --git a/internal/controller/pipelinerun_controller.go b/internal/controller/pipelinerun_controller.go
+index 8a30f2b..10ecd63 100644
+--- a/internal/controller/pipelinerun_controller.go
++++ b/internal/controller/pipelinerun_controller.go
+@@ -292,6 +292,18 @@ func (p *PipelineRun) RestorePodSetsInfo(_ context.Context, podSetsInfo []podset
+ // RunWithPodSetsInfo implements jobframework.GenericJob.
+ func (p *PipelineRun) RunWithPodSetsInfo(_ context.Context, _ client.Client, podSetsInfo []podset.PodSetInfo) error {
+ 	p.Spec.Status = ""
++	// tuna-os patch: record the admitted ResourceFlavor's node as a label.
++	// Tekton rejects any other spec change on an existing PipelineRun, but
++	// labels are metadata and Tekton copies them to the TaskRuns and pods,
++	// where a MutatingAdmissionPolicy turns the label into a nodeSelector.
++	for _, info := range podSetsInfo {
++		if node := info.NodeSelector["kubernetes.io/hostname"]; node != "" {
++			if p.Labels == nil {
++				p.Labels = map[string]string{}
++			}
++			p.Labels["tunaos.org/kueue-node"] = node
++		}
++	}
+ 	return nil
+ }
+ 

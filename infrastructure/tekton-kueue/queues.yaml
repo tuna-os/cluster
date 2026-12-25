@@ -2,12 +2,38 @@
 # tekton-kueue puts on every PipelineRun: at most 16 run at once across all
 # opted-in namespaces (karnataka 28 CPU/128 GiB + bihar 24 CPU; ~40 at once
 # starved each other into timeouts). The pac-repo-* tokens (config.yaml) cap
-# each repository on top: 1 for the heavy ones (installer, tunaos), 3 for
-# gtk-office-suite, 2 otherwise. Raise or lower a number here; it applies
+# each repository on top (see the quotas below). Raise or lower a number here; it applies
 # to runs not yet admitted.
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor
 metadata: {name: default-flavor}
+---
+# One flavor per node, for repositories whose caches exist on both nodes
+# (a hostPath at the same path). The patched tekton-kueue controller labels
+# an admitted run tunaos.org/kueue-node=<flavor's hostname>, and
+# kueue-node-policy.yaml turns that into the pods' nodeSelector. A resource
+# group lists node-karnataka first and node-bihar second: a run takes
+# karnataka's quota while it has room and overflows to bihar.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata: {name: node-karnataka}
+spec:
+  nodeLabels: {kubernetes.io/hostname: karnataka}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata: {name: node-bihar}
+spec:
+  nodeLabels: {kubernetes.io/hostname: bihar}
+---
+# A spot machine on AWS that joins for hours when many utah-packages builds
+# wait (tuna-os/ci docs/decisions/0008, scripts/konflux-aws-node.py). There is
+# at most one, always with this name.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata: {name: node-aws}
+spec:
+  nodeLabels: {kubernetes.io/hostname: aws-utah}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ClusterQueue
@@ -25,34 +51,69 @@ spec:
     - coveredResources:
         - tekton.dev/pipelineruns
         - pac-repo-cluster
-        - pac-repo-gtk-office-suite
         - pac-repo-hive-lite
         - pac-repo-installer
         - pac-repo-spindle
-        - pac-repo-tuna-desktop
         - pac-repo-tunaos
         - pac-repo-tunaos-packages
         - pac-repo-other
-        - konflux-utah-packages
+        - pac-light
         - pac-manual
       flavors:
         - name: default-flavor
           resources:
-            - {name: tekton.dev/pipelineruns, nominalQuota: 16}
+            - {name: tekton.dev/pipelineruns, nominalQuota: 20}
             - {name: pac-repo-cluster, nominalQuota: 2}
-            - {name: pac-repo-gtk-office-suite, nominalQuota: 3}
             - {name: pac-repo-hive-lite, nominalQuota: 2}
             - {name: pac-repo-installer, nominalQuota: 6}   # one PR runs 6 light pipelines; 1 serialized them (2026-12-20)
             - {name: pac-repo-spindle, nominalQuota: 2}
-            - {name: pac-repo-tuna-desktop, nominalQuota: 3}   # 6 cold cargo builds on karnataka starved etcd, k3s crashed 15:19 (2026-12-20)
             - {name: pac-repo-tunaos, nominalQuota: 8}   # 4 pipelines per PR, 2 PRs at once (38 queued 2026-12-20)
             - {name: pac-repo-tunaos-packages, nominalQuota: 3}
             - {name: pac-repo-other, nominalQuota: 2}
+            - {name: pac-light, nominalQuota: 6}   # seconds each, 0.1 CPU requested
             # PipelineRuns created by hand (agents' experiments, manual e2e).
-            # Konflux utah-packages builds (default-tenant): at most 2 at once, so a
-            # 400-package wave cannot fill bihar ahead of PaC checks (2026-12-20).
-            - {name: konflux-utah-packages, nominalQuota: 2}
             - {name: pac-manual, nominalQuota: 4}
+    # tuna-check's cache is a hostPath on both nodes (repo-tuna-desktop.yaml).
+    # Karnataka first, 2 slots: 2 concurrent checks with bootstrap apt and a
+    # cold target held its root NVMe at 48-66% IO pressure (03:35Z), but
+    # with the prebuilt CI image (no apt), warm line-tables slots and the git
+    # mirror (tuna-desktop #2153/#2155/#2157/#2158), 2-3 checks peaked at
+    # 50% some avg60 (04:16-04:35Z); the soft line is 60% now that etcd has
+    # its own NVMe. Karnataka stays at 2: from 10:10Z Konflux RPM builds
+    # (~165 MB/s against tuna-check's ~17) held it at 40-43% full avg60.
+    # Bihar takes the overflow, 4 slots: 4 checks held its QLC disk at
+    # 56-71% when each wrote ~45 GB (03:47-03:54Z); a run now writes ~20 GB
+    # and bihar sat at 0-27% some avg60 (09:52-10:20Z). Raise a step at a
+    # time while checks/hour rise and PSI stays <= 60% some / 30% full.
+    # gtk-office-suite: bihar only until 2026-12-22 19:35Z (its cache is a hostPath on both nodes too).
+    # Two test runs on karnataka wrote ~65 MB/s to its root NVMe with some
+    # avg60 at 87-92% (2026-12-21 21:25Z) while bihar sat at 15% CPU, 2% PSI.
+    # 3 -> 4 on 2026-12-22 15:40Z: 17 runs waited, 17-20 min each for a test of
+    # 8-11 min, with bihar at 46% CPU, 47 GiB free and 45% some avg60 IO.
+    # A test run uses 0.6-2 cores and up to 5 GiB.
+    # 4 -> 6 on 2026-12-22 17:00Z: the test cache moved from the QLC root to the
+    # SSD pair (gtk-office-suite #3297: six warm slots, no fsync in dpkg), and
+    # Wi-Fi power saving is off (downloads 3.7 -> 7.2 MB/s). bihar had 1% CPU
+    # and 11% some avg300 IO. Back to 4 if some avg300 stays over 30%.
+    # 6 -> 4 on 2026-12-22 18:45Z: bihar IO PSI some avg60 66%, avg300 57%. The SSD
+    # pair was 100% busy at only 49 MB/s written; three test pods led the stalls.
+    # 4 -> 2 on 2026-12-22 19:08Z: bihar IO PSI some avg300 88%, load 174. Two test
+    # pods wrote 128 of the 134 MB/s on the SSD pair (100% busy, BX500 drives).
+    # Raise again once a test writes less (gtk-office-suite #3295).
+    # 2026-12-22 19:35Z: gtk-office-suite #3309 builds the tests without debug
+    # information: 9.2 GB of output instead of 26.6. A whole run from scratch on
+    # karnataka took 16 min and kept its IO PSI some avg60 at 5% or less, so
+    # karnataka gets 1. bihar stays at 2 until its avg300 is under 30%.
+    - coveredResources: [pac-repo-tuna-desktop, pac-repo-gtk-office-suite]
+      flavors:
+        - name: node-karnataka
+          resources:
+            - {name: pac-repo-tuna-desktop, nominalQuota: 2}
+            - {name: pac-repo-gtk-office-suite, nominalQuota: 1}
+        - name: node-bihar
+          resources:
+            - {name: pac-repo-tuna-desktop, nominalQuota: 4}
+            - {name: pac-repo-gtk-office-suite, nominalQuota: 2}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
@@ -67,15 +128,142 @@ metadata: {name: tuna-push}
 value: 1000
 description: Pipelines-as-Code push runs
 ---
+# utah-packages-placement/superseded.yaml moves a build up one of these when it
+# replaces an older one that was still waiting, so it does not start again at
+# the back of the queue.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
+metadata: {name: tuna-push-waited-1}
+value: 1100
+description: Push runs that replaced a waiting build of the same package (1 of 3)
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
+metadata: {name: tuna-push-waited-2}
+value: 1200
+description: Push runs that replaced a waiting build of the same package (2 of 3)
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
+metadata: {name: tuna-push-waited-3}
+value: 1300
+description: Push runs that replaced a waiting build of the same package (3 of 3)
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
+metadata: {name: tuna-urgent}
+value: 2000
+description: Hand-made default-tenant runs labelled tuna-os/urgent
+---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: WorkloadPriorityClass
 metadata: {name: tuna-pull-request}
 value: 100
 description: Pull-request, comment and hand-made runs
 ---
-# default-tenant needs its own LocalQueue, or its admitted runs wait forever.
+# Konflux builds (default-tenant, utah-packages waves of ~400 runs) get their
+# own ClusterQueue: sharing "pipelines" starved PaC checks, because Kueue takes
+# one head per ClusterQueue per cycle and the utah backlog kept requeueing
+# ahead of them (16 PaC workloads never evaluated, 2026-12-20).
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata: {name: konflux}
+spec:
+  # No other queue here while no AWS machine is up. The starter script creates
+  # the ClusterQueue konflux-aws in this cohort (16 builds of node-aws, no
+  # LocalQueue) when the machine is Ready and deletes it before the machine
+  # goes, so runs are only sent to a machine that exists. Flux does not own it.
+  cohortName: konflux
+  namespaceSelector: {}
+  queueingStrategy: BestEffortFIFO
+  resourceGroups:
+    - coveredResources: [tekton.dev/pipelineruns]
+      flavors:
+        - name: default-flavor
+          resources:
+            # Every default-tenant run; at least the sum of the
+            # konflux-utah-packages quotas below.
+            - {name: tekton.dev/pipelineruns, nominalQuota: 24}
+    # utah-packages builds, one slot per run, per node. The patched
+    # tekton-kueue controller labels an admitted run with its flavor's node
+    # and utah-packages-placement/placement.yaml makes that the pods'
+    # nodeSelector; scratch volumes are spread over two disks per node
+    # (utah-packages-placement/scratch.yaml). Requests are sized to measured use (~0.4 CPU, small
+    # memory) by the placement policy, so these numbers bound concurrency.
+    # bihar first: karnataka's root NVMe also carries k3s, CI and podman.
+    # Stepped up while etcd WAL fsync p99 <= 25 ms, both nodes Ready,
+    # karnataka /var >= 100G free (hard), IO PSI some avg60 <= 60% and full
+    # avg60 <= 30% (soft), and builds/hour still rising. Back off one step on
+    # a breach. bihar's Wi-Fi uplink (~2 MB/s) makes its clone and source
+    # fetch slow; karnataka's is ~15 MB/s.
+    # Steps (2026-12-21):
+    #   b6/k4  04:16-04:38Z  24 ok/h; p50 clone/build-rpm karnataka 1.3/9.4
+    #          min, bihar 6.1/15.7 min; PSI some k <=46% b <=44%, etcd p99
+    #          <=8 ms. karnataka /var fell 179G -> 142G, mostly not Konflux
+    #          (its cache+scratch there: 6G).
+    #   b8/k6  04:40-05:10Z  37 ok/h (k 19.7, b 17.2); p50 build-rpm k 13.8,
+    #          b 20.7 min; clone k 1.5, b 4.0 min. PSI k some ~30% full
+    #          ~25% (one 60s spike to 53/44%), b ~1-12%; etcd p99 <= 8 ms.
+    #          Finished pods kept 4-5G each on /var: reaper.yaml (#63).
+    #   b12/k6 05:11-05:36Z 38 ok/h; bihar QLC root at 95% util (mock
+    #          chroot in the container overlay), PSI b full up to 54%.
+    #          #65 moved /var/lib/mock to a konflux-scratch volume: QLC
+    #          95% -> 23% util.
+    #          05:40-05:59Z 53 ok/h (k 28.3, b 25.2); p50 build-rpm k 9.6,
+    #          b 28.2 min; clone k 1.7, b 3.0 min. PSI k some ~20-38% full
+    #          ~10-29%, b <=16%; etcd p99 <=16 ms; k /var >=128G.
+    #   b16/k8 06:10-06:32Z karnataka PSI some 73-95% full up to 59%
+    #          sustained, /var 139G -> 112G. Its root NVMe at 100% util:
+    #          mostly non-Konflux (podman cargo builds, tuna-check), but
+    #          the soft gate is breached: karnataka back to 6.
+    #   b16/k6 06:40-07:10Z 36 ok/h (b 25.8, k 9.9). karnataka root NVMe
+    #          100% util, load ~540, containerd timeouts; /var 89-97G free
+    #          (hard gate). Writers: tuna-check pods and podman cargo
+    #          builds; Konflux scratch + mock moved to nvme1n1 (#68, #69).
+    #          Hard stop: karnataka to 4.
+    #   b16/k4 to 14:15Z. karnataka full avg60 38%, some 57%, etcd p99
+    #          16-32 ms bucket; root NVMe 100% util. Top writer: build-rpm
+    #          step-build overlay (in-container dnf install, ~1 GB/build
+    #          to /usr and /var/cache/libdnf5 on nvme0n1). Soft breach:
+    #          karnataka to 2.
+    #   b16/k2 to 2026-12-21 22:50Z. karnataka CPU PSI some avg60 81%:
+    #          hive-lite agents use ~24 of its 32 cores, one webkitgtk build
+    #          4; bihar's CPU PSI is 3%. karnataka to 0.
+    #   b16/k0 to 2026-12-22 06:10Z, ~40 ok/h. bihar IO PSI some avg60 38-40%
+    #          (limit 30%), first with the QLC root at 100% util, then,
+    #          after #85, with the SSD pair at 100% (164-238 MB/s).
+    #          One step back.
+    #   b12/k0 to 2026-12-22 10:20Z, ~39 ok/h. bihar IO PSI some avg60 5-19%
+    #          after trimming the SSD pair, then 27-64% (limit 30%, avg300
+    #          33%): the utah builds wrote 105 MB/s to the SSD pair and one
+    #          gtk-office-suite test 176 MB/s to the QLC root. bihar to 8.
+    #   b8/k0  to 2026-12-22 13:15Z. bihar IO PSI some avg300 49% at 12:05Z and
+    #          48% at 13:05Z (limit 30%): the SSD pair took 245 MB/s at 93%
+    #          util, 226 of it from build pods. bihar to 5.
+    #   b5/k0  to 2026-12-22 18:10Z, 375 builds waiting (~13 h at 5). The reason
+    #          for k0 is gone: the reef agents moved to bihar at 17:08Z, and
+    #          karnataka has 10% CPU, 59 GB memory available, IO PSI some
+    #          0.1%, /var 123G free, etcd commit p99 <= 1 ms. karnataka to 3;
+    #          back to 0 if some avg60 stays over 30% or /var falls to 100G.
+    #   b5/k3  to 2026-12-22 18:45Z. bihar IO PSI some avg60 66%, avg300 57% (limit
+    #          30%), mostly gtk-office-suite tests; karnataka 3%, /var 149G. The
+    #          AWS machine now runs 16 more. bihar to 3.
+    #   b3/k3
+    - coveredResources: [konflux-utah-packages]
+      flavors:
+        - name: node-bihar
+          resources:
+            - {name: konflux-utah-packages, nominalQuota: 3}
+        - name: node-karnataka
+          resources:
+            - {name: konflux-utah-packages, nominalQuota: 3}
+        # Only what konflux-aws lends (see cohortName above).
+        - name: node-aws
+          resources:
+            - {name: konflux-utah-packages, nominalQuota: 0}
+---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
 metadata: {name: pipelines-queue, namespace: default-tenant}
 spec:
-  clusterQueue: pipelines
+  clusterQueue: konflux

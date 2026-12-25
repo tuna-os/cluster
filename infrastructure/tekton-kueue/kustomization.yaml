@@ -18,12 +18,14 @@
 # Tekton Pipelines' v1 API; the cluster runs Tekton v1.6.0.
 #
 # Changes from upstream, below: the webhook only sees opted-in namespaces,
-# and config.yaml (queue name, priorities, per-repository limits).
+# config.yaml (queue name, priorities, per-repository limits), and the
+# controller's memory.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - release-v0.5.0.yaml
   - queues.yaml
+  - kueue-node-policy.yaml
 components:
   - ../../components/adopt-safe
 patches:
@@ -40,3 +42,37 @@ patches:
     patch: |-
       - op: remove
         path: /metadata/namespace
+  # Upstream's 128Mi limit OOM-kills the controller at startup once a few
+  # hundred PipelineRuns exist (168Mi measured, 2026-12-20): it crash-looped
+  # 15 times and created no Workload from 17:37 to 18:47, so every PaC run
+  # stayed PipelineRunPending.
+  - target: {kind: Deployment, name: tekton-kueue-controller-manager}
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: {cpu: 50m, memory: 256Mi}
+          limits: {cpu: "1", memory: 1Gi}
+  # Patched controller (flavor-node-selector.patch): when Kueue admits a
+  # PipelineRun through a ResourceFlavor with a kubernetes.io/hostname
+  # nodeLabel, label the run tunaos.org/kueue-node=<host>. Tekton copies the
+  # label to the pods and kueue-node-policy.yaml turns it into a nodeSelector
+  # (Tekton rejects spec changes, so the pod template cannot carry it).
+  # Flavors without nodeLabels (default-flavor) behave exactly as upstream.
+  # The image is imported into each node's containerd (no registry push) and
+  # pinned against image GC:
+  #   git clone --branch v0.5.0 https://github.com/konflux-ci/tekton-kueue
+  #   git apply flavor-node-selector.patch
+  #   CGO_ENABLED=0 go build -o manager ./cmd/
+  #   FROM ghcr.io/tektoncd/tekton-kueue:v0.5.0@sha256:3cdefb74...; COPY manager /ko-app/cmd
+  #   podman build -t localhost/tekton-kueue:v0.5.0-tuna2 . && podman save ... |
+  #     sudo k3s ctr -n k8s.io images import -   (on karnataka and bihar)
+  #   sudo k3s ctr -n k8s.io images label localhost/tekton-kueue:v0.5.0-tuna2 io.cri-containerd.pinned=pinned
+  - target: {kind: Deployment, name: tekton-kueue-controller-manager}
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/image
+        value: localhost/tekton-kueue:v0.5.0-tuna2
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
