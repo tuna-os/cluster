@@ -307,6 +307,43 @@ class Disk(unittest.TestCase):
         self.assertIn("AttributeError", ob.errors["no-such-collector"])
 
 
+class SharedFilesystemPVC(unittest.TestCase):
+    """A local-path volume reports the whole filesystem's usage, which the disk signals already watch."""
+    GIB = 2**30
+
+    def run_pvc(self, storage_class="tuna-ci-scratch", cap=1000, inodes_used=1, cfg=CFG):
+        fx = dict(FIXTURE)
+        vol = dict(_vol("tuna-ci", "v", 0.87 * cap * self.GIB, cap * self.GIB), inodesUsed=inodes_used)
+        fx["/api/v1/nodes/karnataka/proxy/stats/summary"] = {
+            "node": {"fs": {"capacityBytes": 1000 * self.GIB, "usedBytes": 870 * self.GIB}}, "pods": [{"volume": [vol]}]}
+        fx["/api/v1/persistentvolumeclaims"] = [
+            {"metadata": {"namespace": "tuna-ci", "name": "v"}, "spec": {"storageClassName": storage_class}}]
+        ob = o.Observer(FakeKube(fx), cfg, FakeState(), NOW)
+        ob.c_pvc()
+        self.assertEqual(ob.m["pvc"][0]["used_pct"], 87)  # still listed in the report
+        return [f.fp for f in ob.findings]
+
+    def test_scratch_volume_is_left_to_the_disk_signal(self):
+        self.assertEqual(self.run_pvc(cap=900), [])
+
+    def test_volume_on_node_filesystem_is_left_to_the_disk_signal(self):
+        self.assertEqual(self.run_pvc(storage_class="local-path"), [])
+
+    def test_volume_with_its_own_filesystem_fires(self):
+        self.assertEqual(self.run_pvc(storage_class="local-path", cap=100), ["pvc/tuna-ci/v"])
+
+    def test_inodes_still_fire(self):
+        self.assertEqual(self.run_pvc(inodes_used=90), ["pvc/tuna-ci/v"])
+
+    def test_fires_when_disk_signal_would_not(self):
+        off = json.loads(json.dumps(CFG))
+        off["collectors"] = [c for c in off["collectors"] if c != "disk"]
+        late = json.loads(json.dumps(CFG))
+        late["disk"]["used_pct"] = 90
+        for cfg in (off, late):
+            self.assertEqual(self.run_pvc(cfg=cfg), ["pvc/tuna-ci/v"])
+
+
 def _admit(name, created, started=None, status="Unknown", reason="Running", repo="tunaOS", children=True):
     """A PipelineRun at minute offsets before NOW."""
     at = lambda m: o.iso(NOW - dt.timedelta(minutes=m))
