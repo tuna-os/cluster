@@ -1,0 +1,15 @@
+# Installed on karnataka as a root system unit; see ../README.md "Host data".
+# Read-only: sizes of fixed directories on the scratch disk. Root, because
+# containerd's and the kubelet's trees are not readable by a user unit.
+[Unit]
+Description=Measure what uses the CI scratch disk, for the cluster report
+
+[Service]
+Type=oneshot
+# df gives the total of the same moment. du exits non-zero when a file goes
+# away under it, so the result is moved into place whatever it returns.
+ExecStart=/bin/sh -c '{ du -sxB1 /var/lib/tuna-ci-scratch/local-path /var/lib/tuna-ci-scratch/konflux-scratch /var/lib/tuna-ci-scratch/konflux-cache /var/lib/tuna-ci-scratch/k3s-etcd /var/lib/rancher/k3s/agent/containerd /var/lib/kubelet; df -B1 --output=used,target /var/lib/tuna-ci-scratch; } > /run/cluster-observer-du.tmp; mv /run/cluster-observer-du.tmp /run/cluster-observer-du.txt'
+TimeoutStartSec=30min
+# etcd is on this disk: stay behind everything else.
+Nice=19
+IOSchedulingClass=idle

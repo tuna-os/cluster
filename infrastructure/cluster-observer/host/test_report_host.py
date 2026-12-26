@@ -74,6 +74,38 @@ class Headroom(StateDir):
         self.assertIsNone(rh.headroom(self.state / "headroom.log"))
 
 
+class Du(StateDir):
+    TEXT = ("10737418240\t/var/lib/tuna-ci-scratch/local-path\n"
+            "21474836480\t/var/lib/rancher/k3s/agent/containerd\n"
+            "5368709120\t/var/lib/tuna-ci-scratch/someones-project\n"
+            "        Used Mounted on\n"
+            " 53687091200 /var/lib/tuna-ci-scratch\n")
+
+    def parse(self, text):
+        return rh.du(self.write("du.txt", text))
+
+    def test_known_directories_and_the_remainder(self):
+        out = self.parse(self.TEXT)
+        self.assertRegex(out.pop("disk_du_measured_at"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        # A path that is not in the list is never named: it counts as "other".
+        self.assertEqual(out, {"disk_used_gib": 50.0, "disk_local_path_gib": 10.0,
+                               "disk_containerd_gib": 20.0, "disk_other_gib": 20.0})
+
+    def test_no_total_means_no_remainder(self):
+        out = self.parse(self.TEXT.split("        Used")[0])
+        self.assertNotIn("disk_other_gib", out)
+        self.assertEqual(out["disk_containerd_gib"], 20.0)
+
+    def test_missing_or_empty_file(self):
+        self.assertIsNone(rh.du(self.state / "du.txt"))
+        self.assertIsNone(self.parse(""))
+
+    def test_the_unit_measures_the_listed_directories(self):
+        unit = Path(__file__).with_name("cluster-observer-du.service").read_text()
+        for path in rh.DU_DIRS:
+            self.assertIn(" %s " % path, unit.replace(";", " ;"))
+
+
 class CiCost(StateDir):
     HEAD = "# CI cost\n\nGenerated 2026-12-19T22:00:00Z\n\n"
 

@@ -178,12 +178,22 @@ Memory, swap, PSI and /var free (`headroom.log`) and the CI cost table
 the latest of each into the ConfigMap `cluster-observer/cluster-observer-host`
 (key `host.json`) every 15 minutes; the CronJob mounts it read-only (optional:
 without it the report says so). The observer gets no RBAC for it and no
-hostPath. Install or update, as james on karnataka:
+hostPath.
+
+The same table shows what uses karnataka's scratch disk (the "root" and
+`tuna-ci-scratch` disk signals): the `disk_*_gib` rows. The root system unit
+`cluster-observer-du` runs `du` every 6 h over a fixed list of directories
+(`DU_DIRS` in `report-host.py`; read-only, idle I/O class) and writes
+`/run/cluster-observer-du.txt`; `disk_other_gib` is the rest of the disk. The
+rows show up only while `headroom.log` is there. Install or update, as james on karnataka:
 
 ```sh
 install -m 0755 host/report-host.py ~/.local/share/hive-lite/cluster-observer-host.py
 install -m 0644 host/cluster-observer-host.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now cluster-observer-host.timer
+sudo install -m 0644 host/cluster-observer-du.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now cluster-observer-du.timer
+sudo systemctl start cluster-observer-du.service   # first measurement now
 python3 host/report-host.py --print     # what would be sent
 ```
 

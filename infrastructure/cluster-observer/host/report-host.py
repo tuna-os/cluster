@@ -3,15 +3,17 @@
 
 The observer runs in a pod and cannot see the host: memory, swap, PSI and
 /var come from `headroom.log`, per-repo CI cost from `ci-cost.md` (both in
-~/.local/state/hive-lite, written by other hive-lite timers). This packs the
-latest of each into ConfigMap cluster-observer/cluster-observer-host (key
+~/.local/state/hive-lite, written by other hive-lite timers), and what uses the
+scratch disk from the root unit cluster-observer-du. This packs the latest of
+each into ConfigMap cluster-observer/cluster-observer-host (key
 host.json), which the observer CronJob mounts read-only.
 
     report-host.py            write the ConfigMap (kubectl, the host's kubeconfig)
     report-host.py --print    print host.json only
 
 Only numbers and the tuna-os ci-cost table leave the host: no paths beyond
-these two files, no environment, nothing else from the logs.
+these three files and the fixed directory labels below, no environment, nothing
+else from the logs.
 """
 import argparse
 import datetime as dt
@@ -24,6 +26,13 @@ import sys
 STATE = os.path.expanduser("~/.local/state/hive-lite")
 NAME, NS = "cluster-observer-host", "cluster-observer"
 MAX_ROWS = 40
+DU_FILE = "/run/cluster-observer-du.txt"
+SCRATCH = "/var/lib/tuna-ci-scratch"
+# Directory -> report label. Fixed: the report is public, so no other name on
+# the disk may reach it. cluster-observer-du.service measures the same list.
+DU_DIRS = {SCRATCH + "/local-path": "local_path", SCRATCH + "/konflux-scratch": "konflux_scratch",
+           SCRATCH + "/konflux-cache": "konflux_cache", SCRATCH + "/k3s-etcd": "etcd",
+           "/var/lib/rancher/k3s/agent/containerd": "containerd", "/var/lib/kubelet": "kubelet"}
 
 
 def headroom(path):
@@ -47,6 +56,28 @@ def headroom(path):
            "warnings": (line.split("WARN", 1)[1].split() if "WARN" in line else [])}
     for node, cpu, mem in re.findall(r"(\w[\w.-]*) cpu=([^ ;]+) mem=([^ ;]+);", line):
         out["node_%s" % node] = "cpu %s, mem %s" % (cpu, mem)
+    return out
+
+
+def du(path):
+    """cluster-observer-du.service's output (du -sB1 lines, then df's used and
+    target) -> GiB per known directory; "other" is the rest of the disk."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+            mtime = os.fstat(f.fileno()).st_mtime
+    except OSError:
+        return None
+    sizes = {p: int(n) for n, p in re.findall(r"^ *(\d{1,18})[ \t]+(/\S+)$", text, re.M)}
+    dirs = {label: sizes[p] for p, label in DU_DIRS.items() if p in sizes}
+    if not dirs:
+        return None
+    gib = lambda n: round(n / 2**30, 1)
+    out = {"disk_du_measured_at": dt.datetime.fromtimestamp(mtime, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    if SCRATCH in sizes:
+        out["disk_used_gib"] = gib(sizes[SCRATCH])
+        out["disk_other_gib"] = gib(max(0, sizes[SCRATCH] - sum(dirs.values())))
+    out.update(("disk_%s_gib" % label, gib(n)) for label, n in dirs.items())
     return out
 
 
@@ -76,9 +107,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--print", action="store_true")
     ap.add_argument("--state", default=STATE)
+    ap.add_argument("--du-file", default=DU_FILE)
     a = ap.parse_args()
+    head = headroom(os.path.join(a.state, "headroom.log"))
+    if head is not None:
+        # In "headroom" so the observer's report table shows it as it is.
+        head.update(du(a.du_file) or {})
     data = {"generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "headroom": headroom(os.path.join(a.state, "headroom.log")),
+            "headroom": head,
             "ci_cost": ci_cost(os.path.join(a.state, "ci-cost.md"))}
     blob = json.dumps(data, indent=1, sort_keys=True)
     if a.print:
