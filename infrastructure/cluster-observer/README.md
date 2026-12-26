@@ -73,14 +73,18 @@ keys, email addresses, credentials in URLs).
 
 ## Successful-run comments
 
-PaC shows log lines only for failed checks. For successful
-`gtk-office-suite-test` runs the observer keeps one comment on the pull request
+PaC shows log lines only for failed checks, so the check summary of a
+successful run cannot carry them. For successful `gtk-office-suite-test` runs
+the observer instead keeps one comment on the pull request
 (tuna-os/gtk-office-suite#3295) with the run name, head SHA, and the disk I/O,
-target slot (or all-slots-busy) and unchanged-paths lines. It uses the
-observer's token; the PipelineRun gets none. The run executes pull request
-code, so only whole lines of the exact expected shape are used and no free log
-text is copied. The numbers are still what the log says, so code in the run can
-print false ones: read them as diagnostics, not as evidence.
+target slot (or all-slots-busy), unchanged-paths and `written by <phase>: N MB`
+lines. It uses the observer's token; the PipelineRun gets none. The run
+executes pull request code, so only whole lines of the exact expected shape are
+used and no free log text is copied, apart from the phase name (at most 40
+letters, digits, spaces and `_.+()-`; at most 20 phases). The values are still
+what the log says, so code in the run can print false ones: read them as
+diagnostics, not as evidence. The first 2 MiB and the last 200 lines of the log
+are searched.
 
 A run is reported once, up to 30 minutes after it ends. One that is pruned
 (`max-keep-runs`) or replaced by a newer run before then is not reported.
