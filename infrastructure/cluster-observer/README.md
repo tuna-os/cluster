@@ -188,6 +188,10 @@ throttled when etcd's I/O latency target is missed) and writes
 `/run/cluster-observer-du.txt`. `disk_pool_gib` is the ARC `tuna-ci-scratch`
 runner pool, `/var/lib/tuna-ci-scratch/pool`, as one total (no slot names).
 `disk_other_gib` is the rest of the disk.
+`disk_other_1_gib` to `disk_other_5_gib` are the largest top-level entries of
+the disk that are not in the list (1 GiB or more, not counting what the listed
+directories already cover). The report is public, so it has no names: read them
+on karnataka with `sort -rn /run/cluster-observer-du.txt`.
 `disk_kubelet_gib` leaves out the local volumes and subPaths mounted under
 `/var/lib/kubelet`: they are not kubelet data.
 The rows show up only while `headroom.log` is there. Install or update, as james
