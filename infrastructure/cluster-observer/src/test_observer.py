@@ -357,6 +357,37 @@ def _admit(name, created, started=None, status="Unknown", reason="Running", repo
             "status": st}
 
 
+class NodeRestarts(unittest.TestCase):
+    """A node that leaves and joins again under its old name has not restarted."""
+
+    def run_nodes(self, created, starts, remembered=()):
+        node = {"metadata": {"name": "aws-utah", "creationTimestamp": created}, "status": {}}
+        events = [{"involvedObject": {"name": "aws-utah"}, "source": {"component": "kubelet"},
+                   "lastTimestamp": t, "metadata": {}} for t in starts]
+
+        class Kube:
+            def items(self, path):
+                return events if "/events" in path else [node]
+
+        state = FakeState()
+        state.data["node_starts"]["aws-utah"] = list(remembered)
+        ob = o.Observer(Kube(), CFG, state, NOW)
+        ob.c_nodes()
+        return ob, state
+
+    def test_start_of_an_earlier_node_object_is_not_a_restart(self):
+        ob, state = self.run_nodes("2026-12-19T20:00:05Z", ["2026-12-19T19:59:50Z"],
+                                   remembered=["2026-12-19T10:00"])
+        self.assertEqual(ob.findings, [])
+        self.assertEqual(state.data["node_starts"]["aws-utah"], ["2026-12-19T19:59"])
+        self.assertEqual(ob.m["k3s"]["aws-utah"]["starts_24h"], 1)
+
+    def test_restart_of_the_same_node_object_is_counted(self):
+        ob, _ = self.run_nodes("2026-12-19T10:00:05Z", ["2026-12-19T20:00:00Z"],
+                               remembered=["2026-12-19T10:00"])
+        self.assertEqual([f.fp for f in ob.findings], ["node-restart/aws-utah"])
+
+
 class Admission(unittest.TestCase):
     RUNS = "/apis/tekton.dev/v1/namespaces/pac-tuna-os/pipelineruns"
     FP = "pac-admission/pac-tuna-os"
