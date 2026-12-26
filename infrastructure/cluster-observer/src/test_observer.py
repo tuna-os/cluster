@@ -270,10 +270,10 @@ class Disk(unittest.TestCase):
         return {f.fp: f for f in ob.findings}
 
     def test_below_threshold_is_quiet(self):
-        self.assertEqual(self.run_disk(69, 69), {})
+        self.assertEqual(self.run_disk(79, 79), {})
 
-    def test_root_and_scratch_fire_at_70(self):
-        fs = self.run_disk(70, 95)
+    def test_root_and_scratch_fire_at_80(self):
+        fs = self.run_disk(80, 95)
         self.assertEqual(set(fs), {"disk/karnataka/root", "disk/karnataka/tuna-ci-scratch"})
         self.assertEqual(o.collector_of("disk/karnataka/root"), "disk")
 
