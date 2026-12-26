@@ -803,11 +803,33 @@ class RunComments(unittest.TestCase):
         self.assertNotIn("someone", body)
         self.assertNotIn("rbytes=1", body)
 
+    def test_every_written_by_line_is_reported_without_adjacent_text(self):
+        head = ("==> written by cargo build: 1200 MB\n"
+                "written by clippy: 3 MB\n"
+                "written by evil: 7 MB @someone\n"
+                "see written by prose: 8 MB\n"
+                "written by @someone: 9 MB\n"
+                "written by ```: 9 MB\n"
+                "written by %s: 9 MB\n" % ("x" * 41))
+        # the tail overlaps the head in a short log and has what a long one cut off
+        tail = "written by clippy: 3 MB\nwritten by test (gtk4): 45 MB\n"
+        self.assertEqual(o.run_log_lines(head, tail)[3:], [
+            "written by cargo build: 1200 MB", "written by clippy: 3 MB", "written by test (gtk4): 45 MB"])
+        [(_, _, _, body)] = self.post(log=head + tail)[0].writes
+        self.assertIn("written by cargo build: 1200 MB\n", body)
+        self.assertNotIn("someone", body)
+
+    def test_written_by_lines_are_bounded(self):
+        lines = o.run_log_lines("".join("written by p%d: 1 MB\n" % i for i in range(500)), "")[3:]
+        self.assertEqual(len(lines), o.WRITTEN_MAX + 1)
+        self.assertEqual(lines[-1], "(more written-by phases not shown)")
+        self.assertEqual(o.run_log_lines("", "")[3:], ["(no written-by line in the log)"])
+
     def test_large_many_line_log_stays_within_memory(self):
         # pull request code writes the log: many short lines must not cost a
         # string (or a match) each; one non-BMP character makes the text wide
         disk = "==> disk I/O at end: rbytes=%d MB wbytes=2 MB\n"
-        log = "\U0001F41D\ntarget slot 1\n" + "xx\n" * 200000 + "".join(disk % i for i in range(20000))
+        log = "\U0001F41D\ntarget slot 1\n" + "xx\n" * 200000 + "".join(disk % i + "written by p%d: 1 MB\n" % i for i in range(20000))
         tracemalloc.start()
         try:
             lines = o.run_log_lines(log, log)
