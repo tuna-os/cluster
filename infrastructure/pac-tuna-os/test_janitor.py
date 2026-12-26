@@ -35,7 +35,7 @@ class Janitor(unittest.TestCase):
         for claim in claims:
             self.assertIn("janitor.tuna-os.org/retain: \"true\"", claim)
 
-    def test_deletes_only_old_pvcs_without_owner_references(self):
+    def run_janitor(self):
         manifest = MANIFEST.read_text()
         match = re.search(
             r"(?m)^              command:\n"
@@ -69,7 +69,21 @@ class Janitor(unittest.TestCase):
                 "#!/bin/sh\n"
                 'printf "%s\\n" "$*" >> "$KUBECTL_LOG"\n'
                 'case "$1 $2" in\n'
-                '  "get pipelineruns") ;;\n'
+                '  "get pipelineruns")\n'
+                '    printf "%s\\n" '
+                '"ok-old 2025-12-29T23:59:59Z True" '
+                '"ok-at-cut 2025-12-30T00:00:00Z True" '
+                '"ok-new 2025-12-30T00:00:01Z True" '
+                '"failed-old 2025-12-24T23:59:59Z False" '
+                '"failed-at-cut 2025-12-25T00:00:00Z False" '
+                '"failed-3d 2025-12-29T00:00:00Z False"\n'
+                # Like kubectl, drop the run without completionTime only when
+                # the jsonpath filters on it.
+                '    case " $* " in\n'
+                "      *'.items[?(@.status.completionTime)]'*) ;;\n"
+                '      *) echo "pending-run  " ;;\n'
+                '    esac\n'
+                "    ;;\n"
                 '  "get persistentvolumeclaims")\n'
                 '    case " $* " in\n'
                 '      *" -l !janitor.tuna-os.org/retain "*)\n'
@@ -110,7 +124,41 @@ class Janitor(unittest.TestCase):
             )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        deletes = [line for line in kubectl_calls if line.startswith("delete ")]
+        return kubectl_calls
+
+    def test_deletes_only_pipelineruns_past_retention(self):
+        kubectl_calls = self.run_janitor()
+
+        deletes = [
+            line
+            for line in kubectl_calls
+            if line.startswith("delete pipelinerun ")
+        ]
+        self.assertEqual(
+            deletes,
+            [
+                f"delete pipelinerun -n pac-tuna-os {name} "
+                "--ignore-not-found --wait=false"
+                for name in ("ok-old", "failed-old")
+            ],
+        )
+        self.assertTrue(
+            any(
+                call.startswith("get pipelineruns -n pac-tuna-os -o jsonpath=")
+                and ".items[?(@.status.completionTime)]" in call
+                for call in kubectl_calls
+            ),
+            kubectl_calls,
+        )
+
+    def test_deletes_only_old_pvcs_without_owner_references(self):
+        kubectl_calls = self.run_janitor()
+
+        deletes = [
+            line
+            for line in kubectl_calls
+            if line.startswith("delete persistentvolumeclaim ")
+        ]
         self.assertEqual(
             deletes,
             [
