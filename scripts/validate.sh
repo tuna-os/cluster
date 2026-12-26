@@ -8,6 +8,7 @@
 #   scripts/validate.sh render     kustomize build every directory, check layer wiring
 #   scripts/validate.sh schemas    kubeconform the rendered output (run render first)
 #   scripts/validate.sh secrets    no plaintext Secret, every *.sops.yaml encrypted, gitleaks
+#   scripts/validate.sh cache-pruner  tests/cache-pruner.sh (needs sh, awk, sed, find, stat, flock)
 #   scripts/validate.sh tests      the Python unit tests (standard library only)
 #
 # SOURCE names the Flux GitRepository of this repository (default flux-system).
@@ -122,6 +123,10 @@ secrets() {
   gitleaks dir . --config .gitleaks.toml --redact --no-banner --exit-code 1 || err "gitleaks found a secret"
 }
 
+cache_pruner() {
+  sh tests/cache-pruner.sh || err "tests/cache-pruner.sh"
+}
+
 tests() {
   for d in infrastructure/cluster-observer/src infrastructure/cluster-observer/host infrastructure/pac-tuna-os infrastructure/arc-runners scripts; do
     echo "unit tests in $d"
@@ -134,11 +139,12 @@ case $stage in
   render) render ;;
   schemas) schemas ;;
   secrets) secrets ;;
+  cache-pruner) cache_pruner ;;
   tests) tests ;;
   all)
     if command -v ruff > /dev/null; then lint; else echo "SKIP: ruff not installed" >&2; fi
-    render; schemas; secrets; tests ;;
-  *) echo "usage: $0 [lint|render|schemas|secrets|tests|all]" >&2; exit 2 ;;
+    render; schemas; secrets; tests; cache_pruner ;;
+  *) echo "usage: $0 [lint|render|schemas|secrets|tests|cache-pruner|all]" >&2; exit 2 ;;
 esac
 [ "$fail" = 0 ] && echo "validate $stage: ok"
 exit "$fail"

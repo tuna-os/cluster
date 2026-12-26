@@ -1,0 +1,247 @@
+#!/bin/sh
+# Runs the cache-pruner script from infrastructure/pac-tuna-os/cache-pruner.yaml
+# on a temporary tree with a fake kubectl. Needs sh, awk, sed, find, stat, flock.
+set -u
+here=$(cd "$(dirname "$0")/.." && pwd)
+yaml=$here/infrastructure/pac-tuna-os/cache-pruner.yaml
+T=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$T"' EXIT
+fail=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+
+# Extract the embedded script and point it at the temp tree.
+awk '/^                  set -eu$/{on=1} /^          volumes:$/{on=0} on' "$yaml" |
+  sed -e 's/^                  //' -e "s#/config#$T/config#g" -e "s#/caches#$T/caches#g" \
+    -e "s#/tmp/files#$T/files#g" -e "s#/tmp/slots#$T/slots#g" \
+    -e "s#/tmp/delete-failures#$T/delete-failures#g" > "$T/prune.sh"
+[ -s "$T/prune.sh" ] || { echo "FAIL could not extract script"; exit 1; }
+sed 's/cap \* 1024 \* 1024/cap * 8/' "$T/prune.sh" > "$T/prune-smallcap.sh"
+prune_script=$T/prune.sh
+
+mkdir -p "$T/bin" "$T/config"
+echo 7 > "$T/config/max-age-days"
+echo "vol 1" > "$T/config/caps"
+REAL_RM=$(command -v rm)
+cat > "$T/bin/kubectl" <<'K'
+#!/bin/sh
+[ -n "${FAKE_FAIL:-}" ] && { echo "error: forbidden" >&2; exit 1; }
+n=$(cat "$FAKE_DIR/calls" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_DIR/calls"
+[ "${FAKE_FAIL_AT:-0}" -ne "$n" ] || { echo "error: forbidden" >&2; exit 1; }
+if [ -n "${FAKE_BUSY_AFTER:-}" ] && [ "$n" -gt "$FAKE_BUSY_AFTER" ]; then printf 'Running late vol\n'; exit 0; fi
+printf '%s' "${FAKE_PODS:-}"
+K
+cat > "$T/bin/rm" <<'R'
+#!/bin/sh
+last=
+for arg do last=$arg; done
+[ "$last" != "${FAKE_RM_FAIL_PATH:-}" ] || exit 1
+exec "$REAL_RM" "$@"
+R
+chmod +x "$T/bin/kubectl"
+chmod +x "$T/bin/rm"
+
+old() { touch -t "$(date -u -d "@$(( $(date +%s) - 2592000 ))" +%Y%m%d%H%M.%S)" "$@"; }
+two_days_old() { touch -t "$(date -u -d "@$(( $(date +%s) - 172800 ))" +%Y%m%d%H%M.%S)" "$@"; }
+# A cargo target directory: cargo writes CACHEDIR.TAG at its top.
+mk_target() { mkdir -p "$1/debug"; echo sig > "$1/CACHEDIR.TAG"; }
+
+setup() {
+  rm -rf "$T/caches" "$T/calls"; r=$T/caches/vol
+  mk_target "$r/ws/target"
+  mkdir -p "$r/mirror/x/target" "$r/.cargo/registry/target" \
+    "$r/toolchains/stable/target/debug" "$r/rustup/target/debug" \
+    "$r/cargo/git/checkouts/foo-abc/1234/crates/target-spec/src" \
+    "$r/cargo/git/checkouts/foo-abc/1234/crates/real/target/debug" \
+    "$r/src/targets" "$r/src/target-spec" "$r/ws/sccache"
+  # Markers under the deny-listed paths: find descends into mirror/,
+  # toolchains/ and rustup/, so removing protected() must fail the test.
+  # .cargo/ and git/checkouts are never descended into; the markers pin that.
+  echo sig > "$r/mirror/x/target/CACHEDIR.TAG"
+  echo sig > "$r/toolchains/stable/target/CACHEDIR.TAG"
+  echo sig > "$r/rustup/target/CACHEDIR.TAG"
+  echo sig > "$r/.cargo/registry/target/CACHEDIR.TAG"
+  echo sig > "$r/cargo/git/checkouts/foo-abc/1234/crates/real/target/CACHEDIR.TAG"
+  # A cachedir that is not a target directory: the *target* name rule keeps it.
+  echo sig > "$r/ws/sccache/CACHEDIR.TAG"
+  for f in ws/target/debug/old ws/target/debug/Cargo.lock ws/target/debug/new mirror/x/target/m .cargo/registry/target/r \
+    toolchains/stable/target/debug/t rustup/target/debug/u \
+    cargo/git/checkouts/foo-abc/1234/crates/target-spec/src/lib.rs \
+    cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c src/targets/a.rs src/target-spec/b.rs ws/sccache/blob; do echo data > "$r/$f"; done
+  old "$r/ws/target/debug/old" "$r/ws/target/debug/Cargo.lock" "$r/mirror/x/target/m" "$r/.cargo/registry/target/r" \
+    "$r/toolchains/stable/target/debug/t" "$r/rustup/target/debug/u" \
+    "$r/cargo/git/checkouts/foo-abc/1234/crates/target-spec/src/lib.rs" \
+    "$r/cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c" "$r/src/targets/a.rs" "$r/src/target-spec/b.rs" "$r/ws/sccache/blob"
+}
+# shellcheck disable=SC2034
+run() { env PATH="$T/bin:$PATH" HOSTNAME=me FAKE_DIR="$T" REAL_RM="$REAL_RM" "$@" sh "$prune_script" >"$T/out" 2>&1; rc=$?; }
+r=$T/caches/vol
+
+if grep -Eq '^[[:space:]]+runAsUser: 0$' "$yaml"; then
+  echo "ok   manifest runs pruner as root"
+else
+  echo "FAIL manifest runs pruner as root"; fail=1
+fi
+if grep -Fq 'capabilities: {drop: [ALL], add: [DAC_OVERRIDE, FOWNER]}' "$yaml"; then
+  echo "ok   manifest keeps minimal capabilities"
+else
+  echo "FAIL manifest keeps minimal capabilities"; fail=1
+fi
+
+setup; run FAKE_PODS=
+check "old target file pruned" '[ ! -e $r/ws/target/debug/old ]'
+check "new file kept" '[ -e $r/ws/target/debug/new ]'
+check "lock file kept" '[ -e $r/ws/target/debug/Cargo.lock ]'
+check "marker under mirror kept" '[ -e $r/mirror/x/target/m ]'
+check "marker under toolchains kept" '[ -e $r/toolchains/stable/target/debug/t ]'
+check "marker under rustup kept" '[ -e $r/rustup/target/debug/u ]'
+check "marker under registry kept" '[ -e $r/.cargo/registry/target/r ]'
+check "target-spec/ in git checkouts kept" '[ -e $r/cargo/git/checkouts/foo-abc/1234/crates/target-spec/src/lib.rs ]'
+check "real target under git checkouts kept" '[ -e $r/cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c ]'
+check "targets/ without CACHEDIR.TAG kept" '[ -e $r/src/targets/a.rs ] && [ -e $r/src/target-spec/b.rs ]'
+check "cachedir without target in path kept" '[ -e $r/ws/sccache/blob ]'
+
+setup; run FAKE_PODS="Running p1 vol
+"
+check "busy pod: skipped" '[ -e $r/ws/target/debug/old ] && grep -q "in use by p1" $T/out'
+
+setup; run FAKE_PODS="Unknown p1 vol
+"
+check "Unknown pod counts as busy" '[ -e $r/ws/target/debug/old ]'
+
+setup; run FAKE_FAIL=1
+check "kubectl failure: nothing deleted, job fails" '[ -e $r/ws/target/debug/old ] && [ $rc -ne 0 ]'
+
+setup; echo "vol 0" > "$T/config/caps"; run FAKE_PODS=
+check "cap prune removes recent target files" '[ ! -e $r/ws/target/debug/new ]'
+echo "vol 1" > "$T/config/caps"
+
+# When eligible files can bring the volume under its cap, the final usage
+# must actually satisfy the configured limit.
+setup
+rm -rf "$r"; mkdir -p "$r/ws/target/debug"
+echo sig > "$r/ws/target/CACHEDIR.TAG"
+dd if=/dev/zero of="$r/ws/target/debug/recent" bs=1024 count=1024 2>/dev/null
+echo "vol 2" > "$T/config/caps"; prune_script=$T/prune-smallcap.sh; run FAKE_PODS=; prune_script=$T/prune.sh
+check "cap prune meets cap when deletable files suffice" \
+  '[ "$rc" -eq 0 ] && [ "$(du -sk "$r" | cut -f1)" -le 16 ] && ! grep -q "remains over cap" "$T/out"'
+
+# The cap pass orders candidates across the whole volume, not slot by slot.
+setup
+rm -rf "$r"; a_file=$r/a/target/debug/recent; b_file=$r/b/target/debug/recent
+mk_target "$r/a/target"; mk_target "$r/b/target"
+dd if=/dev/zero of="$a_file" bs=1024 count=1024 2>/dev/null
+dd if=/dev/zero of="$b_file" bs=1024 count=1024 2>/dev/null
+two_days_old "$b_file"
+used=$(du -sk "$r" | cut -f1)
+echo "vol $(((used - 512) / 8))" > "$T/config/caps"
+prune_script=$T/prune-smallcap.sh; run FAKE_PODS=; prune_script=$T/prune.sh
+echo "vol 1" > "$T/config/caps"
+check "cap prunes the globally oldest file across slots" \
+  '[ "$rc" -eq 0 ] && [ ! -e "$b_file" ] && [ -e "$a_file" ] && ! grep -q "remains over cap" "$T/out"'
+
+# If no discovered target slot can reduce usage, the job reports an unmet cap
+# and fails rather than silently claiming success.
+setup
+rm -rf "$r"; mkdir -p "$r/unmanaged"; echo data > "$r/unmanaged/keep"
+echo "vol 0" > "$T/config/caps"; run FAKE_PODS=
+check "unmet cap without eligible files fails visibly" \
+  '[ "$rc" -ne 0 ] && grep -q "vol: remains over cap" "$T/out"'
+echo "vol 1" > "$T/config/caps"
+
+# A locked slot is an intentional skip: surface why the cap remains unmet,
+# but keep the job successful so it can retry after the CI run.
+setup
+echo > "$r/ws/target.lock"
+echo "vol 0" > "$T/config/caps"
+flock -n "$r/ws/target.lock" -c 'sleep 3' & holder=$!
+sleep 1
+run FAKE_PODS=
+check "locked over-cap slot is reported as successful skip" \
+  '[ "$rc" -eq 0 ] && grep -q "remains over cap.*locked" "$T/out"'
+wait "$holder"
+echo "vol 1" > "$T/config/caps"
+
+# The CI's flock on the slot: held lock skips the slot, a free one is pruned.
+setup; echo > "$r/ws/target.lock"
+# -c is the portable form: old busybox flock requires it, util-linux accepts it.
+flock -n "$r/ws/target.lock" -c 'sleep 3' & holder=$!
+sleep 1
+run FAKE_PODS=
+check "held lock: slot skipped" '[ -e $r/ws/target/debug/old ] && grep -q "locked by a run" $T/out && [ $rc -eq 0 ]'
+wait "$holder"
+run FAKE_PODS=
+check "free lock: slot pruned" '[ ! -e $r/ws/target/debug/old ] && [ -e $r/ws/target.lock ]'
+
+# tuna-desktop's target lives below target/<key>/slotN while the CI lock is
+# target/<key>/slotN.lock, not beside the target directory.
+setup
+rm -rf "$r/ws/target"
+slot=$r/ws/target/cache-key/slot1
+mkdir -p "$slot/workspace/target/debug"
+echo sig > "$slot/workspace/target/CACHEDIR.TAG"
+echo data > "$slot/workspace/target/debug/old"
+old "$slot/workspace/target/debug/old"
+echo > "$r/ws/target/cache-key/slot1.lock"
+flock -n "$r/ws/target/cache-key/slot1.lock" -c 'sleep 3' & holder=$!
+sleep 1
+run FAKE_PODS=
+check "nested CI slot lock: slot skipped" \
+  '[ -e "$slot/workspace/target/debug/old" ] && grep -q "locked by a run" "$T/out" && [ "$rc" -eq 0 ]'
+wait "$holder"
+run FAKE_PODS=
+check "nested CI slot lock: free slot pruned" \
+  '[ ! -e "$slot/workspace/target/debug/old" ] && [ -e "$r/ws/target/cache-key/slot1.lock" ]'
+
+# No lock file: the pod check is repeated; busy before the slot stops the volume.
+setup; run FAKE_PODS= FAKE_BUSY_AFTER=1
+check "turns busy mid-run: stopped, nothing deleted" '[ -e $r/ws/target/debug/old ] && grep -q "stopped" $T/out'
+
+# The pod check every 200 deletions: busy mid-slot stops the volume after
+# about 200 files (the 251st old file may or may not be among them).
+setup
+mkdir -p "$r/ws/target/debug/many"
+i=0; while [ "$i" -lt 250 ]; do echo data > "$r/ws/target/debug/many/f$i"; i=$((i + 1)); done
+old "$r"/ws/target/debug/many/f*
+run FAKE_PODS= FAKE_BUSY_AFTER=2
+check "busy mid-slot: stopped, some deleted, rest kept" \
+  'grep -q "stopped" $T/out && [ $(find $r/ws/target/debug/many -type f | wc -l) -ge 50 ] && [ $(find $r/ws/target/debug/many -type f | wc -l) -le 51 ]'
+
+# A pod-list API failure during the periodic recheck must stop pruning, not be
+# mistaken for an empty busy-pod list.
+setup
+mkdir -p "$r/ws/target/debug/many"
+i=0; while [ "$i" -lt 250 ]; do echo data > "$r/ws/target/debug/many/f$i"; i=$((i + 1)); done
+old "$r"/ws/target/debug/many/f*
+run FAKE_PODS= FAKE_FAIL_AT=3
+check "pod-list failure mid-slot fails closed" \
+  '[ "$rc" -ne 0 ] && [ $(find $r/ws/target/debug/many -type f | wc -l) -ge 50 ]'
+
+# A file touched after the scan is not removed.
+setup; touch "$r/ws/target/debug/old"; run FAKE_PODS=
+check "recently modified file kept" '[ -e $r/ws/target/debug/old ]'
+
+# A failed unlink is reported and fails the job without stopping other prunes.
+setup
+echo data > "$r/ws/target/debug/also-old"
+echo data > "$r/ws/target/debug/another-old"
+old "$r/ws/target/debug/also-old" "$r/ws/target/debug/another-old"
+run FAKE_PODS= FAKE_RM_FAIL_PATH="$r/ws/target/debug/old"
+if [ "$rc" -ne 0 ] && grep -Fq "vol: cannot delete $r/ws/target/debug/old" "$T/out" &&
+  [ ! -e "$r/ws/target/debug/also-old" ] && [ ! -e "$r/ws/target/debug/another-old" ]; then
+  echo "ok   failed delete fails job, logs path, continues pruning"
+else
+  echo "FAIL failed delete fails job, logs path, continues pruning"; fail=1
+fi
+
+# The deny-list as a unit: every pattern must match its path, and the real
+# slot must pass. find never descends under some of these, so only this
+# pins the pattern.
+sed -n '/^protected() {$/,/^}$/p' "$T/prune.sh" > "$T/protected.sh"
+. "$T/protected.sh"
+for p in mirror/x/target toolchains/stable/target rustup/target .cargo/registry/target \
+  cargo-home/x/target cargo/git/checkouts/foo/target cargo/git/db/pack cargo/registry/cache \
+  ws/target.lock .git/objects/target; do
+  if protected "$r/$p/"; then echo "ok   deny-list $p"; else echo "FAIL deny-list $p"; fail=1; fi
+done
+if protected "$r/ws/target/"; then echo "FAIL deny-list blocks the real slot"; fail=1; else echo "ok   real slot allowed"; fi
+
+exit $fail

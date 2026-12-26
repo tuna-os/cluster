@@ -23,7 +23,7 @@ class ValidateTest(unittest.TestCase):
         self.bin.mkdir()
         self.ruff_args = self.tmp / "ruff-args"
         for tool in ("awk", "basename", "dirname", "find", "grep", "mkdir", "rm",
-                     "sed", "sort", "tr"):
+                     "sed", "sh", "sort", "tr"):
             (self.bin / tool).symlink_to(shutil.which(tool))
 
     def stub(self, name, body="exit 0"):
@@ -47,8 +47,10 @@ class ValidateTest(unittest.TestCase):
         """A copy of validate.sh in a repository where every other stage passes."""
         repo = self.tmp / "repo"
         (repo / "scripts").mkdir(parents=True)
+        (repo / "tests").mkdir()
         (repo / "clusters/home").mkdir(parents=True)
         (repo / "clusters/home/kustomization.yaml").write_text("resources: []\n")
+        (repo / "tests/cache-pruner.sh").write_text("#!/bin/sh\nexit 0\n")
         shutil.copy(REPO / "scripts/validate.sh", repo / "scripts/validate.sh")
         for tool in ("kustomize", "kubeconform", "gitleaks", "python3"):
             self.stub(tool)
@@ -97,8 +99,8 @@ class ValidateTest(unittest.TestCase):
 
     def test_required_check_runs_every_stage(self):
         pipeline = (REPO / ".tekton/pull-request.yaml").read_text()
-        stages = re.findall(r"^ +exec sh scripts/validate\.sh (\w+)$", pipeline, re.M)
-        self.assertEqual(stages, ["lint", "render", "schemas", "secrets", "tests"])
+        stages = re.findall(r"^ +exec sh scripts/validate\.sh ([\w-]+)$", pipeline, re.M)
+        self.assertEqual(stages, ["lint", "render", "schemas", "secrets", "tests", "cache-pruner"])
 
 
 if __name__ == "__main__":

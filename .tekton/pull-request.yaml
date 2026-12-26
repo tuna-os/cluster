@@ -1,9 +1,10 @@
 # Pipelines-as-Code: the required check on main, reported as
-# "Pipelines as Code CI / cluster-validate". Runs scripts/validate.sh in five
+# "Pipelines as Code CI / cluster-validate". Runs scripts/validate.sh in six
 # steps: ruff on the Python code (rules in ruff.toml), kustomize build of
 # every directory (and layer wiring), kubeconform against the vendored
 # schemas in schemas/, the secret scan (no plaintext Secret, every
-# *.sops.yaml encrypted, gitleaks), then the Python unit tests. No cluster
+# *.sops.yaml encrypted, gitleaks), the Python unit tests, and the cache-pruner
+# tests. No cluster
 # access: the pod gets no ServiceAccount token. Namespace pac-tuna-os,
 # Repository CR in infrastructure/pac-tuna-os/repo-cluster.yaml
 # (pipelinerun_provenance: default_branch, so a PR runs main's copy of this
@@ -94,3 +95,8 @@ spec:
               script: |
                 #!/bin/sh
                 exec sh scripts/validate.sh tests
+            - name: cache-pruner
+              image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+              script: |
+                #!/bin/sh
+                exec sh scripts/validate.sh cache-pruner
