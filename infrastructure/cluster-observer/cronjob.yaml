@@ -37,7 +37,7 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           containers:
             - name: observer
-              image: localhost/cluster-observer:93566d3fce8b
+              image: localhost/cluster-observer:93ec04fb94f8
               imagePullPolicy: Never
               resources:
                 requests: {cpu: 50m, memory: 96Mi}
