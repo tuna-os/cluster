@@ -934,7 +934,9 @@ class Observer:
     # -- PVC usage ---------------------------------------------------------
     def c_pvc(self):
         c = self.cfg["pvc"]
-        seen = {}
+        disk = self.cfg.get("disk") or {}
+        disk_covers = "disk" in self.cfg["collectors"] and disk.get("used_pct", 101) <= c["used_pct"]
+        seen, root_cap = {}, {}
         for n in self.k.items("/api/v1/nodes"):
             name = n["metadata"]["name"]
             try:
@@ -942,6 +944,7 @@ class Observer:
             except Exception as e:
                 self.notes.append("pvc: kubelet stats on %s unavailable (%s)" % (name, short(e, 120)))
                 continue
+            root_cap[name] = ((d.get("node") or {}).get("fs") or {}).get("capacityBytes")
             for p in d.get("pods", []) or []:
                 for v in p.get("volume", []) or []:
                     ref = v.get("pvcRef")
@@ -957,6 +960,10 @@ class Observer:
             rep.append({"namespace": ns, "name": pvc, "node": node, "used_gib": round(v.get("usedBytes", 0) / 2**30, 1),
                         "capacity_gib": round(v["capacityBytes"] / 2**30, 1), "used_pct": round(pct), "inodes_pct": round(ipct)})
             if pct < c["used_pct"] and ipct < c["used_pct"]:
+                continue
+            # Same size as the node root: the volume is a directory on it (local-path), and these are the
+            # root's bytes, which disk/<node>/root alerts on. The disk collector does not check inodes.
+            if disk_covers and ipct < c["used_pct"] and v["capacityBytes"] == root_cap[node]:
                 continue
             self.add(Finding("pvc/%s/%s" % (ns, pvc), "PVC %s/%s %.0f%% full" % (ns, pvc, max(pct, ipct)),
                              self.cfg["github"]["cluster_repo"],

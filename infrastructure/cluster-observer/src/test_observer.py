@@ -254,6 +254,41 @@ FIXTURE = {
 }
 
 
+class PvcOnNodeRoot(unittest.TestCase):
+    """A local-path volume on the node root filesystem reports that filesystem:
+    disk/<node>/root alerts on it, so no second pvc/ finding."""
+    GIB = 2**30
+
+    def run_pvc(self, used=87, root_cap=100, inodes_used=1, cfg=CFG):
+        fx = dict(FIXTURE)
+        vol = dict(_vol("default-tenant", "zot", used * self.GIB), inodesUsed=inodes_used)
+        fx["/api/v1/nodes/karnataka/proxy/stats/summary"] = {
+            "node": {"fs": {"capacityBytes": root_cap * self.GIB, "usedBytes": used * self.GIB}},
+            "pods": [{"volume": [vol]}]}
+        ob = o.Observer(FakeKube(fx), cfg, FakeState(), NOW)
+        ob.c_pvc()
+        return [f.fp for f in ob.findings], ob.m["pvc"]
+
+    def test_left_to_the_disk_alert_but_still_reported(self):
+        found, rows = self.run_pvc()
+        self.assertEqual(found, [])
+        self.assertEqual(rows[0]["used_pct"], 87)
+
+    def test_volume_on_its_own_filesystem_fires(self):
+        self.assertEqual(self.run_pvc(root_cap=200)[0], ["pvc/default-tenant/zot"])
+
+    def test_full_inodes_fire(self):
+        self.assertEqual(self.run_pvc(inodes_used=90)[0], ["pvc/default-tenant/zot"])
+
+    def test_fires_when_the_disk_alert_would_not(self):
+        off = json.loads(json.dumps(CFG))
+        off["collectors"] = [c for c in off["collectors"] if c != "disk"]
+        later = json.loads(json.dumps(CFG))
+        later["disk"]["used_pct"] = 90
+        for cfg in (off, later):
+            self.assertEqual(self.run_pvc(cfg=cfg)[0], ["pvc/default-tenant/zot"])
+
+
 class Disk(unittest.TestCase):
     GIB = 2**30
 
