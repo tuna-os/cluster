@@ -17,50 +17,8 @@
  },
  "findings": [
   {
-   "fp": "disk/karnataka/root",
-   "issue": "https://github.com/tuna-os/cluster/issues/176",
-   "repo": "tuna-os/cluster",
-   "section": "nodes",
-   "title": "Disk root on karnataka 87% full"
-  },
-  {
-   "fp": "disk/karnataka/tuna-ci-scratch",
-   "issue": "https://github.com/tuna-os/cluster/issues/177",
-   "repo": "tuna-os/cluster",
-   "section": "nodes",
-   "title": "Disk tuna-ci-scratch on karnataka 87% full"
-  },
-  {
-   "fp": "pvc/default-tenant/konflux-zot-data",
-   "issue": "https://github.com/tuna-os/cluster/issues/178",
-   "repo": "tuna-os/cluster",
-   "section": "pvcs",
-   "title": "PVC default-tenant/konflux-zot-data 87% full"
-  },
-  {
-   "fp": "pvc/tuna-ci/tuna-iso-gpu-runner-bzcft-containers-root",
-   "issue": "https://github.com/tuna-os/cluster/issues/179",
-   "repo": "tuna-os/cluster",
-   "section": "pvcs",
-   "title": "PVC tuna-ci/tuna-iso-gpu-runner-bzcft-containers-root 87% full"
-  },
-  {
-   "fp": "pvc/tuna-ci/tuna-iso-gpu-runner-bzcft-containers-runner",
-   "issue": "https://github.com/tuna-os/cluster/issues/180",
-   "repo": "tuna-os/cluster",
-   "section": "pvcs",
-   "title": "PVC tuna-ci/tuna-iso-gpu-runner-bzcft-containers-runner 87% full"
-  },
-  {
-   "fp": "pvc/tuna-ci/tuna-iso-gpu-runner-bzcft-work",
-   "issue": null,
-   "repo": "tuna-os/cluster",
-   "section": "pvcs",
-   "title": "PVC tuna-ci/tuna-iso-gpu-runner-bzcft-work 87% full"
-  },
-  {
    "fp": "node-restart/aws-utah",
-   "issue": null,
+   "issue": "https://github.com/tuna-os/cluster/issues/187",
    "repo": "tuna-os/cluster",
    "section": "k3s-restarts",
    "title": "k3s on aws-utah restarted 2 times in 24h"
@@ -72,7 +30,7 @@
   "ready": 12,
   "suspended": 1
  },
- "generated_at": "2026-12-26T09:07:03Z",
+ "generated_at": "2026-12-26T09:37:01Z",
  "host": {
   "ci_cost": {
    "columns": [
@@ -94,102 +52,102 @@
     "rec",
     "why"
    ],
-   "generated_at": "2026-12-26T08:01:05Z",
+   "generated_at": "2026-12-26T09:01:58Z",
    "rows": [
     {
-     "GH jobs/d": "13018",
-     "GH min/d by kind": "hosted-ubuntu 108648.6, self:tuna-ci-24.04 266.1, self:tuna-iso-gpu 3.9",
+     "GH jobs/d": "13237",
+     "GH min/d by kind": "hosted-ubuntu 109054.1, self:tuna-ci-24.04 267.9, self:tuna-iso-gpu 3.9",
      "GH ok/fail/to": "84/10/0",
-     "GH q p50/p90": "0.2/6.4",
-     "PaC cost/run cm": "228.0",
+     "GH q p50/p90": "0.2/6.5",
+     "PaC cost/run cm": "229.5",
      "PaC exec p50/p90": "17.8/37.6",
      "PaC ok/fail/to/cancel": "34/48/2/17",
      "PaC q p50/p90": "0.7/8.9",
-     "PaC req/used cm/d": "13227.3/555.0",
+     "PaC req/used cm/d": "13229.7/551.6",
      "PaC runs": "394",
-     "Q-contrib min/d": "144194",
+     "Q-contrib min/d": "150592",
      "cache GiB": "200",
      "fork%": "0",
      "rec": "GitHub",
      "repo": "tuna-desktop",
      "req%": "5",
-     "why": "job-min/d PaC 0, GitHub 107691, either 1226"
+     "why": "job-min/d PaC 0, GitHub 108084, either 1241"
     },
     {
-     "GH jobs/d": "5799",
-     "GH min/d by kind": "hosted-ubuntu 58212.1, hosted-ubuntu-arm 1445.7, self:tuna-iso-gpu 655.6",
+     "GH jobs/d": "5834",
+     "GH min/d by kind": "hosted-ubuntu 58474.4, hosted-ubuntu-arm 1435.4, self:tuna-iso-gpu 657.1",
      "GH ok/fail/to": "94/5/0",
-     "GH q p50/p90": "0.2/15.2",
-     "PaC cost/run cm": "66.0",
-     "PaC exec p50/p90": "0.4/12.7",
+     "GH q p50/p90": "0.2/13.9",
+     "PaC cost/run cm": "66.1",
+     "PaC exec p50/p90": "0.4/12.6",
      "PaC ok/fail/to/cancel": "86/7/2/5",
-     "PaC q p50/p90": "0.1/3.7",
-     "PaC req/used cm/d": "10904.8/961.0",
-     "PaC runs": "1122",
-     "Q-contrib min/d": "117435",
+     "PaC q p50/p90": "0.1/3.6",
+     "PaC req/used cm/d": "10903.3/959.3",
+     "PaC runs": "1127",
+     "Q-contrib min/d": "117740",
      "cache GiB": "1020",
      "fork%": "0",
      "rec": "GitHub",
      "repo": "tunaOS",
      "req%": "4",
-     "why": "job-min/d PaC 498, GitHub 54000, either 6635"
+     "why": "job-min/d PaC 506, GitHub 54278, either 6603"
     },
     {
-     "GH jobs/d": "2742",
-     "GH min/d by kind": "hosted-ubuntu 13734.6, hosted-ubuntu-arm 345.8",
+     "GH jobs/d": "2751",
+     "GH min/d by kind": "hosted-ubuntu 13789.6, hosted-ubuntu-arm 345.8",
      "GH ok/fail/to": "79/19/0",
      "GH q p50/p90": "0.1/36.8",
-     "PaC cost/run cm": "54.4",
+     "PaC cost/run cm": "54.7",
      "PaC exec p50/p90": "1.0/9.3",
      "PaC ok/fail/to/cancel": "88/10/0/2",
      "PaC q p50/p90": "0.1/0.5",
-     "PaC req/used cm/d": "10395.1/928.1",
-     "PaC runs": "1297",
-     "Q-contrib min/d": "62643",
+     "PaC req/used cm/d": "10448.8/928.7",
+     "PaC runs": "1306",
+     "Q-contrib min/d": "62890",
      "cache GiB": "100",
      "fork%": "0",
      "rec": "split",
      "repo": "gtk-office-suite",
      "req%": "0",
-     "why": "job-min/d PaC 0, GitHub 7032, either 7047"
+     "why": "job-min/d PaC 0, GitHub 7049, either 7085"
     },
     {
-     "GH jobs/d": "1738",
-     "GH min/d by kind": "hosted-ubuntu 2711.3, hosted-ubuntu-arm 227.1, self:tuna-iso-gpu 0.0",
+     "GH jobs/d": "1720",
+     "GH min/d by kind": "hosted-ubuntu 2708.8, hosted-ubuntu-arm 227.1, self:tuna-iso-gpu 0.0",
      "GH ok/fail/to": "99/1/0",
-     "GH q p50/p90": "1.6/51.7",
+     "GH q p50/p90": "1.5/51.5",
      "PaC cost/run cm": "11.0",
      "PaC exec p50/p90": "4.1/31.7",
      "PaC ok/fail/to/cancel": "61/4/5/30",
      "PaC q p50/p90": "2.0/14.8",
-     "PaC req/used cm/d": "630.9/144.6",
+     "PaC req/used cm/d": "627.0/143.7",
      "PaC runs": "391",
-     "Q-contrib min/d": "38008",
+     "Q-contrib min/d": "35968",
      "cache GiB": "100",
      "fork%": "1",
      "rec": "split",
      "repo": "installer",
      "req%": "31",
-     "why": "job-min/d PaC 239, GitHub 1251, either 1446"
+     "why": "job-min/d PaC 239, GitHub 1251, either 1444"
     },
     {
-     "GH jobs/d": "3186",
-     "GH min/d by kind": "hosted-ubuntu 6331.5, hosted-ubuntu-arm 5067.9, self:runs-on=50964551098/runner=chain-arm64 69.7",
+     "GH jobs/d": "3176",
+     "GH min/d by kind": "hosted-ubuntu 6282.1, hosted-ubuntu-arm 5048.7, self:runs-on=50964551098/runner=chain-arm64 69.7",
      "GH ok/fail/to": "88/9/0",
      "GH q p50/p90": "0.1/2.2",
      "PaC cost/run cm": "2.1",
      "PaC exec p50/p90": "0.7/5.3",
      "PaC ok/fail/to/cancel": "85/13/1/2",
      "PaC q p50/p90": "0.1/0.6",
-     "PaC req/used cm/d": "80.3/129.6",
+     "PaC req/used cm/d": "79.8/128.8",
      "PaC runs": "263",
-     "Q-contrib min/d": "24593",
+     "Q-contrib min/d": "23802",
      "cache GiB": "10",
      "fork%": "0",
      "rec": "split",
      "repo": "tunaos-packages",
      "req%": "3",
-     "why": "job-min/d PaC 6, GitHub 2421, either 9179"
+     "why": "job-min/d PaC 6, GitHub 2418, either 9113"
     },
     {
      "GH jobs/d": "3079",
@@ -211,23 +169,23 @@
      "why": "job-min/d PaC 17, GitHub 12330, either 829"
     },
     {
-     "GH jobs/d": "784",
-     "GH min/d by kind": "hosted-ubuntu 3686.6, hosted-ubuntu-arm 155.1",
+     "GH jobs/d": "782",
+     "GH min/d by kind": "hosted-ubuntu 3659.2, hosted-ubuntu-arm 155.1",
      "GH ok/fail/to": "98/2/0",
-     "GH q p50/p90": "0.5/40.3",
+     "GH q p50/p90": "0.5/33.2",
      "PaC cost/run cm": "-",
      "PaC exec p50/p90": "-/-",
      "PaC ok/fail/to/cancel": "-",
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "10965",
+     "Q-contrib min/d": "10763",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "split",
      "repo": "compass",
      "req%": "0",
-     "why": "job-min/d PaC 0, GitHub 376, either 3465"
+     "why": "job-min/d PaC 0, GitHub 349, either 3465"
     },
     {
      "GH jobs/d": "677",
@@ -238,7 +196,7 @@
      "PaC exec p50/p90": "15.8/35.5",
      "PaC ok/fail/to/cancel": "61/18/0/22",
      "PaC q p50/p90": "3.2/9.2",
-     "PaC req/used cm/d": "95.7/57.2",
+     "PaC req/used cm/d": "95.1/56.8",
      "PaC runs": "51",
      "Q-contrib min/d": "9784",
      "cache GiB": "250",
@@ -250,54 +208,35 @@
     },
     {
      "GH jobs/d": "280",
-     "GH min/d by kind": "hosted-ubuntu 6312.9, hosted-ubuntu-arm 628.0",
+     "GH min/d by kind": "hosted-ubuntu 6312.0, hosted-ubuntu-arm 628.0",
      "GH ok/fail/to": "86/13/0",
-     "GH q p50/p90": "0.5/14.9",
+     "GH q p50/p90": "0.5/14.3",
      "PaC cost/run cm": "-",
      "PaC exec p50/p90": "-/-",
      "PaC ok/fail/to/cancel": "-",
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "9131",
+     "Q-contrib min/d": "9117",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "GitHub",
      "repo": "tromso",
      "req%": "30",
-     "why": "job-min/d PaC 0, GitHub 6929, either 11"
+     "why": "job-min/d PaC 0, GitHub 6928, either 11"
     },
     {
-     "GH jobs/d": "422",
-     "GH min/d by kind": "hosted-ubuntu 1407.0, hosted-ubuntu-arm 266.2",
-     "GH ok/fail/to": "92/7/0",
-     "GH q p50/p90": "0.1/3.0",
-     "PaC cost/run cm": "-",
-     "PaC exec p50/p90": "-/-",
-     "PaC ok/fail/to/cancel": "-",
-     "PaC q p50/p90": "-/-",
-     "PaC req/used cm/d": "-/-",
-     "PaC runs": "-",
-     "Q-contrib min/d": "6877",
-     "cache GiB": "-",
-     "fork%": "0",
-     "rec": "GitHub",
-     "repo": "ohio",
-     "req%": "0",
-     "why": "job-min/d PaC 0, GitHub 1481, either 192"
-    },
-    {
-     "GH jobs/d": "298",
-     "GH min/d by kind": "hosted-ubuntu 1550.7, hosted-ubuntu-arm 128.1, self:runs-on=51039172911/runner=bst-amd64 7.8",
+     "GH jobs/d": "297",
+     "GH min/d by kind": "hosted-ubuntu 1550.5, hosted-ubuntu-arm 128.1, self:runs-on=51039172911/runner=bst-amd64 7.8",
      "GH ok/fail/to": "93/5/0",
-     "GH q p50/p90": "1.1/23.6",
+     "GH q p50/p90": "1.1/23.3",
      "PaC cost/run cm": "-",
      "PaC exec p50/p90": "-/-",
      "PaC ok/fail/to/cancel": "-",
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "5441",
+     "Q-contrib min/d": "5427",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "GitHub",
@@ -306,8 +245,27 @@
      "why": "job-min/d PaC 0, GitHub 1672, either 14; BuildStream base rebuild suspected: WRONG"
     },
     {
+     "GH jobs/d": "416",
+     "GH min/d by kind": "hosted-ubuntu 1378.8, hosted-ubuntu-arm 266.2",
+     "GH ok/fail/to": "91/8/0",
+     "GH q p50/p90": "0.1/2.7",
+     "PaC cost/run cm": "-",
+     "PaC exec p50/p90": "-/-",
+     "PaC ok/fail/to/cancel": "-",
+     "PaC q p50/p90": "-/-",
+     "PaC req/used cm/d": "-/-",
+     "PaC runs": "-",
+     "Q-contrib min/d": "5131",
+     "cache GiB": "-",
+     "fork%": "0",
+     "rec": "GitHub",
+     "repo": "ohio",
+     "req%": "0",
+     "why": "job-min/d PaC 0, GitHub 1454, either 190"
+    },
+    {
      "GH jobs/d": "257",
-     "GH min/d by kind": "hosted-ubuntu 3180.8",
+     "GH min/d by kind": "hosted-ubuntu 3186.4",
      "GH ok/fail/to": "86/1/0",
      "GH q p50/p90": "0.7/10.3",
      "PaC cost/run cm": "-",
@@ -316,17 +274,17 @@
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "4116",
+     "Q-contrib min/d": "4126",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "split",
      "repo": "bootables",
      "req%": "0",
-     "why": "job-min/d PaC 0, GitHub 125, either 3055"
+     "why": "job-min/d PaC 0, GitHub 125, either 3061"
     },
     {
-     "GH jobs/d": "696",
-     "GH min/d by kind": "hosted-ubuntu 1854.4, hosted-macos 20.1, hosted-ubuntu-arm 18.5",
+     "GH jobs/d": "702",
+     "GH min/d by kind": "hosted-ubuntu 1871.2, hosted-macos 20.2, hosted-ubuntu-arm 18.7",
      "GH ok/fail/to": "97/3/0",
      "GH q p50/p90": "0.2/3.8",
      "PaC cost/run cm": "-",
@@ -335,26 +293,45 @@
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "3813",
+     "Q-contrib min/d": "3849",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "GitHub",
      "repo": "[private]",
      "req%": "25",
-     "why": "job-min/d PaC 0, GitHub 1834, either 58"
+     "why": "job-min/d PaC 0, GitHub 1851, either 58"
     },
     {
-     "GH jobs/d": "180",
-     "GH min/d by kind": "hosted-ubuntu 22.4",
-     "GH ok/fail/to": "99/1/0",
-     "GH q p50/p90": "0.4/61.5",
+     "GH jobs/d": "338",
+     "GH min/d by kind": "hosted-ubuntu 125.2, hosted-macos 11.3",
+     "GH ok/fail/to": "97/3/0",
+     "GH q p50/p90": "0.6/31.7",
      "PaC cost/run cm": "-",
      "PaC exec p50/p90": "-/-",
      "PaC ok/fail/to/cancel": "-",
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "3254",
+     "Q-contrib min/d": "3287",
+     "cache GiB": "-",
+     "fork%": "0",
+     "rec": "GitHub",
+     "repo": "docs",
+     "req%": "7",
+     "why": "job-min/d PaC 4, GitHub 74, either 57"
+    },
+    {
+     "GH jobs/d": "179",
+     "GH min/d by kind": "hosted-ubuntu 22.4",
+     "GH ok/fail/to": "99/1/0",
+     "GH q p50/p90": "0.4/61.0",
+     "PaC cost/run cm": "-",
+     "PaC exec p50/p90": "-/-",
+     "PaC ok/fail/to/cancel": "-",
+     "PaC q p50/p90": "-/-",
+     "PaC req/used cm/d": "-/-",
+     "PaC runs": "-",
+     "Q-contrib min/d": "3080",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "split",
@@ -363,65 +340,46 @@
      "why": "job-min/d PaC 0, GitHub 0, either 22"
     },
     {
-     "GH jobs/d": "131",
-     "GH min/d by kind": "hosted-ubuntu 351.0",
+     "GH jobs/d": "130",
+     "GH min/d by kind": "hosted-ubuntu 350.0",
      "GH ok/fail/to": "89/7/0",
-     "GH q p50/p90": "6.2/52.0",
+     "GH q p50/p90": "6.1/47.4",
      "PaC cost/run cm": "-",
      "PaC exec p50/p90": "-/-",
      "PaC ok/fail/to/cancel": "-",
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "2546",
+     "Q-contrib min/d": "2331",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "GitHub",
      "repo": "remora",
-     "req%": "13",
-     "why": "job-min/d PaC 0, GitHub 340, either 10"
+     "req%": "15",
+     "why": "job-min/d PaC 0, GitHub 340, either 9"
     },
     {
-     "GH jobs/d": "308",
-     "GH min/d by kind": "hosted-ubuntu 115.5, hosted-macos 7.0",
-     "GH ok/fail/to": "97/3/0",
-     "GH q p50/p90": "0.5/26.3",
+     "GH jobs/d": "121",
+     "GH min/d by kind": "hosted-ubuntu 822.9",
+     "GH ok/fail/to": "98/2/0",
+     "GH q p50/p90": "0.1/33.1",
      "PaC cost/run cm": "-",
      "PaC exec p50/p90": "-/-",
      "PaC ok/fail/to/cancel": "-",
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "2475",
-     "cache GiB": "-",
-     "fork%": "0",
-     "rec": "GitHub",
-     "repo": "docs",
-     "req%": "7",
-     "why": "job-min/d PaC 3, GitHub 61, either 56"
-    },
-    {
-     "GH jobs/d": "122",
-     "GH min/d by kind": "hosted-ubuntu 836.6",
-     "GH ok/fail/to": "97/3/0",
-     "GH q p50/p90": "0.1/36.1",
-     "PaC cost/run cm": "-",
-     "PaC exec p50/p90": "-/-",
-     "PaC ok/fail/to/cancel": "-",
-     "PaC q p50/p90": "-/-",
-     "PaC req/used cm/d": "-/-",
-     "PaC runs": "-",
-     "Q-contrib min/d": "2148",
+     "Q-contrib min/d": "2037",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "split",
      "repo": "tuna-mail",
      "req%": "0",
-     "why": "job-min/d PaC 0, GitHub 0, either 836"
+     "why": "job-min/d PaC 0, GitHub 0, either 822"
     },
     {
-     "GH jobs/d": "199",
-     "GH min/d by kind": "hosted-ubuntu 128.6, hosted-windows 58.9, hosted-macos 22.1",
+     "GH jobs/d": "198",
+     "GH min/d by kind": "hosted-ubuntu 128.0, hosted-windows 58.5, hosted-macos 22.0",
      "GH ok/fail/to": "97/3/0",
      "GH q p50/p90": "0.3/42.0",
      "PaC cost/run cm": "-",
@@ -430,32 +388,51 @@
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "1550",
+     "Q-contrib min/d": "1542",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "GitHub",
      "repo": "iso-builder",
      "req%": "23",
-     "why": "job-min/d PaC 0, GitHub 191, either 17"
+     "why": "job-min/d PaC 0, GitHub 190, either 17"
     },
     {
-     "GH jobs/d": "85",
-     "GH min/d by kind": "hosted-ubuntu 259.0, hosted-macos 1.1, hosted-ubuntu-arm 1.1",
-     "GH ok/fail/to": "92/8/0",
-     "GH q p50/p90": "2.8/37.6",
+     "GH jobs/d": "244",
+     "GH min/d by kind": "hosted-ubuntu 361.9",
+     "GH ok/fail/to": "95/4/0",
+     "GH q p50/p90": "0.3/6.8",
      "PaC cost/run cm": "-",
      "PaC exec p50/p90": "-/-",
      "PaC ok/fail/to/cancel": "-",
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "1538",
+     "Q-contrib min/d": "1513",
+     "cache GiB": "-",
+     "fork%": "0",
+     "rec": "split",
+     "repo": "tuna-auth",
+     "req%": "13",
+     "why": "job-min/d PaC 2, GitHub 47, either 311"
+    },
+    {
+     "GH jobs/d": "89",
+     "GH min/d by kind": "hosted-ubuntu 292.7, hosted-ubuntu-arm 1.1, hosted-macos 1.0",
+     "GH ok/fail/to": "95/5/0",
+     "GH q p50/p90": "2.3/29.4",
+     "PaC cost/run cm": "-",
+     "PaC exec p50/p90": "-/-",
+     "PaC ok/fail/to/cancel": "-",
+     "PaC q p50/p90": "-/-",
+     "PaC req/used cm/d": "-/-",
+     "PaC runs": "-",
+     "Q-contrib min/d": "1471",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "GitHub",
      "repo": "tacklebox",
      "req%": "29",
-     "why": "job-min/d PaC 0, GitHub 200, either 61"
+     "why": "job-min/d PaC 0, GitHub 234, either 61"
     },
     {
      "GH jobs/d": "126",
@@ -487,7 +464,7 @@
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "1286",
+     "Q-contrib min/d": "1276",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "split",
@@ -496,118 +473,61 @@
      "why": "job-min/d PaC 0, GitHub 84, either 245"
     },
     {
-     "GH jobs/d": "220",
-     "GH min/d by kind": "hosted-ubuntu 145.7, hosted-windows 37.0, hosted-macos 14.1",
-     "GH ok/fail/to": "99/1/0",
-     "GH q p50/p90": "0.4/10.4",
-     "PaC cost/run cm": "-",
-     "PaC exec p50/p90": "-/-",
-     "PaC ok/fail/to/cancel": "-",
-     "PaC q p50/p90": "-/-",
-     "PaC req/used cm/d": "-/-",
-     "PaC runs": "-",
-     "Q-contrib min/d": "1269",
-     "cache GiB": "-",
-     "fork%": "0",
-     "rec": "GitHub",
-     "repo": "bluefin-cli",
-     "req%": "37",
-     "why": "job-min/d PaC 0, GitHub 184, either 12"
-    },
-    {
-     "GH jobs/d": "245",
-     "GH min/d by kind": "hosted-ubuntu 361.7",
-     "GH ok/fail/to": "95/4/0",
-     "GH q p50/p90": "0.3/7.2",
-     "PaC cost/run cm": "-",
-     "PaC exec p50/p90": "-/-",
-     "PaC ok/fail/to/cancel": "-",
-     "PaC q p50/p90": "-/-",
-     "PaC req/used cm/d": "-/-",
-     "PaC runs": "-",
-     "Q-contrib min/d": "1155",
-     "cache GiB": "-",
-     "fork%": "0",
-     "rec": "split",
-     "repo": "tuna-auth",
-     "req%": "13",
-     "why": "job-min/d PaC 2, GitHub 47, either 311"
-    },
-    {
      "GH jobs/d": "175",
-     "GH min/d by kind": "hosted-ubuntu 981.9, larger:ubuntu-cca-77785908-7ef3-498a-9ae0-bbebb95125d3 0.5",
+     "GH min/d by kind": "hosted-ubuntu 982.5, larger:ubuntu-cca-77785908-7ef3-498a-9ae0-bbebb95125d3 0.5",
      "GH ok/fail/to": "94/6/0",
      "GH q p50/p90": "0.2/1.5",
-     "PaC cost/run cm": "158.1",
+     "PaC cost/run cm": "159.3",
      "PaC exec p50/p90": "5.4/26.3",
      "PaC ok/fail/to/cancel": "64/13/2/21",
      "PaC q p50/p90": "0.2/7.5",
-     "PaC req/used cm/d": "2932.6/16.5",
+     "PaC req/used cm/d": "2936.3/16.4",
      "PaC runs": "126",
-     "Q-contrib min/d": "1114",
+     "Q-contrib min/d": "1115",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "PaC",
      "repo": "hive-lite",
      "req%": "51",
-     "why": "job-min/d PaC 739, GitHub 0, either 243"
+     "why": "job-min/d PaC 738, GitHub 0, either 245"
     },
     {
-     "GH jobs/d": "62",
-     "GH min/d by kind": "hosted-ubuntu 52.6",
-     "GH ok/fail/to": "92/8/0",
-     "GH q p50/p90": "2.2/45.9",
+     "GH jobs/d": "198",
+     "GH min/d by kind": "hosted-ubuntu 129.6, hosted-windows 34.0, hosted-macos 12.5",
+     "GH ok/fail/to": "98/2/0",
+     "GH q p50/p90": "0.3/10.0",
      "PaC cost/run cm": "-",
      "PaC exec p50/p90": "-/-",
      "PaC ok/fail/to/cancel": "-",
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "1034",
+     "Q-contrib min/d": "984",
+     "cache GiB": "-",
+     "fork%": "0",
+     "rec": "GitHub",
+     "repo": "bluefin-cli",
+     "req%": "37",
+     "why": "job-min/d PaC 0, GitHub 163, either 12"
+    },
+    {
+     "GH jobs/d": "61",
+     "GH min/d by kind": "hosted-ubuntu 52.0",
+     "GH ok/fail/to": "90/10/0",
+     "GH q p50/p90": "1.6/43.5",
+     "PaC cost/run cm": "-",
+     "PaC exec p50/p90": "-/-",
+     "PaC ok/fail/to/cancel": "-",
+     "PaC q p50/p90": "-/-",
+     "PaC req/used cm/d": "-/-",
+     "PaC runs": "-",
+     "Q-contrib min/d": "941",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "GitHub",
      "repo": "homebrew-tap",
      "req%": "0",
-     "why": "job-min/d PaC 0, GitHub 49, either 3"
-    },
-    {
-     "GH jobs/d": "62",
-     "GH min/d by kind": "hosted-ubuntu 342.1",
-     "GH ok/fail/to": "95/2/0",
-     "GH q p50/p90": "0.1/29.6",
-     "PaC cost/run cm": "-",
-     "PaC exec p50/p90": "-/-",
-     "PaC ok/fail/to/cancel": "-",
-     "PaC q p50/p90": "-/-",
-     "PaC req/used cm/d": "-/-",
-     "PaC runs": "-",
-     "Q-contrib min/d": "1023",
-     "cache GiB": "-",
-     "fork%": "0",
-     "rec": "GitHub",
-     "repo": "bst-image-template",
-     "req%": "0",
-     "why": "job-min/d PaC 0, GitHub 341, either 0"
-    },
-    {
-     "GH jobs/d": "53",
-     "GH min/d by kind": "hosted-ubuntu 49.4",
-     "GH ok/fail/to": "86/14/0",
-     "GH q p50/p90": "3.1/61.4",
-     "PaC cost/run cm": "-",
-     "PaC exec p50/p90": "-/-",
-     "PaC ok/fail/to/cancel": "-",
-     "PaC q p50/p90": "-/-",
-     "PaC req/used cm/d": "-/-",
-     "PaC runs": "-",
-     "Q-contrib min/d": "892",
-     "cache GiB": "-",
-     "fork%": "0",
-     "rec": "GitHub",
-     "repo": "bst-ci",
-     "req%": "24",
-     "why": "job-min/d PaC 0, GitHub 45, either 3"
+     "why": "job-min/d PaC 0, GitHub 48, either 3"
     },
     {
      "GH jobs/d": "33",
@@ -629,23 +549,23 @@
      "why": "job-min/d PaC 0, GitHub 0, either 75"
     },
     {
-     "GH jobs/d": "56",
-     "GH min/d by kind": "hosted-ubuntu 255.8",
+     "GH jobs/d": "59",
+     "GH min/d by kind": "hosted-ubuntu 267.1",
      "GH ok/fail/to": "94/5/0",
-     "GH q p50/p90": "6.2/18.0",
+     "GH q p50/p90": "5.7/17.7",
      "PaC cost/run cm": "-",
      "PaC exec p50/p90": "-/-",
      "PaC ok/fail/to/cancel": "-",
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "672",
+     "Q-contrib min/d": "701",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "GitHub",
      "repo": "athens",
      "req%": "0",
-     "why": "job-min/d PaC 0, GitHub 255, either 0"
+     "why": "job-min/d PaC 0, GitHub 267, either 0"
     },
     {
      "GH jobs/d": "73",
@@ -667,23 +587,61 @@
      "why": "job-min/d PaC 0, GitHub 372, either 5"
     },
     {
-     "GH jobs/d": "62",
-     "GH min/d by kind": "hosted-ubuntu 155.6",
-     "GH ok/fail/to": "99/1/0",
-     "GH q p50/p90": "0.1/11.3",
+     "GH jobs/d": "51",
+     "GH min/d by kind": "hosted-ubuntu 45.8",
+     "GH ok/fail/to": "87/13/0",
+     "GH q p50/p90": "1.7/30.4",
      "PaC cost/run cm": "-",
      "PaC exec p50/p90": "-/-",
      "PaC ok/fail/to/cancel": "-",
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "650",
+     "Q-contrib min/d": "647",
+     "cache GiB": "-",
+     "fork%": "0",
+     "rec": "GitHub",
+     "repo": "bst-ci",
+     "req%": "25",
+     "why": "job-min/d PaC 0, GitHub 41, either 4"
+    },
+    {
+     "GH jobs/d": "59",
+     "GH min/d by kind": "hosted-ubuntu 343.4",
+     "GH ok/fail/to": "96/1/0",
+     "GH q p50/p90": "0.1/8.6",
+     "PaC cost/run cm": "-",
+     "PaC exec p50/p90": "-/-",
+     "PaC ok/fail/to/cancel": "-",
+     "PaC q p50/p90": "-/-",
+     "PaC req/used cm/d": "-/-",
+     "PaC runs": "-",
+     "Q-contrib min/d": "575",
+     "cache GiB": "-",
+     "fork%": "0",
+     "rec": "GitHub",
+     "repo": "bst-image-template",
+     "req%": "0",
+     "why": "job-min/d PaC 0, GitHub 342, either 0"
+    },
+    {
+     "GH jobs/d": "61",
+     "GH min/d by kind": "hosted-ubuntu 177.1",
+     "GH ok/fail/to": "97/3/0",
+     "GH q p50/p90": "0.1/4.6",
+     "PaC cost/run cm": "-",
+     "PaC exec p50/p90": "-/-",
+     "PaC ok/fail/to/cancel": "-",
+     "PaC q p50/p90": "-/-",
+     "PaC req/used cm/d": "-/-",
+     "PaC runs": "-",
+     "Q-contrib min/d": "435",
      "cache GiB": "-",
      "fork%": "8",
      "rec": "GitHub",
      "repo": "tuta-unofficial-sdk",
      "req%": "0",
-     "why": "job-min/d PaC 0, GitHub 152, either 3"
+     "why": "job-min/d PaC 0, GitHub 173, either 3"
     },
     {
      "GH jobs/d": "25",
@@ -705,46 +663,27 @@
      "why": "job-min/d PaC 0, GitHub 381, either 25"
     },
     {
-     "GH jobs/d": "43",
-     "GH min/d by kind": "hosted-ubuntu 35.3, hosted-ubuntu-arm 13.1",
-     "GH ok/fail/to": "100/0/0",
-     "GH q p50/p90": "0.3/5.6",
-     "PaC cost/run cm": "-",
-     "PaC exec p50/p90": "-/-",
-     "PaC ok/fail/to/cancel": "-",
-     "PaC q p50/p90": "-/-",
-     "PaC req/used cm/d": "-/-",
-     "PaC runs": "-",
-     "Q-contrib min/d": "421",
-     "cache GiB": "-",
-     "fork%": "0",
-     "rec": "split",
-     "repo": "proton-unofficial-sdk",
-     "req%": "0",
-     "why": "job-min/d PaC 0, GitHub 0, either 48"
-    },
-    {
-     "GH jobs/d": "42",
-     "GH min/d by kind": "hosted-ubuntu 23.9",
+     "GH jobs/d": "38",
+     "GH min/d by kind": "hosted-ubuntu 21.9",
      "GH ok/fail/to": "98/2/0",
-     "GH q p50/p90": "0.1/24.4",
+     "GH q p50/p90": "0.1/9.7",
      "PaC cost/run cm": "-",
      "PaC exec p50/p90": "-/-",
      "PaC ok/fail/to/cancel": "-",
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "379",
+     "Q-contrib min/d": "214",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "split",
      "repo": "ccleft",
      "req%": "0",
-     "why": "job-min/d PaC 0, GitHub 0, either 23"
+     "why": "job-min/d PaC 0, GitHub 0, either 21"
     },
     {
-     "GH jobs/d": "127",
-     "GH min/d by kind": "hosted-ubuntu 91.4",
+     "GH jobs/d": "128",
+     "GH min/d by kind": "hosted-ubuntu 92.1",
      "GH ok/fail/to": "88/11/0",
      "GH q p50/p90": "0.1/1.0",
      "PaC cost/run cm": "-",
@@ -753,7 +692,7 @@
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "206",
+     "Q-contrib min/d": "208",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "GitHub",
@@ -800,42 +739,42 @@
      "why": "job-min/d PaC 0, GitHub 59, either 13"
     },
     {
-     "GH jobs/d": "9",
-     "GH min/d by kind": "hosted-ubuntu 101.4",
-     "GH ok/fail/to": "68/27/0",
-     "GH q p50/p90": "0.2/1.0",
+     "GH jobs/d": "12",
+     "GH min/d by kind": "hosted-ubuntu 121.7",
+     "GH ok/fail/to": "69/27/0",
+     "GH q p50/p90": "0.1/0.7",
      "PaC cost/run cm": "-",
      "PaC exec p50/p90": "-/-",
      "PaC ok/fail/to/cancel": "-",
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "105",
+     "Q-contrib min/d": "126",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "GitHub",
      "repo": "bootc-vdi",
      "req%": "0",
-     "why": "job-min/d PaC 0, GitHub 93, either 7"
+     "why": "job-min/d PaC 0, GitHub 106, either 15"
     },
     {
-     "GH jobs/d": "11",
-     "GH min/d by kind": "hosted-ubuntu 1.6",
-     "GH ok/fail/to": "96/4/0",
-     "GH q p50/p90": "0.3/12.1",
+     "GH jobs/d": "42",
+     "GH min/d by kind": "hosted-ubuntu 35.4, hosted-ubuntu-arm 13.0",
+     "GH ok/fail/to": "100/0/0",
+     "GH q p50/p90": "0.1/1.6",
      "PaC cost/run cm": "-",
      "PaC exec p50/p90": "-/-",
      "PaC ok/fail/to/cancel": "-",
      "PaC q p50/p90": "-/-",
      "PaC req/used cm/d": "-/-",
      "PaC runs": "-",
-     "Q-contrib min/d": "79",
+     "Q-contrib min/d": "116",
      "cache GiB": "-",
      "fork%": "0",
      "rec": "split",
-     "repo": "branding",
-     "req%": "16",
-     "why": "job-min/d PaC 0, GitHub 0, either 1"
+     "repo": "proton-unofficial-sdk",
+     "req%": "0",
+     "why": "job-min/d PaC 0, GitHub 0, either 48"
     },
     {
      "GH jobs/d": "12",
@@ -855,11 +794,30 @@
      "repo": "scoop-bucket",
      "req%": "0",
      "why": "job-min/d PaC 0, GitHub 0, either 2"
+    },
+    {
+     "GH jobs/d": "26",
+     "GH min/d by kind": "hosted-ubuntu 39.8, hosted-ubuntu-arm 4.0",
+     "GH ok/fail/to": "98/2/0",
+     "GH q p50/p90": "0.1/2.8",
+     "PaC cost/run cm": "-",
+     "PaC exec p50/p90": "-/-",
+     "PaC ok/fail/to/cancel": "-",
+     "PaC q p50/p90": "-/-",
+     "PaC req/used cm/d": "-/-",
+     "PaC runs": "-",
+     "Q-contrib min/d": "68",
+     "cache GiB": "-",
+     "fork%": "6",
+     "rec": "GitHub",
+     "repo": "gnome-extensions-store",
+     "req%": "0",
+     "why": "job-min/d PaC 0, GitHub 28, either 15"
     }
    ],
    "rows_total": 46
   },
-  "generated_at": "2026-12-26T09:02:00Z",
+  "generated_at": "2026-12-26T09:32:00Z",
   "headroom": {
    "disk_containerd_gib": 98.2,
    "disk_du_measured_at": "2026-12-26T08:06:20Z",
@@ -869,15 +827,15 @@
    "disk_local_path_gib": 1.9,
    "disk_other_gib": 567.0,
    "disk_used_gib": 716.0,
-   "measured_at": "2026-12-26T08:58:16Z",
-   "mem_available_gib": 58.9,
-   "node_aws-utah": "cpu 73%, mem 15%",
-   "node_bihar": "cpu 52%, mem 17%",
-   "node_karnataka": "cpu 18%, mem 59%",
-   "psi_io_some_avg10": "6.39",
+   "measured_at": "2026-12-26T09:28:18Z",
+   "mem_available_gib": 61.3,
+   "node_aws-utah": "cpu 54%, mem 4%",
+   "node_bihar": "cpu 30%, mem 12%",
+   "node_karnataka": "cpu 29%, mem 43%",
+   "psi_io_some_avg10": "3.78",
    "psi_mem_some_avg10": "0.00",
    "swap_total_mib": "8191",
-   "swap_used_mib": "8190",
+   "swap_used_mib": "8191",
    "tmp_used_pct": "54",
    "var_free_gib": "185",
    "warnings": [
@@ -906,61 +864,57 @@
  "nodes": {
   "aws-utah": {
    "cpu_alloc_cores": 15.0,
-   "cpu_requested_cores": 5.3,
-   "cpu_requested_pct": 35,
-   "cpu_requests_by_namespace": {
-    "default-tenant": 5.3,
-    "konflux-scratch": 0.0
-   },
-   "cpu_used_mean_pct": 56,
-   "cpu_used_pct": 56,
+   "cpu_requested_cores": 0.0,
+   "cpu_requested_pct": 0,
+   "cpu_requests_by_namespace": {},
+   "cpu_used_mean_pct": 28,
+   "cpu_used_pct": 0,
    "cpu_used_window_min": 90,
    "mem_alloc_gib": 119.1,
-   "mem_requested_gib": 11.5,
-   "mem_requested_pct": 10,
-   "mem_used_gib": 8.2,
-   "mem_used_pct": 7
+   "mem_requested_gib": 0.0,
+   "mem_requested_pct": 0,
+   "mem_used_gib": 4.3,
+   "mem_used_pct": 4
   },
   "bihar": {
    "cpu_alloc_cores": 24.0,
-   "cpu_requested_cores": 3.6,
-   "cpu_requested_pct": 15,
+   "cpu_requested_cores": 2.7,
+   "cpu_requested_pct": 11,
    "cpu_requests_by_namespace": {
     "(other namespaces)": 0.0,
     "build-cache": 0.1,
-    "default-tenant": 0.9,
     "hive-lite": 2.2,
     "registry-cache": 0.3
    },
-   "cpu_used_mean_pct": 26,
-   "cpu_used_pct": 51,
+   "cpu_used_mean_pct": 25,
+   "cpu_used_pct": 21,
    "cpu_used_window_min": 90,
    "mem_alloc_gib": 62.6,
-   "mem_requested_gib": 9.3,
-   "mem_requested_pct": 15,
-   "mem_used_gib": 13.8,
-   "mem_used_pct": 22
+   "mem_requested_gib": 7.3,
+   "mem_requested_pct": 12,
+   "mem_used_gib": 4.9,
+   "mem_used_pct": 8
   },
   "karnataka": {
    "cpu_alloc_cores": 28.0,
-   "cpu_requested_cores": 12.1,
-   "cpu_requested_pct": 43,
+   "cpu_requested_cores": 7.3,
+   "cpu_requested_pct": 26,
    "cpu_requests_by_namespace": {
     "(other namespaces)": 5.6,
     "arc-systems": 0.2,
-    "default-tenant": 1.2,
+    "default-tenant": 0.3,
     "flux-system": 0.4,
-    "tekton-pipelines": 0.2,
-    "tuna-ci": 4.0
+    "konflux-operator": 0.1,
+    "tekton-pipelines": 0.2
    },
-   "cpu_used_mean_pct": 27,
-   "cpu_used_pct": 20,
+   "cpu_used_mean_pct": 31,
+   "cpu_used_pct": 43,
    "cpu_used_window_min": 90,
    "mem_alloc_gib": 111.0,
-   "mem_requested_gib": 48.4,
-   "mem_requested_pct": 44,
-   "mem_used_gib": 51.9,
-   "mem_used_pct": 47
+   "mem_requested_gib": 30.6,
+   "mem_requested_pct": 28,
+   "mem_used_gib": 50.3,
+   "mem_used_pct": 45
   }
  },
  "notes": [],
@@ -970,13 +924,13 @@
     "tuna-os/cluster": {
      "last_1h": {
       "max": 0.0,
-      "n": 0,
+      "n": 5,
       "p50": 0.0,
       "p90": 0.0
      },
      "last_24h": {
       "max": 0.8,
-      "n": 44,
+      "n": 47,
       "p50": 0.0,
       "p90": 0.0
      },
@@ -992,7 +946,7 @@
      },
      "last_24h": {
       "max": 0.6,
-      "n": 228,
+      "n": 227,
       "p50": 0.0,
       "p90": 0.0
      },
@@ -1018,13 +972,13 @@
     "tuna-os/tunaOS": {
      "last_1h": {
       "max": 0.1,
-      "n": 6,
+      "n": 8,
       "p50": 0.0,
       "p90": 0.0
      },
      "last_24h": {
       "max": 0.1,
-      "n": 140,
+      "n": 145,
       "p50": 0.0,
       "p90": 0.0
      },
@@ -1034,7 +988,7 @@
     "tuna-os/tunaos-packages": {
      "last_1h": {
       "max": 0.0,
-      "n": 0,
+      "n": 2,
       "p50": 0.0,
       "p90": 0.0
      },
@@ -1048,7 +1002,7 @@
      "pending_now": 0
     }
    },
-   "history_from_at": "2026-12-25T09:08:00Z"
+   "history_from_at": "2026-12-25T09:48:00Z"
   }
  },
  "pac_queue": {
@@ -1056,7 +1010,7 @@
    "by_repo_24h": {
     "tuna-os/cluster": {
      "max": 1.2,
-     "n": 44,
+     "n": 47,
      "p50": 0.1,
      "p90": 0.1
     },
@@ -1074,7 +1028,7 @@
     },
     "tuna-os/tunaOS": {
      "max": 1.4,
-     "n": 140,
+     "n": 145,
      "p50": 0.1,
      "p90": 0.1
     },
@@ -1085,16 +1039,16 @@
      "p90": 0.1
     }
    },
-   "history_from_at": "2026-12-25T09:08:00Z",
+   "history_from_at": "2026-12-25T09:48:00Z",
    "last_1h": {
-    "max": 0.1,
-    "n": 17,
+    "max": 0.2,
+    "n": 27,
     "p50": 0.1,
     "p90": 0.1
    },
    "last_24h": {
     "max": 3.8,
-    "n": 571,
+    "n": 579,
     "p50": 0.1,
     "p90": 0.1
    },
@@ -1106,9 +1060,9 @@
    "cancelled": 2,
    "failed": 0,
    "failed_pct": 0,
-   "ok": 42,
+   "ok": 45,
    "ok_pct": 100,
-   "runs": 44,
+   "runs": 47,
    "timeout": 0,
    "timeout_pct": 0
   },
@@ -1116,9 +1070,9 @@
    "cancelled": 0,
    "failed": 10,
    "failed_pct": 4,
-   "ok": 219,
+   "ok": 217,
    "ok_pct": 96,
-   "runs": 229,
+   "runs": 227,
    "timeout": 0,
    "timeout_pct": 0
   },
@@ -1136,9 +1090,9 @@
    "cancelled": 0,
    "failed": 0,
    "failed_pct": 0,
-   "ok": 139,
+   "ok": 144,
    "ok_pct": 100,
-   "runs": 139,
+   "runs": 144,
    "timeout": 0,
    "timeout_pct": 0
   },
@@ -1153,55 +1107,17 @@
    "timeout_pct": 0
   }
  },
- "pending": {
-  "default-tenant": {
-   "pvc-missing": {
-    "oldest_min": 0,
-    "pods": 2
-   },
-   "scheduled, starting": {
-    "oldest_min": 5,
-    "pods": 6
-   }
-  }
- },
+ "pending": {},
  "pods": [],
  "pvc": [
   {
    "capacity_gib": 915.8,
-   "inodes_pct": 20,
+   "inodes_pct": 18,
    "name": "konflux-zot-data",
    "namespace": "default-tenant",
    "node": "karnataka",
-   "used_gib": 796.1,
-   "used_pct": 87
-  },
-  {
-   "capacity_gib": 915.8,
-   "inodes_pct": 20,
-   "name": "tuna-iso-gpu-runner-bzcft-containers-root",
-   "namespace": "tuna-ci",
-   "node": "karnataka",
-   "used_gib": 795.6,
-   "used_pct": 87
-  },
-  {
-   "capacity_gib": 915.8,
-   "inodes_pct": 20,
-   "name": "tuna-iso-gpu-runner-bzcft-containers-runner",
-   "namespace": "tuna-ci",
-   "node": "karnataka",
-   "used_gib": 795.6,
-   "used_pct": 87
-  },
-  {
-   "capacity_gib": 915.8,
-   "inodes_pct": 20,
-   "name": "tuna-iso-gpu-runner-bzcft-work",
-   "namespace": "tuna-ci",
-   "node": "karnataka",
-   "used_gib": 795.6,
-   "used_pct": 87
+   "used_gib": 711.7,
+   "used_pct": 78
   },
   {
    "capacity_gib": 1903.7,
@@ -1209,7 +1125,7 @@
    "name": "sccache",
    "namespace": "build-cache",
    "node": "bihar",
-   "used_gib": 830.3,
+   "used_gib": 831.3,
    "used_pct": 44
   },
   {
@@ -1218,7 +1134,7 @@
    "name": "zot-build-cache",
    "namespace": "registry-cache",
    "node": "bihar",
-   "used_gib": 830.6,
+   "used_gib": 830.9,
    "used_pct": 44
   },
   {
@@ -1227,7 +1143,7 @@
    "name": "zot-data",
    "namespace": "registry-cache",
    "node": "bihar",
-   "used_gib": 830.6,
+   "used_gib": 830.8,
    "used_pct": 44
   },
   {
@@ -1236,7 +1152,7 @@
    "name": "hive-lite-cache-bihar",
    "namespace": "hive-lite",
    "node": "bihar",
-   "used_gib": 419.5,
+   "used_gib": 427.2,
    "used_pct": 23
   },
   {
@@ -1245,7 +1161,7 @@
    "name": "reef-data-bihar",
    "namespace": "hive-lite",
    "node": "bihar",
-   "used_gib": 419.5,
+   "used_gib": 427.2,
    "used_pct": 23
   }
  ],
@@ -1344,38 +1260,38 @@
    "resources": {
     "limits.cpu": {
      "hard": "56",
-     "pct": 14,
-     "used": "8"
+     "pct": 0,
+     "used": "0"
     },
     "limits.ephemeral-storage": {
      "hard": "630Gi",
-     "pct": 10,
-     "used": "60Gi"
+     "pct": 0,
+     "used": "0"
     },
     "limits.memory": {
      "hard": "340Gi",
-     "pct": 8,
-     "used": "28Gi"
+     "pct": 0,
+     "used": "0"
     },
     "pods": {
      "hard": "14",
-     "pct": 7,
-     "used": "1"
+     "pct": 0,
+     "used": "0"
     },
     "requests.cpu": {
      "hard": "28",
-     "pct": 14,
-     "used": "4"
+     "pct": 0,
+     "used": "0"
     },
     "requests.ephemeral-storage": {
      "hard": "280Gi",
-     "pct": 7,
-     "used": "20Gi"
+     "pct": 0,
+     "used": "0"
     },
     "requests.memory": {
      "hard": "82Gi",
-     "pct": 20,
-     "used": "16Gi"
+     "pct": 0,
+     "used": "0"
     }
    }
   }
