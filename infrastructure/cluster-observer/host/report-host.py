@@ -12,7 +12,8 @@ host.json), which the observer CronJob mounts read-only.
     report-host.py --print    print host.json only
 
 Only numbers and the tuna-os ci-cost table leave the host: no paths beyond
-these three files and the fixed directory labels below, no environment, nothing
+these three files and the fixed directory labels below (other entries of the
+scratch disk are numbered by size, never named), no environment, nothing
 else from the logs.
 """
 import argparse
@@ -26,6 +27,8 @@ import sys
 STATE = os.path.expanduser("~/.local/state/hive-lite")
 NAME, NS = "cluster-observer-host", "cluster-observer"
 MAX_ROWS = 40
+# Unlisted entries of the scratch disk that get a size-only row.
+MAX_OTHER = 5
 DU_FILE = "/run/cluster-observer-du.txt"
 SCRATCH = "/var/lib/tuna-ci-scratch"
 # Directory -> report label. Fixed: the report is public, so no other name on
@@ -62,14 +65,15 @@ def headroom(path):
 
 def du(path):
     """cluster-observer-du.service's output (du -sB1 lines, then df's used and
-    target) -> GiB per known directory; "other" is the rest of the disk."""
+    target) -> GiB per known directory; "other" is the rest of the disk. Its
+    largest top-level entries are numbered by size: their names stay on the host."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             text = f.read()
             mtime = os.fstat(f.fileno()).st_mtime
     except OSError:
         return None
-    sizes = {p: int(n) for n, p in re.findall(r"^ *(\d{1,18})[ \t]+(/\S+)$", text, re.M)}
+    sizes = {p: int(n) for n, p in re.findall(r"^ *(\d{1,18})[ \t]+(/.+)$", text, re.M)}
     dirs = {label: sizes[p] for p, label in DU_DIRS.items() if p in sizes}
     if not dirs:
         return None
@@ -79,6 +83,9 @@ def du(path):
         out["disk_used_gib"] = gib(sizes[SCRATCH])
         out["disk_other_gib"] = gib(max(0, sizes[SCRATCH] - sum(dirs.values())))
     out.update(("disk_%s_gib" % label, gib(n)) for label, n in dirs.items())
+    other = sorted((n for p, n in sizes.items()
+                    if os.path.dirname(p) == SCRATCH and p not in DU_DIRS and n >= 2**30), reverse=True)
+    out.update(("disk_other_%d_gib" % i, gib(n)) for i, n in enumerate(other[:MAX_OTHER], 1))
     return out
 
 

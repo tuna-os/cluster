@@ -95,12 +95,26 @@ class Du(StateDir):
         self.assertRegex(out.pop("disk_du_measured_at"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         # A path that is not in the list is never named: it counts as "other".
         self.assertEqual(out, {"disk_used_gib": 50.0, "disk_local_path_gib": 10.0,
-                               "disk_containerd_gib": 20.0, "disk_other_gib": 20.0})
+                               "disk_containerd_gib": 20.0, "disk_other_gib": 20.0,
+                               "disk_other_1_gib": 5.0})
 
     def test_the_runner_pool_has_its_own_row_and_is_not_other(self):
         out = self.parse("16106127360\t/var/lib/tuna-ci-scratch/pool\n" + self.TEXT)
         self.assertEqual(out["disk_pool_gib"], 15.0)
         self.assertEqual(out["disk_other_gib"], 5.0)
+
+    def test_largest_unlisted_entries_get_anonymous_rows(self):
+        entries = "".join("%d\t/var/lib/tuna-ci-scratch/%s\n" % (n * 2**30, name) for n, name in
+                          [(2, "a"), (9, "b c"), (4, ".d"), (6, "e"), (3, "f"), (5, "g")])
+        # Under a gibibyte is noise; deeper paths are not entries of the disk.
+        entries += ("1024\t/var/lib/tuna-ci-scratch/tiny\n"
+                    "107374182400\t/var/lib/tuna-ci-scratch/a/deeper\n")
+        out = self.parse(entries + self.TEXT)
+        rows = {k: v for k, v in out.items() if k.startswith("disk_other_")}
+        # self.TEXT's someones-project (5 GiB) is unlisted too.
+        self.assertEqual(rows, {"disk_other_gib": 20.0, "disk_other_1_gib": 9.0, "disk_other_2_gib": 6.0,
+                                "disk_other_3_gib": 5.0, "disk_other_4_gib": 5.0, "disk_other_5_gib": 4.0})
+        self.assertNotIn("someones-project", json.dumps(out))
 
     def test_no_total_means_no_remainder(self):
         out = self.parse(self.TEXT.split("        Used")[0])
@@ -141,6 +155,31 @@ class DuUnit(StateDir):
         # One blob each, plus a few directory entries.
         self.assertEqual(sizes["/var/lib/kubelet"] // mib, 1)
         self.assertEqual(sizes["/var/lib/tuna-ci-scratch/local-path"] // mib, 1)
+
+    def test_unlisted_entries_are_measured_without_counting_twice(self):
+        command = re.search(r"^ExecStart=/bin/sh -c '(.*)'$", self.UNIT, re.M)[1]
+        root = str(self.state)
+        command = command.replace("/var/lib", root + "/var/lib").replace("/run/", root + "/")
+        scratch = "var/lib/tuna-ci-scratch/"
+        # "images" holds containerd's tree, as a bind mount's source does; a
+        # symlink stands in for the mount here, followed by the trailing "/.".
+        for name in ["local-path", "unlisted", ".hidden", "images/containerd"]:
+            self.write_blob(scratch + name + "/blob")
+        self.write_blob(scratch + "images/own/blob")
+        containerd = self.state / "var/lib/rancher/k3s/agent/containerd"
+        containerd.parent.mkdir(parents=True)
+        containerd.symlink_to(self.state / scratch / "images/containerd")
+        command = command.replace(str(containerd) + " ", str(containerd) + "/. ")
+        subprocess.run(["/bin/sh", "-c", command], check=False, capture_output=True)
+        out = (self.state / "cluster-observer-du.txt").read_text()
+        sizes = {p[len(root) + 1:]: int(n) // 2**20
+                 for n, p in re.findall(r"^(\d+)\t(\S+)$", out, re.M)}
+        self.assertEqual(sizes[scratch + "unlisted"], 1)
+        self.assertEqual(sizes[scratch + ".hidden"], 1)
+        # containerd's blob is not counted a second time.
+        self.assertEqual(sizes[scratch + "images"], 1)
+        self.assertNotIn(scratch + "local-path/.", sizes)
+        self.assertEqual(sum(p == scratch + "local-path" for p in sizes), 1)
 
     def write_blob(self, name):
         path = self.state / name

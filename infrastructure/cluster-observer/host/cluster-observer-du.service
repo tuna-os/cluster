@@ -1,5 +1,6 @@
 # Installed on karnataka as a root system unit; see ../README.md "Host data".
-# Read-only: sizes of fixed directories on the scratch disk. Root, because
+# Read-only: sizes of fixed directories on the scratch disk, then of its other
+# top-level entries (their names stay in /run, on the host). Root, because
 # containerd's and the kubelet's trees are not readable by a user unit.
 [Unit]
 Description=Measure what uses the CI scratch disk, for the cluster report
@@ -9,9 +10,12 @@ Type=oneshot
 # The kubelet bind-mounts local volumes and subPaths under its own directory, on
 # the same device, so -x does not stop there. They are left out: a volume counts
 # where its data is, or in "other", never as kubelet.
+# The globs come last: du counts a file or directory once per run, so what the
+# fixed paths already covered (containerd and the kubelet are bind mounts from
+# this disk) is not counted again.
 # df gives the total of the same moment. du exits non-zero when a file goes
 # away under it, so the result is moved into place whatever it returns.
-ExecStart=/bin/sh -c '{ du -sxB1 --exclude="/var/lib/kubelet/pods/*/volumes/kubernetes.io~local-volume" --exclude="/var/lib/kubelet/pods/*/volume-subpaths" /var/lib/tuna-ci-scratch/local-path /var/lib/tuna-ci-scratch/konflux-scratch /var/lib/tuna-ci-scratch/konflux-cache /var/lib/tuna-ci-scratch/k3s-etcd /var/lib/tuna-ci-scratch/pool /var/lib/rancher/k3s/agent/containerd /var/lib/kubelet; df -B1 --output=used,target /var/lib/tuna-ci-scratch; } > /run/cluster-observer-du.tmp; mv /run/cluster-observer-du.tmp /run/cluster-observer-du.txt'
+ExecStart=/bin/sh -c '{ du -sxB1 --exclude="/var/lib/kubelet/pods/*/volumes/kubernetes.io~local-volume" --exclude="/var/lib/kubelet/pods/*/volume-subpaths" /var/lib/tuna-ci-scratch/local-path /var/lib/tuna-ci-scratch/konflux-scratch /var/lib/tuna-ci-scratch/konflux-cache /var/lib/tuna-ci-scratch/k3s-etcd /var/lib/tuna-ci-scratch/pool /var/lib/rancher/k3s/agent/containerd /var/lib/kubelet /var/lib/tuna-ci-scratch/* /var/lib/tuna-ci-scratch/.[!.]*; df -B1 --output=used,target /var/lib/tuna-ci-scratch; } > /run/cluster-observer-du.tmp; mv /run/cluster-observer-du.tmp /run/cluster-observer-du.txt'
 # Long enough for a walk that is being throttled.
 TimeoutStartSec=2h
 # etcd is on this disk. system.slice, the default, has the io.latency target that
