@@ -1040,6 +1040,12 @@ class Observer:
         for n in self.k.items("/api/v1/nodes"):
             name = n["metadata"]["name"]
             lst = sorted(m for m in starts.get(name, []) if self.now - ts(m + ":00Z") <= win)
+            # A node that left and joined again under its old name (the AWS spot machine) has a new
+            # Node object: a start from before it was created was a join, not a restart of this one.
+            # The kubelet says Starting just before it registers, hence the margin.
+            created = n["metadata"].get("creationTimestamp")
+            if created:
+                lst = [m for m in lst if ts(m + ":00Z") >= ts(created) - dt.timedelta(minutes=5)]
             starts[name] = lst
             k3s = self.m.setdefault("k3s", {})
             k3s[name] = {"starts_24h": len([m for m in lst if self.now - ts(m + ":00Z") <= dt.timedelta(hours=24)]),
