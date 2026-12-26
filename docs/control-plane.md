@@ -9,7 +9,7 @@ to restore. Host files named here live on the node, not in this repository.
 | What | Where |
 |---|---|
 | etcd data | `/var/lib/rancher/k3s/server/db/etcd`, bind mount (`/etc/fstab`) of `/var/lib/tuna-ci-scratch/k3s-etcd` on vg1/tuna_ci_scratch = nvme1n1 (Crucial P3, QLC). `k3s.service.d/10-etcd-mount.conf` stops k3s starting on an empty dir. |
-| Shares that disk | containerd (`/var/lib/rancher/k3s/agent/containerd`) and the kubelet (`/var/lib/kubelet`), both bind mounts from it. CI scratch on purpose: the ARC `tuna-ci-scratch` pool slots, k3s `local-path` volumes on karnataka, the `konflux-scratch` second path, other host data. |
+| Shares that disk | containerd (`/var/lib/rancher/k3s/agent/containerd`) and the kubelet (`/var/lib/kubelet`), both bind mounts from it. CI scratch on purpose: the ARC `tuna-ci-scratch` pool slots (`/var/lib/tuna-ci-scratch/pool`; `disk_pool_gib` in the cluster report once karnataka has the current report script and du unit, see `infrastructure/cluster-observer/README.md` "Host data"), k3s `local-path` volumes on karnataka, the `konflux-scratch` second path, other host data. |
 | Local snapshots | `/var/lib/rancher/k3s/server/db/snapshots` (root NVMe, a different disk): `etcd-snapshot-schedule-cron: "7 * * * *"`, retention 48 (two days). |
 | Off-node copies | bihar `/var/backups/etcd-karnataka` (0700, files 0600), kept 3 days. Copied hourly at :20 by James's user timer `hive-lite-etcd-offhost.timer` → `~/.local/share/hive-lite/etcd-offhost.sh`; log `~/.local/state/hive-lite/etcd-offhost.log`. |
 | Server token | karnataka `/var/lib/rancher/k3s/server/token` (root 0600). The same full token is on bihar as `/etc/rancher/k3s/join-token` (root 0600), so a snapshot plus bihar is enough to rebuild. Never print it. |

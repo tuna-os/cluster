@@ -97,6 +97,11 @@ class Du(StateDir):
         self.assertEqual(out, {"disk_used_gib": 50.0, "disk_local_path_gib": 10.0,
                                "disk_containerd_gib": 20.0, "disk_other_gib": 20.0})
 
+    def test_the_runner_pool_has_its_own_row_and_is_not_other(self):
+        out = self.parse("16106127360\t/var/lib/tuna-ci-scratch/pool\n" + self.TEXT)
+        self.assertEqual(out["disk_pool_gib"], 15.0)
+        self.assertEqual(out["disk_other_gib"], 5.0)
+
     def test_no_total_means_no_remainder(self):
         out = self.parse(self.TEXT.split("        Used")[0])
         self.assertNotIn("disk_other_gib", out)
