@@ -70,6 +70,7 @@ spec:
     # AWS has 128 GB for 16 builds. Measured on AWS on 2026-12-22: openrgb filled
     # the 8 GB, protobuf reached 7.1 GB and device-mapper-persistent-data 7.0 GB
     # before they failed, and librsvg2 failed there but built on karnataka's disk.
+    # mesa ran out of space while installing its files on 2026-12-26.
     # Recheck the memory before raising bihar's quota in tekton-kueue/queues.yaml.
     - name: mockInMemory
       expression: >-
@@ -77,7 +78,7 @@ spec:
         has(object.metadata.labels) &&
         'appstudio.openshift.io/component' in object.metadata.labels &&
         !['device-mapper-persistent-data-main', 'intel-media-driver-free-main', 'librsvg2-main',
-            'linux-firmware-main', 'mozjs140-main', 'openrgb-main', 'protobuf-main',
+            'linux-firmware-main', 'mesa-main', 'mozjs140-main', 'openrgb-main', 'protobuf-main',
             'webkitgtk-main'].exists(p,
           object.metadata.labels['appstudio.openshift.io/component'] == p)
   mutations:
