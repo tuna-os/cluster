@@ -183,9 +183,14 @@ hostPath.
 The same table shows what uses karnataka's scratch disk (the "root" and
 `tuna-ci-scratch` disk signals): the `disk_*_gib` rows. The root system unit
 `cluster-observer-du` runs `du` every 6 h over a fixed list of directories
-(`DU_DIRS` in `report-host.py`; read-only, idle I/O class) and writes
-`/run/cluster-observer-du.txt`; `disk_other_gib` is the rest of the disk. The
-rows show up only while `headroom.log` is there. Install or update, as james on karnataka:
+(`DU_DIRS` in `report-host.py`; read-only, in `user.slice` so that it is
+throttled when etcd's I/O latency target is missed) and writes
+`/run/cluster-observer-du.txt`. `disk_other_gib` is the rest of the disk,
+including the ARC `tuna-ci-scratch` pool slots, which have no row of their own.
+`disk_kubelet_gib` leaves out the local volumes and subPaths mounted under
+`/var/lib/kubelet`: they are not kubelet data.
+The rows show up only while `headroom.log` is there. Install or update, as james
+on karnataka:
 
 ```sh
 install -m 0755 host/report-host.py ~/.local/share/hive-lite/cluster-observer-host.py

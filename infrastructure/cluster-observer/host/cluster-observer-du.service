@@ -6,10 +6,18 @@ Description=Measure what uses the CI scratch disk, for the cluster report
 
 [Service]
 Type=oneshot
+# The kubelet bind-mounts local volumes and subPaths under its own directory, on
+# the same device, so -x does not stop there. They are left out: a volume counts
+# where its data is, or in "other", never as kubelet.
 # df gives the total of the same moment. du exits non-zero when a file goes
 # away under it, so the result is moved into place whatever it returns.
-ExecStart=/bin/sh -c '{ du -sxB1 /var/lib/tuna-ci-scratch/local-path /var/lib/tuna-ci-scratch/konflux-scratch /var/lib/tuna-ci-scratch/konflux-cache /var/lib/tuna-ci-scratch/k3s-etcd /var/lib/rancher/k3s/agent/containerd /var/lib/kubelet; df -B1 --output=used,target /var/lib/tuna-ci-scratch; } > /run/cluster-observer-du.tmp; mv /run/cluster-observer-du.tmp /run/cluster-observer-du.txt'
-TimeoutStartSec=30min
-# etcd is on this disk: stay behind everything else.
+ExecStart=/bin/sh -c '{ du -sxB1 --exclude="/var/lib/kubelet/pods/*/volumes/kubernetes.io~local-volume" --exclude="/var/lib/kubelet/pods/*/volume-subpaths" /var/lib/tuna-ci-scratch/local-path /var/lib/tuna-ci-scratch/konflux-scratch /var/lib/tuna-ci-scratch/konflux-cache /var/lib/tuna-ci-scratch/k3s-etcd /var/lib/rancher/k3s/agent/containerd /var/lib/kubelet; df -B1 --output=used,target /var/lib/tuna-ci-scratch; } > /run/cluster-observer-du.tmp; mv /run/cluster-observer-du.tmp /run/cluster-observer-du.txt'
+# Long enough for a walk that is being throttled.
+TimeoutStartSec=2h
+# etcd is on this disk. system.slice, the default, has the io.latency target that
+# protects it (docs/control-plane.md "Health gates"); user.slice is one the kernel
+# throttles when that target is missed. Nice and the idle class are extras (the
+# idle class needs an I/O scheduler that supports it).
+Slice=user.slice
 Nice=19
 IOSchedulingClass=idle
