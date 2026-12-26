@@ -881,5 +881,19 @@ class RunComments(unittest.TestCase):
         self.assertEqual(len(self.post(st=st)[0].writes), 1)
 
 
+class DeclaredQuotaHeadroom(unittest.TestCase):
+    """The quota signal must not fire on what git itself declares (#145)."""
+
+    def test_hive_lite_pvcs_leave_quota_headroom(self):
+        app = os.path.join(os.path.dirname(__file__), "..", "..", "..", "apps", "hive-lite-reef")
+        with open(os.path.join(app, "reef.yaml")) as f:
+            declared = f.read().count("\nkind: PersistentVolumeClaim\n")
+        with open(os.path.join(app, "namespace-guardrails.yaml")) as f:
+            hard = int(f.read().split('persistentvolumeclaims: "')[1].split('"')[0])
+        self.assertGreater(declared, 0)
+        self.assertLess(100 * declared / hard, CFG["quota"]["used_pct"],
+                        "%d PVCs declared, quota %d" % (declared, hard))
+
+
 if __name__ == "__main__":
     unittest.main()
