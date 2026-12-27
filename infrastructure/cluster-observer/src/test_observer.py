@@ -3,6 +3,7 @@
 import datetime as dt
 import json
 import os
+import tracemalloc
 import unittest
 
 import observer as o
@@ -199,8 +200,9 @@ def _taskrun(name, created, first_step):
 
 
 def _prun(name, reason, done="2026-12-19T21:00:00Z"):
-    return {"metadata": {"name": name, "labels": PAC, "annotations": {}},
-            "status": {"completionTime": done, "conditions": [{"type": "Succeeded", "status": "False" if reason != "Succeeded" else "True",
+    return {"metadata": {"name": name, "labels": PAC, "annotations": {}, "creationTimestamp": "2026-12-19T20:00:00Z"},
+            "status": {"startTime": "2026-12-19T20:00:00Z", "childReferences": [{"kind": "TaskRun", "name": name + "-t"}],
+                       "completionTime": done, "conditions": [{"type": "Succeeded", "status": "False" if reason != "Succeeded" else "True",
                                                                "reason": reason}]}}
 
 
@@ -268,10 +270,10 @@ class Disk(unittest.TestCase):
         return {f.fp: f for f in ob.findings}
 
     def test_below_threshold_is_quiet(self):
-        self.assertEqual(self.run_disk(69, 69), {})
+        self.assertEqual(self.run_disk(79, 79), {})
 
-    def test_root_and_scratch_fire_at_70(self):
-        fs = self.run_disk(70, 95)
+    def test_root_and_scratch_fire_at_80(self):
+        fs = self.run_disk(80, 95)
         self.assertEqual(set(fs), {"disk/karnataka/root", "disk/karnataka/tuna-ci-scratch"})
         self.assertEqual(o.collector_of("disk/karnataka/root"), "disk")
 
@@ -303,6 +305,155 @@ class Disk(unittest.TestCase):
         ob.run()
         self.assertIn("no-such-collector", ob.errors)
         self.assertIn("AttributeError", ob.errors["no-such-collector"])
+
+
+class SharedFilesystemPVC(unittest.TestCase):
+    """A local-path volume reports the whole filesystem's usage, which the disk signals already watch."""
+    GIB = 2**30
+
+    def run_pvc(self, storage_class="tuna-ci-scratch", cap=1000, inodes_used=1, cfg=CFG):
+        fx = dict(FIXTURE)
+        vol = dict(_vol("tuna-ci", "v", 0.87 * cap * self.GIB, cap * self.GIB), inodesUsed=inodes_used)
+        fx["/api/v1/nodes/karnataka/proxy/stats/summary"] = {
+            "node": {"fs": {"capacityBytes": 1000 * self.GIB, "usedBytes": 870 * self.GIB}}, "pods": [{"volume": [vol]}]}
+        fx["/api/v1/persistentvolumeclaims"] = [
+            {"metadata": {"namespace": "tuna-ci", "name": "v"}, "spec": {"storageClassName": storage_class}}]
+        ob = o.Observer(FakeKube(fx), cfg, FakeState(), NOW)
+        ob.c_pvc()
+        self.assertEqual(ob.m["pvc"][0]["used_pct"], 87)  # still listed in the report
+        return [f.fp for f in ob.findings]
+
+    def test_scratch_volume_is_left_to_the_disk_signal(self):
+        self.assertEqual(self.run_pvc(cap=900), [])
+
+    def test_volume_on_node_filesystem_is_left_to_the_disk_signal(self):
+        self.assertEqual(self.run_pvc(storage_class="local-path"), [])
+
+    def test_volume_with_its_own_filesystem_fires(self):
+        self.assertEqual(self.run_pvc(storage_class="local-path", cap=100), ["pvc/tuna-ci/v"])
+
+    def test_inodes_still_fire(self):
+        self.assertEqual(self.run_pvc(inodes_used=90), ["pvc/tuna-ci/v"])
+
+    def test_fires_when_disk_signal_would_not(self):
+        off = json.loads(json.dumps(CFG))
+        off["collectors"] = [c for c in off["collectors"] if c != "disk"]
+        late = json.loads(json.dumps(CFG))
+        late["disk"]["used_pct"] = 90
+        for cfg in (off, late):
+            self.assertEqual(self.run_pvc(cfg=cfg), ["pvc/tuna-ci/v"])
+
+
+def _admit(name, created, started=None, status="Unknown", reason="Running", repo="tunaOS", children=True):
+    """A PipelineRun at minute offsets before NOW."""
+    at = lambda m: o.iso(NOW - dt.timedelta(minutes=m))
+    st = {"conditions": [{"type": "Succeeded", "status": status, "reason": reason}]}
+    if started is not None:
+        st["startTime"] = at(started)
+        if children:
+            st["childReferences"] = [{"kind": "TaskRun", "name": name + "-t"}]
+    return {"metadata": {"name": name, "uid": name + "-uid-000000", "creationTimestamp": at(created),
+                         "labels": dict(PAC, **{"pipelinesascode.tekton.dev/url-repository": repo})},
+            "status": st}
+
+
+class NodeRestarts(unittest.TestCase):
+    """A node that leaves and joins again under its old name has not restarted."""
+
+    def run_nodes(self, created, starts, remembered=()):
+        node = {"metadata": {"name": "aws-utah", "creationTimestamp": created}, "status": {}}
+        events = [{"involvedObject": {"name": "aws-utah"}, "source": {"component": "kubelet"},
+                   "lastTimestamp": t, "metadata": {}} for t in starts]
+
+        class Kube:
+            def items(self, path):
+                return events if "/events" in path else [node]
+
+        state = FakeState()
+        state.data["node_starts"]["aws-utah"] = list(remembered)
+        ob = o.Observer(Kube(), CFG, state, NOW)
+        ob.c_nodes()
+        return ob, state
+
+    def test_start_of_an_earlier_node_object_is_not_a_restart(self):
+        ob, state = self.run_nodes("2026-12-19T20:00:05Z", ["2026-12-19T19:59:50Z"],
+                                   remembered=["2026-12-19T10:00"])
+        self.assertEqual(ob.findings, [])
+        self.assertEqual(state.data["node_starts"]["aws-utah"], ["2026-12-19T19:59"])
+        self.assertEqual(ob.m["k3s"]["aws-utah"]["starts_24h"], 1)
+
+    def test_restart_of_the_same_node_object_is_counted(self):
+        ob, _ = self.run_nodes("2026-12-19T10:00:05Z", ["2026-12-19T20:00:00Z"],
+                               remembered=["2026-12-19T10:00"])
+        self.assertEqual([f.fp for f in ob.findings], ["node-restart/aws-utah"])
+
+
+class Admission(unittest.TestCase):
+    RUNS = "/apis/tekton.dev/v1/namespaces/pac-tuna-os/pipelineruns"
+    FP = "pac-admission/pac-tuna-os"
+
+    def observe(self, runs, st=None, now=NOW):
+        ob = o.Observer(FakeKube(dict(FIXTURE, **{self.RUNS: runs})), CFG, st or FakeState(), now)
+        ob.c_pac_admission()
+        return ob
+
+    def repo(self, ob, name="tunaOS"):
+        return ob.m["pac_admission"]["pac-tuna-os"]["by_repo"].get("tuna-os/" + name)
+
+    def test_started_wait_is_creation_to_start(self):
+        ob = self.observe([_admit("a", 30, 26)])
+        self.assertEqual(self.repo(ob)["last_1h"], {"n": 1, "p50": 4.0, "p90": 4.0, "max": 4.0})
+        self.assertEqual(ob.findings, [])  # under threshold
+
+    def test_pending_counts_its_age(self):
+        ob = self.observe([_admit("a", 10, reason="PipelineRunPending")])
+        r = self.repo(ob)
+        self.assertEqual((r["pending_now"], r["oldest_pending_min"], r["last_1h"]["max"]), (1, 10, 10.0))
+        self.assertEqual(ob.findings, [])
+
+    def test_long_pending_run_fires(self):
+        # p90 of this repo stays low: the one stuck run is enough
+        runs = [_admit("s%d" % i, 30, 30) for i in range(20)] + [_admit("stuck", 16, reason="PipelineRunPending")]
+        ob = self.observe(runs)
+        self.assertEqual([f.fp for f in ob.findings], [self.FP])
+        self.assertIn("`stuck` (tuna-os/tunaOS) 16 min", "\n".join(ob.findings[0].evidence))
+
+    def test_p90_is_per_repo(self):
+        runs = [_admit("ok%d" % i, 30, 30) for i in range(30)] + [_admit("slow", 40, 20, repo="hive-lite")]
+        ob = self.observe(runs)
+        self.assertEqual([f.fp for f in ob.findings], [self.FP])
+        self.assertIn("tuna-os/hive-lite", ob.findings[0].title)
+        self.assertNotIn("tunaOS", ob.findings[0].title)
+
+    def test_old_spike_does_not_fire(self):
+        ob = self.observe([_admit("a", 200, 90, status="True", reason="Succeeded")])
+        self.assertEqual(ob.findings, [])
+        self.assertEqual(self.repo(ob)["last_1h"]["n"], 0)
+        self.assertEqual(self.repo(ob)["last_24h"]["max"], 110.0)
+
+    def test_finished_without_starting_is_left_out(self):
+        ob = self.observe([_admit("a", 90, status="False", reason="Cancelled"),
+                           _admit("b", 90, 1, status="False", reason="Cancelled", children=False)])
+        self.assertIsNone(self.repo(ob))
+        self.assertEqual(ob.findings, [])
+
+    def test_history_outlives_pruning_for_24h(self):
+        st = FakeState()
+        self.observe([_admit("a", 30, 10, status="True", reason="Succeeded")], st)
+        ob = self.observe([], st)
+        self.assertEqual(self.repo(ob)["last_1h"]["max"], 20.0)
+        self.assertEqual([f.fp for f in ob.findings], [self.FP])
+        ob = self.observe([], st, NOW + dt.timedelta(hours=25))
+        self.assertIsNone(self.repo(ob))
+        self.assertEqual(ob.findings, [])
+
+    def test_report_section(self):
+        ob = self.observe([_admit("a", 30, 26), _admit("b", 7, reason="PipelineRunPending")])
+        r, md, _ = build(ob)
+        self.assertIn("## PaC admission", md)
+        self.assertIn("| tuna-os/tunaOS | 1 | 2 | 4.0/7.0/7.0 | 2 | 4.0/7.0/7.0 |", md)
+        self.assertEqual(o.SECTIONS["pac-admission"], "pac-admission")
+        self.assertIn("pac-admission", CFG["collectors"])
 
 
 class FakeKube:
@@ -636,6 +787,180 @@ class KsRun(unittest.TestCase):
         gh = KsGitHub(pr=True)
         self.assertIsNone(o.run_killswitch(gh, cfg, self.obs(), lambda m: None))
         self.assertEqual(gh.calls, [])
+
+
+# ----------------------------------------------------------- run comments
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+RUNS = "/apis/tekton.dev/v1/namespaces/pac-tuna-os/pipelineruns"
+LOG = """==> GTK4
+target slot 1 is over 40 GB; emptying it
+target slot 1
+3 of 7 paths are unchanged since this target directory's last build
+target slot 5
+@someone [click](http://evil.example)
+==> disk I/O at end: rbytes=999 MB wbytes=999 MB
+==> disk I/O at end: rbytes=12 MB wbytes=345 MB
+"""
+
+
+def _prun(name="gtk-office-suite-test-abcde", done="2026-12-19T22:00:00Z", status="True", repo="gtk-office-suite"):
+    lab = {"pipelinesascode.tekton.dev/url-org": "tuna-os", "pipelinesascode.tekton.dev/url-repository": repo,
+           "pipelinesascode.tekton.dev/original-prname": "gtk-office-suite-test",
+           "pipelinesascode.tekton.dev/pull-request": "42", "pipelinesascode.tekton.dev/sha": SHA}
+    return {"metadata": {"name": name, "labels": lab},
+            "status": {"completionTime": done, "conditions": [{"type": "Succeeded", "status": status}],
+                       "childReferences": [{"kind": "TaskRun", "name": name + "-test", "pipelineTaskName": "test"}]}}
+
+
+class LogKube(FakeKube):
+    def __init__(self, runs, log=LOG):
+        fx = {RUNS: runs}
+        for r in runs:
+            n = r["metadata"]["name"]
+            fx["/apis/tekton.dev/v1/namespaces/pac-tuna-os/taskruns/%s-test" % n] = {"status": {"podName": n + "-pod"}}
+        super().__init__(fx)
+        self.log = log
+
+    def get(self, path, raw=False):
+        if "/log?" in path:
+            if self.log is None:
+                raise RuntimeError("404 pod not found")
+            return self.log
+        return super().get(path)
+
+
+class CommentGitHub:
+    def __init__(self, comments=()):
+        self.existing, self.writes = list(comments), []
+
+    def login(self):
+        return "observer"
+
+    def comments(self, repo, num):
+        return self.existing
+
+    def comment(self, repo, num, body):
+        self.writes.append(("create", repo, num, body))
+
+    def edit_comment(self, repo, cid, body):
+        self.writes.append(("edit", repo, cid, body))
+
+
+class RunComments(unittest.TestCase):
+    def post(self, runs=None, gh=None, st=None, log=LOG, dry=False):
+        gh, st = gh or CommentGitHub(), st or FakeState()
+        o.run_comments(gh, CFG, LogKube([_prun()] if runs is None else runs, log), st, NOW, dry, lambda m: None)
+        return gh, st
+
+    def test_creates_one_comment_from_matched_values_only(self):
+        gh, _ = self.post()
+        [(verb, repo, num, body)] = gh.writes
+        self.assertEqual((verb, repo, num), ("create", "tuna-os/gtk-office-suite", 42))
+        for want in ("gtk-office-suite-test-abcde", SHA, "rbytes=12 MB wbytes=345 MB", "target slot 1\n",
+                     "3 of 7 paths are unchanged"):
+            self.assertIn(want, body)
+        for bad in ("999", "slot 5", "40 GB", "someone", "evil"):
+            self.assertNotIn(bad, body)
+
+    def test_busy_slots_and_free_text_around_a_line(self):
+        log = ("all target slots busy; building in a private target directory\n"
+               "==> disk I/O at end: rbytes=1 MB wbytes=2 MB @someone\n")
+        [(_, _, _, body)] = self.post(log=log)[0].writes
+        self.assertIn("all target slots busy", body)
+        self.assertNotIn("someone", body)
+        self.assertNotIn("rbytes=1", body)
+
+    def test_every_written_by_line_is_reported_without_adjacent_text(self):
+        head = ("==> written by cargo build: 1200 MB\n"
+                "written by clippy: 3 MB\n"
+                "written by evil: 7 MB @someone\n"
+                "see written by prose: 8 MB\n"
+                "written by @someone: 9 MB\n"
+                "written by ```: 9 MB\n"
+                "written by %s: 9 MB\n" % ("x" * 41))
+        # the tail overlaps the head in a short log and has what a long one cut off
+        tail = "written by clippy: 3 MB\nwritten by test (gtk4): 45 MB\n"
+        self.assertEqual(o.run_log_lines(head, tail)[3:], [
+            "written by cargo build: 1200 MB", "written by clippy: 3 MB", "written by test (gtk4): 45 MB"])
+        [(_, _, _, body)] = self.post(log=head + tail)[0].writes
+        self.assertIn("written by cargo build: 1200 MB\n", body)
+        self.assertNotIn("someone", body)
+
+    def test_written_by_lines_are_bounded(self):
+        lines = o.run_log_lines("".join("written by p%d: 1 MB\n" % i for i in range(500)), "")[3:]
+        self.assertEqual(len(lines), o.WRITTEN_MAX + 1)
+        self.assertEqual(lines[-1], "(more written-by phases not shown)")
+        self.assertEqual(o.run_log_lines("", "")[3:], ["(no written-by line in the log)"])
+
+    def test_large_many_line_log_stays_within_memory(self):
+        # pull request code writes the log: many short lines must not cost a
+        # string (or a match) each; one non-BMP character makes the text wide
+        disk = "==> disk I/O at end: rbytes=%d MB wbytes=2 MB\n"
+        log = "\U0001F41D\ntarget slot 1\n" + "xx\n" * 200000 + "".join(disk % i + "written by p%d: 1 MB\n" % i for i in range(20000))
+        tracemalloc.start()
+        try:
+            lines = o.run_log_lines(log, log)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(lines[:2], ["==> disk I/O at end: rbytes=19999 MB wbytes=2 MB", "target slot 1"])
+        self.assertLess(peak, 2**20)
+
+    def test_comment_pages_are_read_only_until_the_marked_one(self):
+        class Paged(o.GitHub):
+            pages = 0
+
+            def call(self, method, path, body=None):
+                self.pages += 1
+                return [{"id": self.pages}], '<https://api.github.com/next>; rel="next"' if self.pages < 3 else ""
+
+        gh = Paged(None)
+        self.assertEqual(next(x for x in gh.comments("tuna-os/gtk-office-suite", 42) if x["id"] == 1), {"id": 1})
+        self.assertEqual(gh.pages, 1)
+
+    def test_reported_run_is_not_reposted_and_newer_run_updates(self):
+        gh, st = self.post()
+        mine = {"id": 7, "user": {"login": "observer"}, "body": gh.writes[0][3]}
+        self.assertEqual(self.post(gh=CommentGitHub([mine]), st=st)[0].writes, [])
+        newer = _prun("gtk-office-suite-test-fghij", "2026-12-19T22:10:00Z")
+        [(verb, _, cid, body)] = self.post([_prun(), newer], CommentGitHub([mine]), st)[0].writes
+        self.assertEqual((verb, cid), ("edit", 7))
+        self.assertIn("fghij", body)
+        # the newer run was pruned: the older one must not come back
+        self.assertEqual(self.post([_prun()], CommentGitHub([mine]), st)[0].writes, [])
+
+    def test_someone_elses_marked_comment_is_left_alone(self):
+        theirs = {"id": 3, "user": {"login": "stranger"}, "body": o.RUN_MARKER % "gtk-office-suite-test"}
+        self.assertEqual(self.post(gh=CommentGitHub([theirs]))[0].writes[0][0], "create")
+
+    def test_dry_run_writes_nothing(self):
+        gh, st = self.post(dry=True)
+        self.assertEqual(gh.writes, [])
+        self.assertFalse(st.data.get("run_comments"))
+
+    def test_only_successful_runs_of_the_configured_repo(self):
+        for run_ in (_prun(status="False"), _prun(status="Unknown"), _prun(repo="other")):
+            self.assertEqual(self.post([run_])[0].writes, [])
+
+    def test_unreadable_log_is_retried(self):
+        gh, st = self.post(log=None)
+        self.assertEqual(gh.writes, [])
+        self.assertEqual(len(self.post(st=st)[0].writes), 1)
+
+
+class DeclaredQuotaHeadroom(unittest.TestCase):
+    """The quota signal must not fire on what git itself declares (#145)."""
+
+    def test_hive_lite_pvcs_leave_quota_headroom(self):
+        app = os.path.join(os.path.dirname(__file__), "..", "..", "..", "apps", "hive-lite-reef")
+        with open(os.path.join(app, "reef.yaml")) as f:
+            declared = f.read().count("\nkind: PersistentVolumeClaim\n")
+        with open(os.path.join(app, "namespace-guardrails.yaml")) as f:
+            hard = int(f.read().split('persistentvolumeclaims: "')[1].split('"')[0])
+        self.assertGreater(declared, 0)
+        self.assertLess(100 * declared / hard, CFG["quota"]["used_pct"],
+                        "%d PVCs declared, quota %d" % (declared, hard))
 
 
 if __name__ == "__main__":

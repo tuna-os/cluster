@@ -1,0 +1,10 @@
+[Unit]
+Description=Measure the CI scratch disk every 6 h
+
+[Timer]
+OnBootSec=10min
+OnCalendar=00/6:20
+Persistent=true
+
+[Install]
+WantedBy=timers.target

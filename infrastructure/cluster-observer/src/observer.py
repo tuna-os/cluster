@@ -16,7 +16,7 @@ Python 3 standard library only.
     observer.py --dry-run --no-github --report-dir out/   render reports/ locally
 
 Every run also renders a cluster report (current findings plus key numbers:
-PaC queue, runs per repo, pending pods, node and quota use, PVCs, pods,
+PaC queue and admission wait, runs per repo, pending pods, node and quota use, PVCs, pods,
 Flux, k3s restarts, host headroom and CI cost from the host-side ConfigMap).
 It goes to the job log and the ConfigMap cluster-observer-report, and, with a
 token, to tuna-os/cluster `reports/` by a squash-merged pull request.
@@ -24,6 +24,7 @@ token, to tuna-os/cluster `reports/` by a squash-merged pull request.
 
 import argparse
 import base64
+import collections
 import datetime as dt
 import hashlib
 import json
@@ -191,7 +192,7 @@ class Kube:
 
 class State:
     """Small JSON blob kept between runs: clear streaks, restart samples, CPU
-    usage samples, node restarts and PaC run history. In-cluster it lives in
+    usage samples, node restarts, PaC queue and admission waits and run history. In-cluster it lives in
     ConfigMap cluster-observer-state (its own namespace, not in git)."""
 
     def __init__(self, kube, path=None, write=True):
@@ -391,6 +392,70 @@ class Observer:
         except Exception:
             pass
         return out
+
+    # -- PaC PipelineRun admission ---------------------------------------
+    def c_pac_admission(self):
+        """PipelineRun creation to status.startTime, per repo. A run held
+        pending by admission has no TaskRuns, so pac-queue cannot see it."""
+        c = self.cfg["pac"]
+        win = c["admission_window_minutes"]
+        rep = self.m.setdefault("pac_admission", {})
+        for ns in c["namespaces"]:
+            # PipelineRun uid[:12] -> [start, epoch minute; wait min; repo]
+            hist = self.st.data.setdefault("admission", {}).setdefault(ns, {})
+            pending = []  # (age min, name, repo)
+            for p in self.k.items("/apis/tekton.dev/v1/namespaces/%s/pipelineruns" % ns):
+                m, st = p["metadata"], p.get("status", {}) or {}
+                created, started = ts(m["creationTimestamp"]), ts(st.get("startTime"))
+                cond = [x for x in st.get("conditions", []) or [] if x.get("type") == "Succeeded"]
+                done = bool(cond) and cond[0].get("status") != "Unknown"
+                # Tekton also sets startTime on a run cancelled while pending: no TaskRun, never started
+                if done and cond[0].get("reason") in self.CANCELLED and not st.get("childReferences"):
+                    continue
+                repo = self.repo_label(m.get("labels", {}) or {})
+                if started:
+                    hist[(m.get("uid") or m["name"])[:12]] = [
+                        int(started.timestamp() // 60), round((started - created).total_seconds() / 60, 1), repo]
+                elif not done:
+                    pending.append(((self.now - created).total_seconds() / 60, m["name"], repo))
+            day, hour, recent = [int((self.now - dt.timedelta(minutes=x)).timestamp() // 60) for x in (24 * 60, 60, win)]
+            for k in [k for k, v in hist.items() if v[0] < day]:
+                del hist[k]
+
+            def waits(since, hist=hist, pending=pending):
+                out = {}
+                for t, w, r in hist.values():
+                    out.setdefault(r, []).extend([w] if t >= since else [])
+                for w, _, r in pending:
+                    out.setdefault(r, []).append(w)
+                return out
+
+            last_1h, last_24h = waits(hour), waits(day)
+            rep[ns] = {"history_from_at": iso(dt.datetime.fromtimestamp(min(v[0] for v in hist.values()) * 60, UTC)) if hist else None,
+                       "by_repo": {r: {"pending_now": sum(x[2] == r for x in pending),
+                                       "oldest_pending_min": round(max([x[0] for x in pending if x[2] == r] or [0])),
+                                       "last_1h": qstats(last_1h[r]), "last_24h": qstats(last_24h[r])}
+                                   for r in sorted(last_24h)}}
+            slow = {r: v for r, v in waits(recent).items() if v and quantile(v, .9) > c["admission_p90_minutes"]}
+            stuck = sorted((x for x in pending if x[0] > c["admission_pending_minutes"]), reverse=True)
+            if not (slow or stuck):
+                continue
+            repos = sorted(set(slow) | {x[2] for x in stuck})
+            ev = ["PipelineRun admission wait (creation to `status.startTime`; pending runs count with their age). "
+                  "Thresholds: per-repository p90 > %s min over the last %d min, or a run pending > %s min."
+                  % (c["admission_p90_minutes"], win, c["admission_pending_minutes"])]
+            ev += ["- %s: p90 **%.1f min**, max %.1f min, %d run(s)" % (r, quantile(v, .9), max(v), len(v))
+                   for r, v in sorted(slow.items())]
+            if stuck:
+                ev.append("Pending over %s min: %d, longest: %s" % (c["admission_pending_minutes"], len(stuck), ", ".join(
+                    "`%s` (%s) %.0f min" % (n, r, w) for w, n, r in stuck[:5])))
+            ev += self._quota_line(ns)
+            self.add(Finding("pac-admission/%s" % ns,
+                             "PaC admission wait in %s: %s" % (ns, ", ".join(repos)),
+                             self.cfg["github"]["cluster_repo"], ev,
+                             "In `%s`, every repository's PipelineRun p90 admission wait over %d min is at or under %s min, "
+                             "and no run is pending longer than %s min."
+                             % (ns, win, c["admission_p90_minutes"], c["admission_pending_minutes"]), ns))
 
     # -- Pending pods and why --------------------------------------------
     PENDING_REASONS = [
@@ -869,6 +934,13 @@ class Observer:
     # -- PVC usage ---------------------------------------------------------
     def c_pvc(self):
         c = self.cfg["pvc"]
+        # A volume that reports a filesystem a disk/ signal already watches (at
+        # no higher a threshold) is not filed again for its bytes.
+        d_cfg = self.cfg.get("disk") or {}
+        disk_on = "disk" in self.cfg["collectors"] and d_cfg.get("used_pct", 101) <= c["used_pct"]
+        scratch = {(p["metadata"]["namespace"], p["metadata"]["name"])
+                   for p in (self.k.items("/api/v1/persistentvolumeclaims") if disk_on else [])
+                   if (p.get("spec") or {}).get("storageClassName") == d_cfg["scratch_storage_class"]}
         seen = {}
         for n in self.k.items("/api/v1/nodes"):
             name = n["metadata"]["name"]
@@ -877,21 +949,25 @@ class Observer:
             except Exception as e:
                 self.notes.append("pvc: kubelet stats on %s unavailable (%s)" % (name, short(e, 120)))
                 continue
+            node_fs = ((d.get("node") or {}).get("fs") or {}).get("capacityBytes")
             for p in d.get("pods", []) or []:
                 for v in p.get("volume", []) or []:
                     ref = v.get("pvcRef")
                     if not ref or not v.get("capacityBytes"):
                         continue
-                    seen[(ref["namespace"], ref["name"])] = (name, v)
+                    key = (ref["namespace"], ref["name"])
+                    shared = disk_on and (key in scratch or v["capacityBytes"] == node_fs)
+                    seen[key] = (name, v, shared)
         rep = self.m.setdefault("pvc", [])
-        for (ns, pvc), (node, v) in sorted(seen.items()):
+        for (ns, pvc), (node, v, shared) in sorted(seen.items()):
             if not self.public(ns):
                 continue
             pct = 100 * v.get("usedBytes", 0) / v["capacityBytes"]
             ipct = 100 * v.get("inodesUsed", 0) / v["inodes"] if v.get("inodes") else 0
             rep.append({"namespace": ns, "name": pvc, "node": node, "used_gib": round(v.get("usedBytes", 0) / 2**30, 1),
                         "capacity_gib": round(v["capacityBytes"] / 2**30, 1), "used_pct": round(pct), "inodes_pct": round(ipct)})
-            if pct < c["used_pct"] and ipct < c["used_pct"]:
+            # the disk/ signals do not check inodes
+            if (shared or pct < c["used_pct"]) and ipct < c["used_pct"]:
                 continue
             self.add(Finding("pvc/%s/%s" % (ns, pvc), "PVC %s/%s %.0f%% full" % (ns, pvc, max(pct, ipct)),
                              self.cfg["github"]["cluster_repo"],
@@ -964,6 +1040,12 @@ class Observer:
         for n in self.k.items("/api/v1/nodes"):
             name = n["metadata"]["name"]
             lst = sorted(m for m in starts.get(name, []) if self.now - ts(m + ":00Z") <= win)
+            # A node that left and joined again under its old name (the AWS spot machine) has a new
+            # Node object: a start from before it was created was a join, not a restart of this one.
+            # The kubelet says Starting just before it registers, hence the margin.
+            created = n["metadata"].get("creationTimestamp")
+            if created:
+                lst = [m for m in lst if ts(m + ":00Z") >= ts(created) - dt.timedelta(minutes=5)]
             starts[name] = lst
             k3s = self.m.setdefault("k3s", {})
             k3s[name] = {"starts_24h": len([m for m in lst if self.now - ts(m + ":00Z") <= dt.timedelta(hours=24)]),
@@ -995,7 +1077,7 @@ class Observer:
                 del starts[k]
 
 
-COLLECTORS = ["pac-queue", "pac-pending", "node-cpu", "quota", "pac-red", "pods", "flux", "pvc", "disk", "nodes"]
+COLLECTORS = ["pac-queue", "pac-admission", "pac-pending", "node-cpu", "quota", "pac-red", "pods", "flux", "pvc", "disk", "nodes"]
 # fingerprint prefix -> the collector that emits it (a clear streak only
 # advances when that collector ran cleanly)
 FP_COLLECTOR = {"pac-push-red": "pac-red", "pod-stuck": "pods", "oom": "pods", "restarts": "pods",
@@ -1018,6 +1100,113 @@ def _container_limit(pod, cname):
         if x["name"] == cname:
             return ((x.get("resources") or {}).get("limits") or {}).get("memory")
     return None
+
+
+# ------------------------------------------------- successful-run comments
+
+RUN_MARKER = "<!-- cluster-observer run-log: %s -->"
+# The log is written partly by pull request code. Only whole lines of these
+# shapes are used, and the comment is rebuilt from their numbers. They search
+# the log in place: splitting it would cost an object per line.
+DISK_RE = re.compile(r"^==> disk I/O at end: rbytes=([0-9]{1,12}) MB wbytes=([0-9]{1,12}) MB$", re.M)
+SLOT_RE = re.compile(r"^(?:target slot [0-9]|all target slots busy; building in a private target directory)$", re.M)
+KEPT_RE = re.compile(r"^([0-9]{1,9}) of ([0-9]{1,9}) paths are unchanged since this target directory's last build$", re.M)
+# The phase name is the one piece of log text that is copied: short, and without
+# the characters of mentions, links or a closing code fence.
+WRITTEN_RE = re.compile(r"^(?:==> )?written by ([A-Za-z0-9 _.+()-]{1,40}): ([0-9]{1,12}) MB$", re.M)
+WRITTEN_MAX = 20  # phases
+# Per request. The slot and unchanged-paths lines come early in the log and the
+# disk line at its end; the decoded text can take four bytes per character.
+RUN_LOG_BYTES = 2 * 2**20
+
+
+def run_log_lines(head, tail):
+    """The reported lines. The slot line is printed before any pull request
+    code runs, so the first match counts. The unchanged-paths line comes from
+    a script in the pull request's own checkout: its number is no more
+    trustworthy than the rest of the log. Disk I/O is printed last, so the last
+    match counts. There is one written-by line per phase, the last one; head
+    and tail are both searched, so a long log can lose those in between."""
+    written, more = {}, False
+    for text in (head, tail):
+        for m in WRITTEN_RE.finditer(text):
+            if m[1] in written or len(written) < WRITTEN_MAX:
+                written[m[1]] = int(m[2])
+            else:
+                more = True
+    disk = collections.deque(DISK_RE.finditer(tail), maxlen=1)
+    slot, kept = SLOT_RE.search(head), KEPT_RE.search(head)
+    return ["==> disk I/O at end: rbytes=%d MB wbytes=%d MB" % tuple(map(int, disk[0].groups()))
+            if disk else "(no disk I/O line in the log)",
+            slot.group() if slot else "(no target slot line in the log)",
+            "%d of %d paths are unchanged since this target directory's last build" % tuple(map(int, kept.groups()))
+            if kept else "(no unchanged-paths line in the log)",
+            *(["written by %s: %d MB" % x for x in written.items()] or ["(no written-by line in the log)"]),
+            *(["(more written-by phases not shown)"] if more else [])]
+
+
+def _run_log(kube, ns, prun, task, step):
+    """(start, end) of the step's log; None when the run skipped the task."""
+    for ref in prun["status"].get("childReferences", []) or []:
+        if ref.get("kind") == "TaskRun" and ref.get("pipelineTaskName") == task:
+            tr = kube.get("/apis/tekton.dev/v1/namespaces/%s/taskruns/%s" % (ns, ref["name"]))
+            url = "/api/v1/namespaces/%s/pods/%s/log?container=step-%s&limitBytes=%d" % (
+                ns, tr["status"]["podName"], step, RUN_LOG_BYTES)
+            return kube.get(url, raw=True), kube.get(url + "&tailLines=200", raw=True)
+    return None
+
+
+def run_comments(gh, cfg, kube, state, now, dry, log):
+    """One comment per pull request with the lines of its newest successful run
+    of the configured pipeline, posted with the observer's own token: the
+    PipelineRun, which runs pull request code, gets none."""
+    c = cfg.get("run_comment")
+    if not c:
+        return
+    ns, repo, marker = c["namespace"], c["repo"], RUN_MARKER % c["pipeline"]
+    org, name = repo.split("/")
+    newest = {}  # PR number -> (completionTime, PipelineRun)
+    for p in kube.items("/apis/tekton.dev/v1/namespaces/%s/pipelineruns" % ns):
+        lab, st = p["metadata"].get("labels", {}) or {}, p.get("status", {}) or {}
+        want = {"url-org": org, "url-repository": name, "original-prname": c["pipeline"]}
+        pr = lab.get("pipelinesascode.tekton.dev/pull-request", "")
+        done = st.get("completionTime")
+        if (not all(lab.get("pipelinesascode.tekton.dev/" + k) == v for k, v in want.items())
+                or not pr.isdigit() or not done
+                or not any(x.get("type") == "Succeeded" and x.get("status") == "True" for x in st.get("conditions", []))):
+            continue
+        if pr not in newest or done > newest[pr][0]:
+            newest[pr] = (done, p)
+    reported = state.data.setdefault("run_comments", {})  # PR number -> completionTime
+    for k in [k for k, v in reported.items() if (now - ts(v)).days > 30]:
+        del reported[k]
+    me = None
+    for pr, (done, p) in sorted(newest.items()):
+        if done <= reported.get(pr, ""):
+            continue
+        run = p["metadata"]["name"]
+        try:
+            logs = _run_log(kube, ns, p, c["task"], c["step"])
+            if logs:
+                sha = p["metadata"]["labels"].get("pipelinesascode.tekton.dev/sha", "")
+                body = "\n".join([marker, "**%s** succeeded: run `%s`, head `%s`." % (
+                    c["pipeline"], run, sha if re.fullmatch(r"[0-9a-f]{40}", sha) else "unknown"),
+                    "", "```text"] + run_log_lines(*logs) + ["```"])
+                if dry:
+                    log("run comment: would comment on %s#%s for %s (dry run)" % (repo, pr, run))
+                    continue
+                me = me or gh.login()
+                old = next((x for x in gh.comments(repo, int(pr))
+                            if (x.get("user") or {}).get("login") == me and (x.get("body") or "").startswith(marker)), None)
+                if not old:
+                    gh.comment(repo, int(pr), body)
+                elif old["body"] != body:
+                    gh.edit_comment(repo, old["id"], body)
+                log("run comment: %s#%s reports %s" % (repo, pr, run))
+            if not dry:
+                reported[pr] = done
+        except Exception as e:  # not marked: the next run retries
+            log("run comment: %s#%s %s: %s: %s" % (repo, pr, run, type(e).__name__, short(e, 200)))
 
 
 # ---------------------------------------------------------------- GitHub
@@ -1060,6 +1249,21 @@ class GitHub:
 
     def comment(self, repo, num, body):
         return self.call("POST", "/repos/%s/issues/%d/comments" % (repo, num), {"body": body})[0]
+
+    def login(self):
+        return self.call("GET", "/user")[0]["login"]
+
+    def comments(self, repo, num):
+        """The comments, one page in memory at a time."""
+        url = "/repos/%s/issues/%d/comments?per_page=100" % (repo, num)
+        while url:
+            data, link = self.call("GET", url)
+            yield from data
+            m = re.search(r'<([^>]+)>; rel="next"', link)
+            url = m.group(1) if m else None
+
+    def edit_comment(self, repo, cid, body):
+        self.call("PATCH", "/repos/%s/issues/comments/%d" % (repo, cid), {"body": body})
 
     def ensure_label(self, repo, name, color, desc):
         try:
@@ -1138,7 +1342,7 @@ LABEL_META = {
 # Which findings get an issue first when max_new_issues_per_run is reached:
 # broken checks and stuck workloads before capacity, capacity before trends.
 PRIORITY = ["pac-red", "pac-push-red", "node-condition", "flux", "pod-stuck", "oom", "restarts",
-            "quota", "pac-queue", "pac-pending", "disk", "pvc", "node-restart", "node-cpu"]
+            "quota", "pac-queue", "pac-admission", "pac-pending", "disk", "pvc", "node-restart", "node-cpu"]
 
 
 def priority(fp):
@@ -1275,12 +1479,12 @@ def reconcile(gh, findings, state, ok_collectors, cfg, now, dry, links=None):
 
 REPORT_URL = "https://github.com/tuna-os/cluster/blob/main/reports/latest.md"
 SECTION_TITLES = {
-    "findings": "Open findings", "pac-queue": "PaC queue", "pac-runs": "PaC runs",
+    "findings": "Open findings", "pac-queue": "PaC queue", "pac-admission": "PaC admission", "pac-runs": "PaC runs",
     "pending-pods": "Pending pods", "nodes": "Nodes", "quota": "Quota", "pvcs": "PVCs", "pods": "Pods",
     "flux": "Flux", "k3s-restarts": "k3s restarts", "host": "Host", "ci-cost": "CI cost",
 }
 # fingerprint prefix -> report section (the anchor an issue links to)
-SECTIONS = {"pac-queue": "pac-queue", "pac-pending": "pending-pods", "node-cpu": "nodes", "quota": "quota",
+SECTIONS = {"pac-queue": "pac-queue", "pac-admission": "pac-admission", "pac-pending": "pending-pods", "node-cpu": "nodes", "quota": "quota",
             "pac-red": "pac-runs", "pac-push-red": "pac-runs", "pod-stuck": "pods", "oom": "pods", "restarts": "pods",
             "flux": "flux", "pvc": "pvcs", "disk": "nodes", "node-restart": "k3s-restarts", "node-condition": "nodes"}
 SYSTEM_NAMESPACES = {"default", "kube-system", "kube-public", "kube-node-lease"}
@@ -1336,6 +1540,7 @@ def build_report(obs, findings, links, host, private, now):
         "notes": list(obs.notes),
         "findings": fl,
         "pac_queue": m.get("pac_queue"),
+        "pac_admission": m.get("pac_admission"),
         "pac_runs_24h": m.get("pac_runs_24h"),
         "pending": m.get("pending"),
         "nodes": m.get("nodes"),
@@ -1402,6 +1607,18 @@ def render_report_md(r, cfg):
                            [[w, q[k]["n"], _n(q[k]["p50"]), _n(q[k]["p90"]), _n(q[k]["max"])]
                             for w, k in (("last 1 h", "last_1h"), ("last 24 h", "last_24h"))])
     if r["pac_queue"] is None:
+        L.append("Not collected this run.")
+
+    L += sec("pac-admission")
+    L.append("PipelineRun admission wait: creation to start, minutes. Pending runs count with their age so far; "
+             "runs that finished without starting are left out.")
+    for ns, a in sorted((r["pac_admission"] or {}).items()):
+        L += ["", "`%s`%s:" % (ns, "; history since %s" % a["history_from_at"] if a.get("history_from_at") else "")]
+        L += [""] + _table(["repo", "pending now", "1 h n", "1 h p50/p90/max", "24 h n", "24 h p50/p90/max"],
+                           [[repo, e["pending_now"]] + [x for q in (e["last_1h"], e["last_24h"]) for x in
+                             (q["n"], "/".join(_n(q[k]) for k in ("p50", "p90", "max")) if q["n"] else "-")]
+                            for repo, e in a["by_repo"].items()])
+    if r["pac_admission"] is None:
         L.append("Not collected this run.")
 
     L += sec("pac-runs")
@@ -1748,6 +1965,11 @@ def main(argv=None):
             run_killswitch(gh, cfg, obs, lambda m: print(m))
         except Exception as e:
             print("killswitch: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+    if not a.no_github:
+        try:
+            run_comments(gh, cfg, kube, state, obs.now, dry, print)
+        except Exception as e:
+            print("run comment: %s: %s" % (type(e).__name__, e), file=sys.stderr)
     try:
         do_report(a, cfg, kube, obs, public, links, state, gh, dry)
     except Exception as e:

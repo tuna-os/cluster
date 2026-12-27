@@ -22,6 +22,7 @@ the next run reads them (the ConfigMap is mounted, no rebuild).
 | Signal (fingerprint prefix) | Fires when | Issue goes to |
 |---|---|---|
 | `pac-queue/<ns>` | TaskRun creation-to-first-step p90 over the last 60 min > 10 min (5+ samples; TaskRuns still waiting count with their wait so far) | tuna-os/cluster |
+| `pac-admission/<ns>` | PipelineRun creation-to-`status.startTime`, per repository: a repository's p90 over the last 60 min > 15 min, or any run pending > 15 min (pending runs count with their age; runs that finished without starting are left out) | tuna-os/cluster |
 | `pac-pending/<ns>/<reason>` | a PaC pod unschedulable > 10 min; reason from the scheduler message: `insufficient-cpu`, `insufficient-memory`, `pvc-node-pin`, `pvc-missing`, `taint`, `node-selector`, combined with `+` | tuna-os/cluster |
 | `quota/<ns>/<name>` | a ResourceQuota resource >= 95% used (pac-tuna-os, hive-lite, tuna-ci); counts TaskRuns refused with ExceededResourceQuota | tuna-os/cluster |
 | `node-cpu/<node>` | CPU requested > 90% of allocatable and used < 50% (mean over 90 min): over-reservation | tuna-os/cluster |
@@ -31,9 +32,9 @@ the next run reads them (the ConfigMap is mounted, no rebuild).
 | `oom/<ns>/<workload>/<container>` | an OOMKilled termination in the last 60 min | as above |
 | `restarts/<ns>/<workload>/<container>` | > 5 restarts in about an hour (kube-system excluded) | as above |
 | `flux/<kind>/<ns>/<name>` | a Kustomization, HelmRelease or source not Ready for 15 min (suspended ones skipped) | tuna-os/cluster |
-| `pvc/<ns>/<name>` | a PVC >= 85% full, bytes or inodes (kubelet stats/summary) | tuna-os/cluster |
-| `disk/<node>/<root\|tuna-ci-scratch>` | the node root filesystem (kubelet `node.fs`) or the tuna-ci-scratch volume >= 70% used (`disk.used_pct`). The scratch figure is the filesystem behind PVCs of storage class `tuna-ci-scratch`, so it is only measured on a node while such a PVC is mounted there. At >= 90% (`disk.killswitch_pct`) on a node in `disk.killswitch_nodes` the kill-switch fires, see below | tuna-os/cluster |
-| `node-restart/<node>` | 2+ kubelet `Starting` events (one per k3s start) in 24 h | tuna-os/cluster |
+| `pvc/<ns>/<name>` | a PVC >= 85% full, bytes or inodes (kubelet stats/summary). Bytes are not filed for a volume of the scratch storage class, or one the size of its node's root filesystem: it reports a shared filesystem that `disk/...` watches (while that collector is on with a threshold no higher). Such a volume stays in the report's PVC table | tuna-os/cluster |
+| `disk/<node>/<root\|tuna-ci-scratch>` | the node root filesystem (kubelet `node.fs`) or the tuna-ci-scratch volume >= 80% used (`disk.used_pct`). The scratch figure is the filesystem behind PVCs of storage class `tuna-ci-scratch`, so it is only measured on a node while such a PVC is mounted there. At >= 90% (`disk.killswitch_pct`) on a node in `disk.killswitch_nodes` the kill-switch fires, see below. karnataka's root is the shared scratch disk, where kubelet image GC only starts at 87% (see [`docs/control-plane.md`](../../docs/control-plane.md)), so use in the low 70s is expected; the alert at 80% still comes before image GC and the 90% kill-switch. A local-path PVC on karnataka, such as `default-tenant/konflux-zot-data`, reports the usage of the whole filesystem, so its figure in the PVC table is not the size of that volume | tuna-os/cluster |
+| `node-restart/<node>` | 2+ kubelet `Starting` events (one per k3s start) in 24 h. Starts more than 5 minutes older than the Node object are not counted: a node that left and joined again under the same name, such as the AWS spot machine `aws-utah`, has not restarted | tuna-os/cluster |
 | `node-condition/<node>/<type>` | Ready not True, or Memory/Disk/PID pressure | tuna-os/cluster |
 
 Workloads are named by their owner (`deployment/dex`,
@@ -69,6 +70,26 @@ Public repository, public issues: only namespaces in `public_namespaces` /
 is counted in the job log and never filed. Flux objects sourced from the
 private `home-cluster` repository are skipped. Log lines are redacted (tokens,
 keys, email addresses, credentials in URLs).
+
+## Successful-run comments
+
+PaC shows log lines only for failed checks, so the check summary of a
+successful run cannot carry them. For successful `gtk-office-suite-test` runs
+the observer instead keeps one comment on the pull request
+(tuna-os/gtk-office-suite#3295) with the run name, head SHA, and the disk I/O,
+target slot (or all-slots-busy), unchanged-paths and `written by <phase>: N MB`
+lines. It uses the observer's token; the PipelineRun gets none. The run
+executes pull request code, so only whole lines of the exact expected shape are
+used and no free log text is copied, apart from the phase name (at most 40
+letters, digits, spaces and `_.+()-`; at most 20 phases). The values are still
+what the log says, so code in the run can print false ones: read them as
+diagnostics, not as evidence. The first 2 MiB and the last 200 lines of the log
+are searched.
+
+A run is reported once, up to 30 minutes after it ends. One that is pruned
+(`max-keep-runs`) or replaced by a newer run before then is not reported.
+Settings are under `"run_comment"` in `config.json`; delete the key to turn it
+off. A dry run writes no comment.
 
 ## Disk kill-switch (ci#60 step 6)
 
@@ -112,6 +133,7 @@ every issue body links to its section of `reports/latest.md`.
 |---|---|---|
 | Open findings (`#open-findings`) | every public finding, its issue, its section | this run |
 | PaC queue (`#pac-queue`) | TaskRun queue p50/p90/max, last 1 h and 24 h, waiting now | TaskRuns; 24 h kept in state |
+| PaC admission (`#pac-admission`) | per repo: PipelineRun admission wait p50/p90/max, last 1 h and 24 h, pending now | PipelineRuns; 24 h kept in state |
 | PaC runs (`#pac-runs`) | per repo: runs, ok/failed/timeout %, cancelled, queue p50/p90, last 24 h | PipelineRuns; kept in state |
 | Pending pods (`#pending-pods`) | Pending pods per namespace and scheduler reason, oldest | pods |
 | Nodes (`#nodes`) | CPU and memory: allocatable, requested, used; CPU requests by namespace | pods, metrics API |
@@ -156,12 +178,33 @@ Memory, swap, PSI and /var free (`headroom.log`) and the CI cost table
 the latest of each into the ConfigMap `cluster-observer/cluster-observer-host`
 (key `host.json`) every 15 minutes; the CronJob mounts it read-only (optional:
 without it the report says so). The observer gets no RBAC for it and no
-hostPath. Install or update, as james on karnataka:
+hostPath.
+
+The same table shows what uses karnataka's scratch disk (the "root" and
+`tuna-ci-scratch` disk signals): the `disk_*_gib` rows. The root system unit
+`cluster-observer-du` runs `du` every 6 h over a fixed list of directories
+(`DU_DIRS` in `report-host.py`; read-only, in `user.slice` so that it is
+throttled when etcd's I/O latency target is missed) and writes
+`/run/cluster-observer-du.txt`. `disk_pool_gib` is the ARC `tuna-ci-scratch`
+runner pool, `/var/lib/tuna-ci-scratch/pool`, as one total (no slot names).
+`disk_other_gib` is the rest of the disk.
+`disk_other_1_gib` to `disk_other_5_gib` are the largest top-level entries of
+the disk that are not in the list (1 GiB or more, not counting what the listed
+directories already cover). The report is public, so it has no names: read them
+on karnataka with `sort -rn /run/cluster-observer-du.txt`.
+`disk_kubelet_gib` leaves out the local volumes and subPaths mounted under
+`/var/lib/kubelet`: they are not kubelet data.
+The rows show up only while `headroom.log` is there. Install or update, as james
+on karnataka. A change to the script or the du unit, such as a new row, shows
+up only after this reinstall:
 
 ```sh
 install -m 0755 host/report-host.py ~/.local/share/hive-lite/cluster-observer-host.py
 install -m 0644 host/cluster-observer-host.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now cluster-observer-host.timer
+sudo install -m 0644 host/cluster-observer-du.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now cluster-observer-du.timer
+sudo systemctl start cluster-observer-du.service   # first measurement now
 python3 host/report-host.py --print     # what would be sent
 ```
 
@@ -169,10 +212,10 @@ The ConfigMap is not in git: Flux neither manages nor prunes it.
 
 ## GitHub token (a person creates it)
 
-The observer writes issues and the `reports/` pull request with one token, in
-the Secret `cluster-observer/github`, key `token`. Without it every run is a
-dry run: it logs the findings and the report and writes the report ConfigMap,
-nothing on GitHub.
+The observer writes issues, successful-run comments and the `reports/` pull
+request with one token, in the Secret `cluster-observer/github`, key `token`.
+Without it every run is a dry run: it logs the findings and the report and
+writes the report ConfigMap, nothing on GitHub.
 
 1. GitHub, Settings, Developer settings, Fine-grained tokens, Generate:
    - Resource owner: `tuna-os`
@@ -183,15 +226,16 @@ nothing on GitHub.
 
      | Permission | Access | Used for |
      |---|---|---|
-     | Issues | Read and write | file, refresh and close finding issues; labels |
+     | Issues | Read and write | file, refresh and close finding issues; labels; successful-run comments |
      | Contents | Read and write | the `cluster-observer/report` branch and its commit (reports/** only) |
      | Pull requests | Read and write | open, refresh and squash-merge the report PR |
      | Checks | Read | see that **Pipelines as Code CI / cluster-validate** passed before merging |
      | Metadata | Read | added automatically |
 
-     Nothing else. Contents and Pull requests are only used on tuna-os/cluster;
-     scope them there if the token is per repository (GitHub fine-grained
-     tokens apply one permission set to every selected repo).
+     Nothing else. Contents and Pull requests are only used on tuna-os/cluster.
+     tuna-os/gtk-office-suite needs Issues read and write, for the
+     successful-run comments. A fine-grained token applies one permission set
+     to every repository it selects.
    - Expiry: the longest the org allows; note the date.
 2. If the org requires approval for fine-grained tokens, approve it under
    tuna-os, Settings, Personal access tokens, Pending requests.
@@ -227,7 +271,7 @@ cd infrastructure/cluster-observer/src
 python3 -m unittest discover -s .           # tests
 TAG=$(sha256sum observer.py | cut -c1-12)
 podman build -t localhost/cluster-observer:$TAG -f Containerfile .
-podman save localhost/cluster-observer:$TAG | sudo k3s ctr images import -   # on karnataka
+podman save localhost/cluster-observer:$TAG | sudo k3s ctr -n k8s.io images import --label io.cri-containerd.pinned=pinned -   # on karnataka; pinned so image GC keeps it
 ```
 
 Then set the tag in `cronjob.yaml` in the same PR as the code change. A
