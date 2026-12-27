@@ -277,6 +277,25 @@ podman save localhost/cluster-observer:$TAG | sudo k3s ctr -n k8s.io images impo
 Then set the tag in `cronjob.yaml` in the same PR as the code change. A
 change to `config.json` alone needs no rebuild.
 
+## Mutation testing
+
+`sh scripts/mutation.sh` runs [mutmut](https://github.com/boxed/mutmut)
+(`pip install 'mutmut==3.10.0'`) against `src/observer.py` with the unit tests
+and takes about ten minutes. It is not part of `scripts/validate.sh` or the
+required check, which stay standard library only. Configuration is in
+`src/pyproject.toml` (`also_copy` brings in `config.json` and `apps/`, which
+`test_hive_lite_pvcs_leave_quota_headroom` reads). The script fails when a
+function has more surviving mutants than its line in
+`scripts/mutation-baseline.txt`. After adding tests, `sh scripts/mutation.sh
+--update` lowers the baseline.
+
+`reconcile`, `render_body`, `priority`, `collector_of`, `evidence_digest`,
+`redact`, `scrub` and `short` decide what is filed, refreshed or closed and
+what is redacted. Only mutants that change no behavior survive there, such as
+`split("/", 1)[0]` becoming `split("/", )[0]`. The other functions in the
+baseline (collectors, report renderer, GitHub and Kube clients) have tests
+that do not pin exact output yet.
+
 ## Run it by hand
 
 ```sh

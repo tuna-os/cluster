@@ -1,0 +1,9 @@
+# Mutation testing for observer.py. Not part of the `tests` stage (that stage
+# is standard library only); run it by hand with `sh scripts/mutation.sh`.
+[tool.mutmut]
+source_paths = ["observer.py"]
+# The tests read ../config.json and ../../../apps/hive-lite-reef relative to
+# their own file, so the mutants directory mirrors the repository layout and
+# those files are copied to the matching place beside it.
+mutants_dir = "../../../.mutants/infrastructure/cluster-observer/src"
+also_copy = ["fuzz_observer.py", "../config.json", "../../../apps/hive-lite-reef"]
