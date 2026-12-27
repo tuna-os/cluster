@@ -9,8 +9,8 @@ fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 
 # Extract the embedded script and point it at the temp tree.
-awk '/^                  set -eu$/{on=1} /^          volumes:$/{on=0} on' "$yaml" |
-  sed -e 's/^                  //' -e "s#/config#$T/config#g" -e "s#/caches#$T/caches#g" \
+awk '/^  prune.sh: \|$/{on=1; next} on' "$yaml" |
+  sed -e 's/^      //' -e "s#/config#$T/config#g" -e "s#/caches#$T/caches#g" \
     -e "s#/tmp/files#$T/files#g" -e "s#/tmp/slots#$T/slots#g" \
     -e "s#/tmp/delete-failures#$T/delete-failures#g" > "$T/prune.sh"
 [ -s "$T/prune.sh" ] || { echo "FAIL could not extract script"; exit 1; }
@@ -26,7 +26,7 @@ cat > "$T/bin/kubectl" <<'K'
 [ -n "${FAKE_FAIL:-}" ] && { echo "error: forbidden" >&2; exit 1; }
 n=$(cat "$FAKE_DIR/calls" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_DIR/calls"
 [ "${FAKE_FAIL_AT:-0}" -ne "$n" ] || { echo "error: forbidden" >&2; exit 1; }
-if [ -n "${FAKE_BUSY_AFTER:-}" ] && [ "$n" -gt "$FAKE_BUSY_AFTER" ]; then printf 'Running late vol\n'; exit 0; fi
+if [ -n "${FAKE_BUSY_AFTER:-}" ] && [ "$n" -gt "$FAKE_BUSY_AFTER" ]; then printf 'Running\tlate\tnode1\tvol\t\n'; exit 0; fi
 printf '%s' "${FAKE_PODS:-}"
 K
 cat > "$T/bin/rm" <<'R'
@@ -72,7 +72,7 @@ setup() {
     "$r/cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c" "$r/src/targets/a.rs" "$r/src/target-spec/b.rs" "$r/ws/sccache/blob"
 }
 # shellcheck disable=SC2034
-run() { env PATH="$T/bin:$PATH" HOSTNAME=me FAKE_DIR="$T" REAL_RM="$REAL_RM" "$@" sh "$prune_script" >"$T/out" 2>&1; rc=$?; }
+run() { env PATH="$T/bin:$PATH" HOSTNAME=me NODE_NAME=node1 FAKE_DIR="$T" REAL_RM="$REAL_RM" "$@" sh "$prune_script" >"$T/out" 2>&1; rc=$?; }
 r=$T/caches/vol
 
 if grep -Eq '^[[:space:]]+runAsUser: 0$' "$yaml"; then
@@ -99,13 +99,50 @@ check "real target under git checkouts kept" '[ -e $r/cargo/git/checkouts/foo-ab
 check "targets/ without CACHEDIR.TAG kept" '[ -e $r/src/targets/a.rs ] && [ -e $r/src/target-spec/b.rs ]'
 check "cachedir without target in path kept" '[ -e $r/ws/sccache/blob ]'
 
-setup; run FAKE_PODS="Running p1 vol
-"
+setup; run FAKE_PODS="$(printf 'Running\tp1\tnode1\tvol\t\n')"
 check "busy pod: skipped" '[ -e $r/ws/target/debug/old ] && grep -q "in use by p1" $T/out'
 
-setup; run FAKE_PODS="Unknown p1 vol
-"
+setup; run FAKE_PODS="$(printf 'Unknown\tp1\tnode1\tvol\t\n')"
 check "Unknown pod counts as busy" '[ -e $r/ws/target/debug/old ]'
+
+# Pods on another node do not hold this node's copy; a pod this pruner would
+# race with on this node does, whether it mounts the claim or the hostPath.
+setup; run FAKE_PODS="$(printf 'Running\tp1\tnode2\tvol\t\n')"
+check "pod on another node ignored" '[ ! -e $r/ws/target/debug/old ]'
+setup; run FAKE_PODS="$(printf 'Pending\tp1\t\tvol\t\n')"
+check "unscheduled pod counts as busy" '[ -e $r/ws/target/debug/old ] && grep -q "in use by p1" $T/out'
+setup; run FAKE_PODS="$(printf 'Running\tme\tnode1\tvol\t\n')"
+check "own pod is not busy" '[ ! -e $r/ws/target/debug/old ]'
+setup; run FAKE_PODS="$(printf 'Failed\tp1\tnode1\tvol\t\n')"
+check "failed pod is not busy" '[ ! -e $r/ws/target/debug/old ]'
+
+echo "vol 1 /var/lib/tuna-ci-cache/tuna-desktop /var/lib/k3s-fast/pac-tuna-desktop-cache" > "$T/config/caps"
+setup; run FAKE_PODS="$(printf 'Running\tp1\tnode1\tother\t/var/lib/tuna-ci-cache/tuna-desktop\n')"
+check "hostPath pod on this node: skipped" '[ -e $r/ws/target/debug/old ] && grep -q "in use by p1" $T/out'
+setup; run FAKE_PODS="$(printf 'Running\tp1\tnode1\tother\t/tmp/x /var/lib/tuna-ci-cache/tuna-desktop/\n')"
+check "hostPath with trailing slash among others: skipped" '[ -e $r/ws/target/debug/old ]'
+setup; run FAKE_PODS="$(printf 'Running\tp1\tnode1\tother\t/var/lib/k3s-fast/pac-tuna-desktop-cache/x\n')"
+check "hostPath below the real directory: skipped" '[ -e $r/ws/target/debug/old ]'
+setup; run FAKE_PODS="$(printf 'Running\tp1\tnode1\tother\t/var/lib\n')"
+check "hostPath on a parent directory: skipped" '[ -e $r/ws/target/debug/old ]'
+setup; run FAKE_PODS="$(printf 'Running\tp1\tnode2\tother\t/var/lib/tuna-ci-cache/tuna-desktop\n')"
+check "hostPath pod on another node ignored" '[ ! -e $r/ws/target/debug/old ]'
+setup; run FAKE_PODS="$(printf 'Running\tp1\tnode1\tother\t/var/lib/tuna-ci-cache/tuna-desktop-other\n')"
+check "sibling hostPath with the same prefix ignored" '[ ! -e $r/ws/target/debug/old ]'
+echo "vol 1" > "$T/config/caps"
+setup; run FAKE_PODS="$(printf 'Running\tp1\tnode1\tother\t/var/lib/tuna-ci-cache/tuna-desktop\n')"
+check "hostPath pod ignored for a volume without hostPath" '[ ! -e $r/ws/target/debug/old ]'
+
+setup; run FAKE_PODS= NODE_NAME=
+check "empty NODE_NAME: refuses to run" '[ "$rc" -ne 0 ] && [ -e $r/ws/target/debug/old ]'
+
+# Each volume goes to the CronJob of the node that holds it.
+check "karnataka job mounts tuna-desktop by hostPath" \
+  'grep -Fq "hostPath: {path: /var/lib/tuna-ci-cache/tuna-desktop, type: Directory}" "$yaml"'
+check "bihar job pinned and tolerates slow-link" \
+  'grep -Fq "nodeSelector: {kubernetes.io/hostname: bihar}" "$yaml" && grep -Fq "tolerations: [{key: tuna-os/slow-link" "$yaml"'
+check "karnataka job pinned" 'grep -Fq "nodeSelector: {kubernetes.io/hostname: karnataka}" "$yaml"'
+check "tuna-desktop PVC not mounted by the pruner" '! grep -Fq "claimName: tuna-desktop-cache" "$yaml"'
 
 setup; run FAKE_FAIL=1
 check "kubectl failure: nothing deleted, job fails" '[ -e $r/ws/target/debug/old ] && [ $rc -ne 0 ]'
