@@ -12,7 +12,8 @@ metadata:
   name: gufo
   namespace: gufo
 spec:
-  replicas: 1
+  # Off: karnataka lacks the memory for the model alongside its other work.
+  replicas: 0
   strategy:
     type: Recreate
   selector:
