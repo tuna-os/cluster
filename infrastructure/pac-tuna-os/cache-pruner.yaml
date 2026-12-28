@@ -8,8 +8,12 @@
 #     any-node-pac-tuna-desktop-cache is a hostPath without node affinity and
 #     every node has its own copy, so the PVC would give whichever node the
 #     pod landed on. The job mounts the hostPath directly.
-#   bihar: gtk-office-suite's cache, a local PV pinned to bihar. bihar has the
-#     slow-link taint, so the job tolerates it.
+#   karnataka and bihar: gtk-office-suite's cache, as the hostPath
+#     /var/lib/tuna-ci-cache/gtk-office-suite, which its PaC jobs mount on
+#     every node since tuna-os/gtk-office-suite#3217. Both jobs mount it
+#     directly. The legacy gtk-office-suite-cache PVC (a local PV on bihar) is
+#     no longer mounted by those jobs and is not capped. bihar has the
+#     slow-link taint, so its job tolerates it.
 # The caps are in pac-cache-caps, one list per node: "<volume> <GiB>
 # [hostPath ...]". The script (pac-cache-pruner-script) is shared. Once an
 # hour, per volume, it:
@@ -43,6 +47,9 @@
 # has no pod-security label, so root is admitted. No fsGroup is set, so the
 # giant cache volumes are never chowned on mount. Disposable data: a pruned
 # file is one recompile (sccache).
+# The markers (CACHEDIR.TAG, .rustc_info.json) are how a slot is found, so
+# no pass ever deletes them: an idle slot that lost them would never be
+# pruned again.
 # Add a volume: mount it in the node's CronJob at /caches/<volume> and add a
 # line to that node's list. The bihar copy of tuna-desktop's cache is not
 # capped here: the issue is karnataka's /var.
@@ -53,8 +60,9 @@ data:
   max-age-days: "7"
   caps-karnataka: |
     tuna-desktop-cache 40 /var/lib/tuna-ci-cache/tuna-desktop /var/lib/k3s-fast/pac-tuna-desktop-cache
+    gtk-office-suite-cache 40 /var/lib/tuna-ci-cache/gtk-office-suite
   caps-bihar: |
-    gtk-office-suite-cache 40
+    gtk-office-suite-cache 40 /var/lib/tuna-ci-cache/gtk-office-suite
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -117,6 +125,7 @@ spec:
                 - {name: script, mountPath: /script, readOnly: true}
                 - {name: tmp, mountPath: /tmp}
                 - {name: tuna-desktop-cache, mountPath: /caches/tuna-desktop-cache}
+                - {name: gtk-office-suite-cache, mountPath: /caches/gtk-office-suite-cache}
               command: [/bin/sh, /script/prune.sh]
           volumes:
             - name: caps
@@ -128,6 +137,8 @@ spec:
             - {name: tmp, emptyDir: {}}
             - name: tuna-desktop-cache
               hostPath: {path: /var/lib/tuna-ci-cache/tuna-desktop, type: Directory}
+            - name: gtk-office-suite-cache
+              hostPath: {path: /var/lib/tuna-ci-cache/gtk-office-suite, type: Directory}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -182,7 +193,7 @@ spec:
               configMap: {name: pac-cache-pruner-script}
             - {name: tmp, emptyDir: {}}
             - name: gtk-office-suite-cache
-              persistentVolumeClaim: {claimName: gtk-office-suite-cache}
+              hostPath: {path: /var/lib/tuna-ci-cache/gtk-office-suite, type: Directory}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -200,7 +211,7 @@ data:
       # A path is protected if it is, or is inside, one of these.
       protected() {
         case "$1" in
-          */.git/*|*/mirror*|*/rustup*|*/.rustup/*|*/.cargo/*|*/cargo-home*|*/registry/*|*/git/checkouts/*|*/git/db/*|*/toolchains/*|*lock*) return 0 ;;
+          */.git/*|*/mirror*|*/rustup*|*/.rustup/*|*/.cargo/*|*/cargo-home*|*/registry/*|*/git/checkouts/*|*/git/db/*|*/toolchains/*|*lock*|*/CACHEDIR.TAG|*/.rustc_info.json) return 0 ;;
         esac
         return 1
       }
@@ -266,6 +277,7 @@ data:
       }
       # rm "$3" unless it was touched since $2 ($1: age or cap).
       rm_checked() {
+        ! protected "$3" || return 0
         set -- "$1" "$2" "$3" $(stat -c '%X %Y' "$3" 2>/dev/null || echo "0 0")
         if [ "$1" = age ]; then
           [ "$4" -lt "$2" ] && [ "$5" -lt "$2" ] || return 0
@@ -282,7 +294,7 @@ data:
       # One age pass over slot $slot_dir.
       prune_slot() {
         scan_ts=$(date +%s)
-        find "$slot_dir" -xdev -type f ! -name '*lock*' -exec stat -c '%X %s %n' {} + 2>/dev/null | sort -n > "$list"
+        find "$slot_dir" -xdev -type f ! -name '*lock*' ! -name CACHEDIR.TAG ! -name .rustc_info.json -exec stat -c '%X %s %n' {} + 2>/dev/null | sort -n > "$list"
         n=0
         while read -r at sz path; do
           [ "$at" -lt "$cutoff" ] || break
@@ -341,7 +353,7 @@ data:
           scan_ts=$(date +%s)
           : > "$list.unsorted"
           while read -r slot_dir; do
-            find "$slot_dir" -xdev -type f ! -name '*lock*' -exec stat -c '%X %s %n' {} + 2>/dev/null >> "$list.unsorted"
+            find "$slot_dir" -xdev -type f ! -name '*lock*' ! -name CACHEDIR.TAG ! -name .rustc_info.json -exec stat -c '%X %s %n' {} + 2>/dev/null >> "$list.unsorted"
           done < "$slots.unlocked"
           sort -n "$list.unsorted" > "$list"
           [ -s "$list" ] || return 0

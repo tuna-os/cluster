@@ -133,6 +133,19 @@ echo "vol 1" > "$T/config/caps"
 setup; run FAKE_PODS="$(printf 'Running\tp1\tnode1\tother\t/var/lib/tuna-ci-cache/tuna-desktop\n')"
 check "hostPath pod ignored for a volume without hostPath" '[ ! -e $r/ws/target/debug/old ]'
 
+# gtk-office-suite's PaC jobs write /var/lib/tuna-ci-cache/gtk-office-suite on
+# every node; a pod with that hostPath on this node blocks the gtk volume.
+echo "vol 1 /var/lib/tuna-ci-cache/gtk-office-suite" > "$T/config/caps"
+setup; run FAKE_PODS="$(printf 'Running\tp1\tnode1\tother\t/var/lib/tuna-ci-cache/gtk-office-suite\n')"
+check "gtk hostPath pod on this node: skipped" '[ -e $r/ws/target/debug/old ] && grep -q "in use by p1" $T/out'
+setup; run FAKE_PODS="$(printf 'Running\tp1\tnode2\tother\t/var/lib/tuna-ci-cache/gtk-office-suite\n')"
+check "gtk hostPath pod on another node ignored" '[ ! -e $r/ws/target/debug/old ]'
+setup; run FAKE_PODS="$(printf 'Running\tp1\tnode1\tother\t/var/lib/tuna-ci-cache/gtk-office-suite/target-root-1\n')"
+check "gtk hostPath below the cache directory: skipped" '[ -e $r/ws/target/debug/old ]'
+setup; run FAKE_PODS="$(printf 'Running\tp1\tnode1\tgtk-office-suite-cache\t\n')"
+check "legacy gtk PVC pod does not block the hostPath volume" '[ ! -e $r/ws/target/debug/old ]'
+echo "vol 1" > "$T/config/caps"
+
 setup; run FAKE_PODS= NODE_NAME=
 check "empty NODE_NAME: refuses to run" '[ "$rc" -ne 0 ] && [ -e $r/ws/target/debug/old ]'
 
@@ -142,7 +155,33 @@ check "karnataka job mounts tuna-desktop by hostPath" \
 check "bihar job pinned and tolerates slow-link" \
   'grep -Fq "nodeSelector: {kubernetes.io/hostname: bihar}" "$yaml" && grep -Fq "tolerations: [{key: tuna-os/slow-link" "$yaml"'
 check "karnataka job pinned" 'grep -Fq "nodeSelector: {kubernetes.io/hostname: karnataka}" "$yaml"'
+gtk_hp="hostPath: {path: /var/lib/tuna-ci-cache/gtk-office-suite, type: Directory}"
+check "both jobs mount the gtk hostPath" '[ "$(grep -Fc "$gtk_hp" "$yaml")" -eq 2 ]'
+check "no job mounts the legacy gtk PVC" '! grep -Fq "claimName: gtk-office-suite-cache" "$yaml"'
+check "both caps lists cap gtk by its hostPath" \
+  '[ "$(grep -c "^    gtk-office-suite-cache 40 /var/lib/tuna-ci-cache/gtk-office-suite\$" "$yaml")" -eq 2 ]'
 check "tuna-desktop PVC not mounted by the pruner" '! grep -Fq "claimName: tuna-desktop-cache" "$yaml"'
+
+# The slot markers are how find_slots discovers a slot: pruning them would drop
+# an idle slot out of the cap for good. Run 1 sees both markers and one file
+# old; run 2 must still find the slot and prune a file that aged since.
+setup
+echo '{}' > "$r/ws/target/.rustc_info.json"
+old "$r/ws/target/CACHEDIR.TAG" "$r/ws/target/.rustc_info.json"
+run FAKE_PODS=
+check "age pass: old file pruned, markers kept" \
+  '[ ! -e $r/ws/target/debug/old ] && [ -e $r/ws/target/CACHEDIR.TAG ] && [ -e $r/ws/target/.rustc_info.json ]'
+echo data > "$r/ws/target/debug/aged-later"; old "$r/ws/target/debug/aged-later"
+run FAKE_PODS=
+check "second run still finds the slot and prunes the file aged since" \
+  '[ ! -e $r/ws/target/debug/aged-later ] && [ -e $r/ws/target/CACHEDIR.TAG ] && [ -e $r/ws/target/.rustc_info.json ]'
+setup
+echo '{}' > "$r/ws/target/.rustc_info.json"
+old "$r/ws/target/CACHEDIR.TAG" "$r/ws/target/.rustc_info.json"
+echo "vol 0" > "$T/config/caps"; run FAKE_PODS=
+check "cap pass (cap 0): files pruned, markers kept" \
+  '[ ! -e $r/ws/target/debug/new ] && [ -e $r/ws/target/CACHEDIR.TAG ] && [ -e $r/ws/target/.rustc_info.json ]'
+echo "vol 1" > "$T/config/caps"
 
 setup; run FAKE_FAIL=1
 check "kubectl failure: nothing deleted, job fails" '[ -e $r/ws/target/debug/old ] && [ $rc -ne 0 ]'
@@ -278,6 +317,9 @@ for p in mirror/x/target toolchains/stable/target rustup/target .cargo/registry/
   cargo-home/x/target cargo/git/checkouts/foo/target cargo/git/db/pack cargo/registry/cache \
   ws/target.lock .git/objects/target; do
   if protected "$r/$p/"; then echo "ok   deny-list $p"; else echo "FAIL deny-list $p"; fail=1; fi
+done
+for p in ws/target/CACHEDIR.TAG ws/target/.rustc_info.json; do
+  if protected "$r/$p"; then echo "ok   deny-list marker $p"; else echo "FAIL deny-list marker $p"; fail=1; fi
 done
 if protected "$r/ws/target/"; then echo "FAIL deny-list blocks the real slot"; fail=1; else echo "ok   real slot allowed"; fi
 
