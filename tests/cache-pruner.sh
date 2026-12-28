@@ -72,7 +72,7 @@ setup() {
     "$r/cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c" "$r/src/targets/a.rs" "$r/src/target-spec/b.rs" "$r/ws/sccache/blob"
 }
 # shellcheck disable=SC2034
-run() { env PATH="$T/bin:$PATH" HOSTNAME=me NODE_NAME=node1 FAKE_DIR="$T" REAL_RM="$REAL_RM" "$@" sh "$prune_script" >"$T/out" 2>&1; rc=$?; }
+run() { env PATH="$T/bin:$PATH" POD_NAME=me NODE_NAME=node1 FAKE_DIR="$T" REAL_RM="$REAL_RM" "$@" sh "$prune_script" >"$T/out" 2>&1; rc=$?; }
 r=$T/caches/vol
 
 if grep -Eq '^[[:space:]]+runAsUser: 0$' "$yaml"; then
@@ -148,6 +148,8 @@ echo "vol 1" > "$T/config/caps"
 
 setup; run FAKE_PODS= NODE_NAME=
 check "empty NODE_NAME: refuses to run" '[ "$rc" -ne 0 ] && [ -e $r/ws/target/debug/old ]'
+setup; run FAKE_PODS= POD_NAME=
+check "empty POD_NAME: refuses to run" '[ "$rc" -ne 0 ] && [ -e $r/ws/target/debug/old ]'
 
 # Each volume goes to the CronJob of the node that holds it.
 check "karnataka job mounts tuna-desktop by hostPath" \
@@ -181,6 +183,30 @@ old "$r/ws/target/CACHEDIR.TAG" "$r/ws/target/.rustc_info.json"
 echo "vol 0" > "$T/config/caps"; run FAKE_PODS=
 check "cap pass (cap 0): files pruned, markers kept" \
   '[ ! -e $r/ws/target/debug/new ] && [ -e $r/ws/target/CACHEDIR.TAG ] && [ -e $r/ws/target/.rustc_info.json ]'
+echo "vol 1" > "$T/config/caps"
+
+# Lock files are matched on the file name, not on the path: crates such as
+# lock_api and block-buffer put "lock" in directory and artifact names, and a
+# workspace called blocked-ws is an ordinary slot.
+lock_tree() {
+  setup
+  mk_target "$r/blocked-ws/target"
+  mkdir -p "$r/ws/target/debug/build/lock_api-1" "$r/ws/target/debug/.fingerprint/block-buffer-1" \
+    "$r/ws/target/debug/deps" "$r/blocked-ws/target/debug"
+  for f in ws/target/debug/build/lock_api-1/out ws/target/debug/.fingerprint/block-buffer-1/lib \
+    ws/target/debug/deps/libblock_buffer-1.rlib blocked-ws/target/debug/x; do
+    echo data > "$r/$f"; old "$r/$f"
+  done
+}
+lock_tree; run FAKE_PODS=
+check "age pass: files under lock_api/block-buffer paths pruned" \
+  '[ ! -e $r/ws/target/debug/build/lock_api-1/out ] && [ ! -e $r/ws/target/debug/.fingerprint/block-buffer-1/lib ] && [ ! -e $r/ws/target/debug/deps/libblock_buffer-1.rlib ]'
+check "age pass: slot under blocked-ws/target found and pruned" '[ ! -e $r/blocked-ws/target/debug/x ]'
+check "age pass: Cargo.lock still kept" '[ -e $r/ws/target/debug/Cargo.lock ]'
+lock_tree; echo "vol 0" > "$T/config/caps"; run FAKE_PODS=
+check "cap pass (cap 0): files under lock_api/block-buffer paths pruned" \
+  '[ ! -e $r/ws/target/debug/build/lock_api-1/out ] && [ ! -e $r/ws/target/debug/.fingerprint/block-buffer-1/lib ] && [ ! -e $r/ws/target/debug/deps/libblock_buffer-1.rlib ] && [ ! -e $r/blocked-ws/target/debug/x ]'
+check "cap pass: Cargo.lock kept" '[ -e $r/ws/target/debug/Cargo.lock ]'
 echo "vol 1" > "$T/config/caps"
 
 setup; run FAKE_FAIL=1
@@ -311,16 +337,27 @@ fi
 # The deny-list as a unit: every pattern must match its path, and the real
 # slot must pass. find never descends under some of these, so only this
 # pins the pattern.
-sed -n '/^protected() {$/,/^}$/p' "$T/prune.sh" > "$T/protected.sh"
+sed -n '/^protected_file() {$/,/^}$/p;/^protected() {$/,/^}$/p' "$T/prune.sh" > "$T/protected.sh"
 . "$T/protected.sh"
+root=$r
 for p in mirror/x/target toolchains/stable/target rustup/target .cargo/registry/target \
   cargo-home/x/target cargo/git/checkouts/foo/target cargo/git/db/pack cargo/registry/cache \
-  ws/target.lock .git/objects/target; do
+  .git/objects/target; do
   if protected "$r/$p/"; then echo "ok   deny-list $p"; else echo "FAIL deny-list $p"; fail=1; fi
 done
-for p in ws/target/CACHEDIR.TAG ws/target/.rustc_info.json; do
-  if protected "$r/$p"; then echo "ok   deny-list marker $p"; else echo "FAIL deny-list marker $p"; fail=1; fi
+for p in ws/target/debug/Cargo.lock ws/target.lock ws/target/CACHEDIR.TAG ws/target/.rustc_info.json; do
+  if protected_file "$r/$p"; then echo "ok   protected file $p"; else echo "FAIL protected file $p"; fail=1; fi
 done
-if protected "$r/ws/target/"; then echo "FAIL deny-list blocks the real slot"; fail=1; else echo "ok   real slot allowed"; fi
+# Directories and slots whose path contains "lock" are ordinary.
+for p in ws/target/debug/build/lock_api-1/out ws/target/debug/.fingerprint/block-buffer-1/lib \
+  ws/target/debug/deps/libblock_buffer-1.rlib blocked-ws/target/debug/x; do
+  if protected_file "$r/$p"; then echo "FAIL $p must not be a protected file"; fail=1; else echo "ok   not protected file $p"; fi
+done
+for p in ws/target blocked-ws/target clock/target unlock/x/target ws/target/debug/build/lock_api-1; do
+  if protected "$r/$p/"; then echo "FAIL slot $p must not be protected"; fail=1; else echo "ok   real slot allowed $p"; fi
+done
+# A volume root that contains a denied word does not protect its slots.
+root=/caches/mirror-vol
+if protected "$root/ws/target/"; then echo "FAIL volume name matched"; fail=1; else echo "ok   volume name not matched"; fi
 
 exit $fail
