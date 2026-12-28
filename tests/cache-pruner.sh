@@ -157,6 +157,7 @@ check "karnataka job mounts tuna-desktop by hostPath" \
 check "bihar job pinned and tolerates slow-link" \
   'grep -Fq "nodeSelector: {kubernetes.io/hostname: bihar}" "$yaml" && grep -Fq "tolerations: [{key: tuna-os/slow-link" "$yaml"'
 check "karnataka job pinned" 'grep -Fq "nodeSelector: {kubernetes.io/hostname: karnataka}" "$yaml"'
+# shellcheck disable=SC2034 # used in the eval'd check below
 gtk_hp="hostPath: {path: /var/lib/tuna-ci-cache/gtk-office-suite, type: Directory}"
 check "both jobs mount the gtk hostPath" '[ "$(grep -Fc "$gtk_hp" "$yaml")" -eq 2 ]'
 check "no job mounts the legacy gtk PVC" '! grep -Fq "claimName: gtk-office-suite-cache" "$yaml"'
@@ -239,6 +240,19 @@ prune_script=$T/prune-smallcap.sh; run FAKE_PODS=; prune_script=$T/prune.sh
 echo "vol 1" > "$T/config/caps"
 check "cap prunes the globally oldest file across slots" \
   '[ "$rc" -eq 0 ] && [ ! -e "$b_file" ] && [ -e "$a_file" ] && ! grep -q "remains over cap" "$T/out"'
+
+# Cargo hard-links deps/* into debug/*. Deleting one link frees nothing, so the
+# cap pass must keep going until the last link is gone, not stop when its
+# running estimate (full size per link) falls under the cap.
+setup
+rm -rf "$r"; mk_target "$r/ws/target"; mkdir -p "$r/ws/target/debug/deps"
+dd if=/dev/zero of="$r/ws/target/debug/deps/lib.rlib" bs=1024 count=1024 2>/dev/null
+for l in a b c d; do ln "$r/ws/target/debug/deps/lib.rlib" "$r/ws/target/debug/$l.rlib"; done
+echo "vol 8" > "$T/config/caps"
+prune_script=$T/prune-smallcap.sh; run FAKE_PODS=; prune_script=$T/prune.sh
+echo "vol 1" > "$T/config/caps"
+check "cap prune counts a hard-linked inode once, when its last link goes" \
+  '[ "$rc" -eq 0 ] && [ "$(du -sk "$r" | cut -f1)" -le 64 ] && [ ! -e "$r/ws/target/debug/deps/lib.rlib" ] && [ ! -e "$r/ws/target/debug/d.rlib" ] && ! grep -q "remains over cap" "$T/out"'
 
 # If no discovered target slot can reduce usage, the job reports an unmet cap
 # and fails rather than silently claiming success.

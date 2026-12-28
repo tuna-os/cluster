@@ -36,7 +36,8 @@
 #      skips the slot. The cap pass holds all unlocked slots' locks while
 #      deleting globally oldest-first. Before each rm the file is stat'ed again
 #      and kept if touched since the cutoff (age pass) or scan (cap pass); the
-#      cap pass only counts files it actually deleted.
+#      cap pass only counts the space of files it actually deleted, and of a
+#      hard-linked file only when its last link goes.
 #   4. deletes files not accessed or modified for MAX_AGE_DAYS, then, if the
 #      volume is still over its cap, the oldest files by atime across the
 #      volume until it is under.
@@ -335,10 +336,15 @@ data:
         n=0
         while [ "$now_kb" -gt "$cap_kb" ] && read -r at sz path; do
           [ -e "$path" ] || continue
+          # Cargo hard-links deps/* into debug/*: the space is freed only when
+          # the last link goes, so a file with other links left frees nothing.
+          links=$(stat -c %h "$path" 2>/dev/null || echo 1)
           rm_checked cap "$scan_ts" "$path"
-          # Only count it if the rm really deleted it:
-          # rm_checked keeps files touched since the scan.
-          [ -e "$path" ] || now_kb=$((now_kb - (sz + 1023) / 1024))
+          # Only count it if the rm really deleted it (rm_checked keeps files
+          # touched since the scan) and it was the inode's last link.
+          if [ ! -e "$path" ] && [ "$links" -le 1 ]; then
+            now_kb=$((now_kb - (sz + 1023) / 1024))
+          fi
           n=$((n + 1))
           if [ $((n % 200)) = 0 ]; then
             busy=$(busy_pods "$pvc") || return $?
