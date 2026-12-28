@@ -72,7 +72,7 @@ setup() {
     "$r/cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c" "$r/src/targets/a.rs" "$r/src/target-spec/b.rs" "$r/ws/sccache/blob"
 }
 # shellcheck disable=SC2034
-run() { env PATH="$T/bin:$PATH" POD_NAME=me NODE_NAME=node1 FAKE_DIR="$T" REAL_RM="$REAL_RM" "$@" sh "$prune_script" >"$T/out" 2>&1; rc=$?; }
+run() { env PATH="$T/bin:$PATH" POD_NAME=me NODE_NAME=node1 FAKE_DIR="$T" REAL_RM="$REAL_RM" "$@" timeout 120 sh "$prune_script" >"$T/out" 2>&1; rc=$?; }
 r=$T/caches/vol
 
 if grep -Eq '^[[:space:]]+runAsUser: 0$' "$yaml"; then
@@ -431,6 +431,49 @@ if [ "$rc" -ne 0 ] && grep -Fq "vol: cannot delete $r/ws/target/debug/old" "$T/o
 else
   echo "FAIL failed delete fails job, logs path, continues pruning"; fail=1
 fi
+
+# File names are data, not records. A name with a newline must not turn the
+# text after it into a "<atime> <size> <path>" record, or into a slot, that
+# aims rm at a file outside the slot, outside the volume or in protected
+# content. Such names are skipped. Every victim is old, so only the injection
+# can reach it.
+NL=$(printf '\n_'); NL=${NL%_}
+old_all() { find "$1" -type f -exec touch -t "$(date -u -d "@$(( $(date +%s) - 2592000 ))" +%Y%m%d%H%M.%S)" {} +; }
+inj_tree() {
+  setup; vdir=$T/victimdir; rm -rf "$vdir" "$T/victim-rel" "$T/slotvictim"
+  mkdir -p "$vdir" "$T/slotvictim/target/debug"
+  echo data > "$vdir/f"; echo data > "$T/victim-rel"; echo data > "$T/slotvictim/target/debug/f"
+  d=$r/ws/target/debug
+  # A relative path (resolved against the working directory), an absolute path
+  # outside the volume, and protected content: a toolchain file, a git mirror
+  # file and a slot marker. Each name's tail reads as "1 1 <victim>".
+  echo data > "$d/evil${NL}1 1 victim-rel"
+  mkdir -p "$d/d${NL}1 1 $vdir"; echo data > "$d/d${NL}1 1 $vdir/f"
+  mkdir -p "$d/p${NL}1 1 $r/toolchains/stable/target/debug"; echo data > "$d/p${NL}1 1 $r/toolchains/stable/target/debug/t"
+  mkdir -p "$d/q${NL}1 1 $r/mirror/x/target"; echo data > "$d/q${NL}1 1 $r/mirror/x/target/m"
+  mkdir -p "$d/m${NL}1 1 $r/ws/target"; echo data > "$d/m${NL}1 1 $r/ws/target/CACHEDIR.TAG"
+  # A directory name that reads as a new slot outside the volume.
+  mkdir -p "$r/inj${NL}M $T/slotvictim/target"; echo sig > "$r/inj${NL}M $T/slotvictim/target/CACHEDIR.TAG"
+  old_all "$T/victimdir"; old_all "$T/slotvictim"; old_all "$r"; old "$T/victim-rel"
+}
+inj_kept='[ -e "$vdir/f" ] && [ -e "$T/victim-rel" ] && [ -e "$T/slotvictim/target/debug/f" ] && [ -e "$r/toolchains/stable/target/debug/t" ] && [ -e "$r/mirror/x/target/m" ] && [ -e "$r/ws/target/CACHEDIR.TAG" ]'
+inj_tree; (cd "$T" && run FAKE_PODS=)
+check "age pass: newline names inject no record or slot" "$inj_kept"
+check "age pass: ordinary old file still pruned with newline names around" '[ ! -e "$r/ws/target/debug/old" ]'
+inj_tree; echo "vol 0" > "$T/config/caps"; (cd "$T" && run FAKE_PODS=)
+echo "vol 1" > "$T/config/caps"
+check "cap pass: newline names inject no record or slot" "$inj_kept"
+check "cap pass: ordinary old file still pruned with newline names around" '[ ! -e "$r/ws/target/debug/old" ]'
+# rm_checked is the last guard: a path outside the volume or with dot components
+# is never removed, whatever reached it.
+sed -n '/^protected_file() {$/,/^}$/p;/^protected() {$/,/^}$/p;/^rm_checked() {$/,/^}$/p' "$T/prune.sh" > "$T/guards.sh"
+( . "$T/guards.sh"; root=$r; pvc=vol; failure_file=$T/ff; NL=$(printf '\n_'); NL=${NL%_}
+  setup; echo data > "$T/outside"; old "$T/outside"; old "$r/ws/target/debug/old"
+  mkdir -p "$r/ws/target/x"; echo data > "$r/ws/target/debug/viaDot"; old "$r/ws/target/debug/viaDot"
+  rm_checked age "$(date +%s)" "$T/outside"
+  rm_checked age "$(date +%s)" "$r/ws/target/x/../debug/viaDot"
+  [ -e "$T/outside" ] && [ -e "$r/ws/target/debug/viaDot" ] ) &&
+  echo "ok   rm_checked refuses paths outside the volume and with dot components" || { echo "FAIL rm_checked refuses paths outside the volume and with dot components"; fail=1; }
 
 # The deny-list as a unit: every pattern must match its path, and the real
 # slot must pass. find never descends under some of these, so only this

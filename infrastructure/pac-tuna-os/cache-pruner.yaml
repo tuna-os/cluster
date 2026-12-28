@@ -219,6 +219,13 @@ data:
       failure_file=/tmp/delete-failures
       printf '0\n' > "$failure_file"
       cap_failures=0
+      # A file name may hold a newline. The scans below produce one record per
+      # line ("<atime> <size> <path>", marker and lock paths), so such a name
+      # could end a record and start a forged one that points rm at any file.
+      # Every find skips a path with a newline in it (-path "*$NL*" -prune), and
+      # rm_checked refuses one as the last guard. Those entries are never
+      # pruned: a cache entry with such a name is not cargo output.
+      NL=$(printf '\n_'); NL=${NL%_}
       # Files that are never deleted, matched on the file name only: lock
       # files (*.lock: Cargo.lock and the CI flock files; .cargo-lock: cargo's
       # own), and the slot markers find_slots discovers a slot by (without
@@ -282,7 +289,7 @@ data:
       # its own. Every marker directory, nested or not, goes to $slots.all for
       # slot_locks; every checkout directory goes to $slots.src.
       find_slots() {
-        find "$1" -xdev \( -name .cargo -o -name 'cargo-home*' -o -name registry -o -name checkouts \) -prune -o \
+        find "$1" -xdev \( -path "*$NL*" -o -name .cargo -o -name 'cargo-home*' -o -name registry -o -name checkouts \) -prune -o \
           -name .git -prune -print -o \
           -type f \( -name CACHEDIR.TAG -o -name .rustc_info.json \) -print 2>/dev/null |
         while IFS= read -r f; do
@@ -290,7 +297,7 @@ data:
         done > "$slots.raw"
         sed -n 's/^S //p' "$slots.raw" | sort -u > "$slots.src"
         sed -n 's/^M //p' "$slots.raw" | sort -u > "$slots.all"
-        while read -r d; do
+        while IFS= read -r d; do
           case "${d#"$1"/}" in *target*) ;; *) continue ;; esac
           if protected "$d/"; then echo "$1: $d is a protected directory, skipped" >&2; else echo "$d"; fi
         done < "$slots.all" |
@@ -313,9 +320,10 @@ data:
       }
       # "<atime> <size> <path>" of the files a pass may delete in slot $1: not
       # the lock files and markers, nothing below a deny-listed directory (the
-      # names protected() tests), and nothing in a git checkout inside the slot.
+      # names protected() tests), nothing in a git checkout inside the slot, and
+      # no path with a newline (see NL). Split a record with split_rec.
       slot_files() {
-        find "$1" -xdev -type d \( -name .git -o -name 'mirror*' -o -name 'rustup*' -o -name .rustup -o -name .cargo -o -name 'cargo-home*' -o -name registry -o -name toolchains -o -path '*/git/checkouts' -o -path '*/git/db' \) -prune -o \
+        find "$1" -xdev \( -path "*$NL*" -o -type d \( -name .git -o -name 'mirror*' -o -name 'rustup*' -o -name .rustup -o -name .cargo -o -name 'cargo-home*' -o -name registry -o -name toolchains -o -path '*/git/checkouts' -o -path '*/git/db' \) \) -prune -o \
           -type f ! -name '*.lock' ! -name .cargo-lock ! -name CACHEDIR.TAG ! -name .rustc_info.json -exec stat -c '%X %s %n' {} + 2>/dev/null |
         awk -v slot="$1" -v srcf="$slots.src" '
           BEGIN { while ((getline l < srcf) > 0) if (index(l, slot "/") == 1) c[++nc] = l }
@@ -324,11 +332,20 @@ data:
             for (i = 1; i <= nc; i++) if (index(p, c[i] "/") == 1) next
             print }'
       }
+      # Split a "<atime> <size> <path>" record $1 into at, sz and path. The path
+      # is everything after the second space, so spaces in it (and at its ends)
+      # survive; read's field splitting would trim them.
+      split_rec() {
+        at=${1%% *}
+        _rest=${1#* }
+        sz=${_rest%% *}
+        path=${_rest#* }
+      }
       # Find lock files next to the target, plus matching sibling
       # locks for ancestor slot directories (e.g. slot1.lock for
       # target/<key>/slot1/<workspace>/target).
       lock_files() {
-        find "$(dirname "$1")" -maxdepth 1 -type f -name '*.lock' ! -name Cargo.lock 2>/dev/null
+        find "$(dirname "$1")" -maxdepth 1 -type f -name '*.lock' ! -name Cargo.lock ! -path "*$NL*" 2>/dev/null
         ancestor=$(dirname "$1")
         while [ "$ancestor" != "$root" ] && [ "$ancestor" != / ]; do
           name=$(basename "$ancestor")
@@ -343,7 +360,7 @@ data:
       slot_locks() {
         {
           lock_files "$1"
-          while read -r nested; do
+          while IFS= read -r nested; do
             case "$nested" in "$1"/*) lock_files "$nested" ;; esac
           done < "$slots.all"
         } | sort -u
@@ -357,6 +374,13 @@ data:
       }
       # rm "$3" unless it was touched since $2 ($1: age or cap).
       rm_checked() {
+        # Only a plain absolute path below the volume root, whatever the caller
+        # parsed: no newline, no . or .. component.
+        case "$3" in
+          *"$NL"*|*/./*|*/../*|*/.|*/..) return 0 ;;
+          "$root"/*) ;;
+          *) return 0 ;;
+        esac
         ! protected_file "$3" || return 0
         ! protected "${3%/*}/" || return 0
         stat_out=$(stat -c '%X %Y' "$3" 2>/dev/null || echo "0 0")
@@ -379,8 +403,11 @@ data:
         scan_ts=$(date +%s)
         slot_files "$slot_dir" | sort -n > "$list"
         n=0
-        while read -r at sz path; do
+        while IFS= read -r rec; do
+          split_rec "$rec"
           [ "$at" -lt "$cutoff" ] || break
+          # Only files of this slot (find started there).
+          case "$path" in "$slot_dir"/*) ;; *) continue ;; esac
           rm_checked age "$cutoff" "$path"
           n=$((n + 1))
           if [ $((n % 200)) = 0 ]; then
@@ -393,7 +420,8 @@ data:
       prune_cap() {
         now_kb=$(used_kb "$root")
         n=0
-        while [ "$now_kb" -gt "$cap_kb" ] && read -r at sz path; do
+        while [ "$now_kb" -gt "$cap_kb" ] && IFS= read -r rec; do
+          split_rec "$rec"
           [ -e "$path" ] || continue
           # Cargo hard-links deps/* into debug/*: the space is freed only when
           # the last link goes, so a file with other links left frees nothing.
@@ -417,7 +445,7 @@ data:
         if [ "$mode" = cap ]; then
           : > "$slots.unlocked"
           : > "$slots.locks"
-          while read -r slot_dir; do
+          while IFS= read -r slot_dir; do
             busy=$(busy_pods "$pvc") || return $?
             if [ -n "$busy" ]; then echo "$pvc: in use by $busy, stopped"; return 3; fi
             if [ "$(used_kb "$root")" -le "$cap_kb" ]; then return 0; fi
@@ -440,7 +468,7 @@ data:
           locks=$(sort -u "$slots.locks")
           scan_ts=$(date +%s)
           : > "$list.unsorted"
-          while read -r slot_dir; do
+          while IFS= read -r slot_dir; do
             slot_files "$slot_dir" >> "$list.unsorted"
           done < "$slots.unlocked"
           sort -n "$list.unsorted" > "$list"
@@ -463,7 +491,7 @@ data:
           esac
           return 0
         fi
-        while read -r slot_dir; do
+        while IFS= read -r slot_dir; do
           busy=$(busy_pods "$pvc") || return $?
           if [ -n "$busy" ]; then echo "$pvc: in use by $busy, stopped"; return 3; fi
           locks=$(slot_locks "$slot_dir")
