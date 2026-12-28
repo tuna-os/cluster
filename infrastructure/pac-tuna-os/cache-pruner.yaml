@@ -26,10 +26,14 @@
 #      target and that hold a CACHEDIR.TAG or .rustc_info.json (cargo writes
 #      the marker in a real target directory), the outermost such directory
 #      when they nest (its files are pruned, and the CI locks of the nested
-#      ones are held too). It never looks under CARGO_HOME, .cargo, registry or
-#      git/checkouts, and a deny-list (git mirror, rustup toolchains,
-#      CARGO_HOME, registry, directories) is a second guard. A cachedir that
-#      is not a target directory (sccache, apt) is not touched.
+#      ones are held too). A git checkout (a directory with a .git entry)
+#      inside a slot is source, not build output: it ends the outer slot, and a
+#      target directory inside it is a slot of its own. It never looks under
+#      CARGO_HOME, .cargo, registry or git/checkouts, and a deny-list (git
+#      mirror, rustup toolchains, CARGO_HOME, registry, directories) is a
+#      second guard. The deny-list also applies inside a slot: the scans skip
+#      those directories, and no file below one is ever removed. A cachedir
+#      that is not a target directory (sccache, apt) is not touched.
 #   3. prunes each target directory only while holding flock -n on the CI's
 #      lock files, the *.lock files next to it (the CI flocks each target slot
 #      for the whole run; the exact names live in the repos' scripts/ci-pac-job,
@@ -230,8 +234,9 @@ data:
       # A directory is protected if it is, or is inside, one of these
       # components. The path is taken relative to the volume root $root, so
       # the name of the volume or of a workspace cannot match by accident.
-      # Only slot discovery uses this; files inside a slot are tested with
-      # protected_file only.
+      # Slot discovery uses it, and so does every delete (rm_checked): an
+      # outermost slot can hold anything below it, so a file whose directory is
+      # protected is never removed. slot_files prunes the same names in find.
       protected() {
         case "/${1#"$root"/}" in
           */.git/*|*/mirror*|*/rustup*|*/.rustup/*|*/.cargo/*|*/cargo-home*|*/registry/*|*/git/checkouts/*|*/git/db/*|*/toolchains/*) return 0 ;;
@@ -271,17 +276,53 @@ data:
       # another one (trybuild, cargo-in-cargo fixtures). The outermost is the
       # slot, so its own files are pruned and each file belongs to exactly one
       # slot; the nested ones are pruned as part of it, and slot_locks takes
-      # their CI locks too. Every marker directory, nested or not, goes to
-      # $slots.all for slot_locks.
+      # their CI locks too. Exception: a git checkout (a directory with a .git
+      # entry) between the two is source, so the outer slot stops there (see
+      # slot_files) and the target directory inside the checkout is a slot of
+      # its own. Every marker directory, nested or not, goes to $slots.all for
+      # slot_locks; every checkout directory goes to $slots.src.
       find_slots() {
-        find "$1" -xdev \( -name .cargo -o -name 'cargo-home*' -o -name registry -o -name checkouts -o -name .git \) -prune -o \
+        find "$1" -xdev \( -name .cargo -o -name 'cargo-home*' -o -name registry -o -name checkouts \) -prune -o \
+          -name .git -prune -print -o \
           -type f \( -name CACHEDIR.TAG -o -name .rustc_info.json \) -print 2>/dev/null |
-        while read -r f; do dirname "$f"; done | sort -u | tee "$slots.all" |
+        while IFS= read -r f; do
+          case "$f" in */.git) echo "S ${f%/.git}" ;; *) echo "M ${f%/*}" ;; esac
+        done > "$slots.raw"
+        sed -n 's/^S //p' "$slots.raw" | sort -u > "$slots.src"
+        sed -n 's/^M //p' "$slots.raw" | sort -u > "$slots.all"
         while read -r d; do
           case "${d#"$1"/}" in *target*) ;; *) continue ;; esac
           if protected "$d/"; then echo "$1: $d is a protected directory, skipped" >&2; else echo "$d"; fi
-        done |
-        awk '{ d[NR]=$0 } END { for (i=1;i<=NR;i++) { keep=1; for (j=1;j<=NR;j++) if (j!=i && index(d[i], d[j] "/")==1) keep=0; if (keep) print d[i] } }'
+        done < "$slots.all" |
+        awk -v srcf="$slots.src" '
+          BEGIN { while ((getline l < srcf) > 0) c[++nc] = l }
+          { d[NR] = $0 }
+          END {
+            for (i = 1; i <= NR; i++) {
+              keep = 1
+              for (j = 1; j <= NR && keep; j++) {
+                if (j == i || index(d[i], d[j] "/") != 1) continue
+                blocked = 0
+                for (k = 1; k <= nc; k++)
+                  if (length(c[k]) > length(d[j]) && index(c[k], d[j] "/") == 1 && index(d[i], c[k] "/") == 1) blocked = 1
+                if (!blocked) keep = 0
+              }
+              if (keep) print d[i]
+            }
+          }'
+      }
+      # "<atime> <size> <path>" of the files a pass may delete in slot $1: not
+      # the lock files and markers, nothing below a deny-listed directory (the
+      # names protected() tests), and nothing in a git checkout inside the slot.
+      slot_files() {
+        find "$1" -xdev -type d \( -name .git -o -name 'mirror*' -o -name 'rustup*' -o -name .rustup -o -name .cargo -o -name 'cargo-home*' -o -name registry -o -name toolchains -o -path '*/git/checkouts' -o -path '*/git/db' \) -prune -o \
+          -type f ! -name '*.lock' ! -name .cargo-lock ! -name CACHEDIR.TAG ! -name .rustc_info.json -exec stat -c '%X %s %n' {} + 2>/dev/null |
+        awk -v slot="$1" -v srcf="$slots.src" '
+          BEGIN { while ((getline l < srcf) > 0) if (index(l, slot "/") == 1) c[++nc] = l }
+          nc == 0 { print; next }
+          { p = $0; sub(/^[0-9]+ [0-9]+ /, "", p)
+            for (i = 1; i <= nc; i++) if (index(p, c[i] "/") == 1) next
+            print }'
       }
       # Find lock files next to the target, plus matching sibling
       # locks for ancestor slot directories (e.g. slot1.lock for
@@ -317,6 +358,7 @@ data:
       # rm "$3" unless it was touched since $2 ($1: age or cap).
       rm_checked() {
         ! protected_file "$3" || return 0
+        ! protected "${3%/*}/" || return 0
         stat_out=$(stat -c '%X %Y' "$3" 2>/dev/null || echo "0 0")
         f_at=${stat_out% *}
         f_mt=${stat_out#* }
@@ -335,7 +377,7 @@ data:
       # One age pass over slot $slot_dir.
       prune_slot() {
         scan_ts=$(date +%s)
-        find "$slot_dir" -xdev -type f ! -name '*.lock' ! -name .cargo-lock ! -name CACHEDIR.TAG ! -name .rustc_info.json -exec stat -c '%X %s %n' {} + 2>/dev/null | sort -n > "$list"
+        slot_files "$slot_dir" | sort -n > "$list"
         n=0
         while read -r at sz path; do
           [ "$at" -lt "$cutoff" ] || break
@@ -399,7 +441,7 @@ data:
           scan_ts=$(date +%s)
           : > "$list.unsorted"
           while read -r slot_dir; do
-            find "$slot_dir" -xdev -type f ! -name '*.lock' ! -name .cargo-lock ! -name CACHEDIR.TAG ! -name .rustc_info.json -exec stat -c '%X %s %n' {} + 2>/dev/null >> "$list.unsorted"
+            slot_files "$slot_dir" >> "$list.unsorted"
           done < "$slots.unlocked"
           sort -n "$list.unsorted" > "$list"
           [ -s "$list" ] || return 0

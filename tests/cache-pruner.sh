@@ -361,6 +361,36 @@ check "nested slot lock held, cap pass: outer slot skipped" \
 wait "$holder"
 echo "vol 1" > "$T/config/caps"
 
+# The outermost slot holds everything below it, but never the deny-listed
+# directories (git mirror, toolchains, CARGO_HOME, registry) nor a git checkout
+# (tuna-desktop's target/<key>/slotN/workspace holds .git and the sources next
+# to its own target directory). Files there are old, and must survive both
+# passes; the build output around them is pruned.
+deny_tree() {
+  setup; rm -rf "$r"; mkdir -p "$r"
+  outer=$r/ws/target; deny_files=
+  mk_target "$outer"; echo data > "$outer/debug/o"
+  mk_target "$outer/rustup/target"; mkdir -p "$outer/mirror/m" "$outer/toolchains/stable/lib" \
+    "$outer/home/.cargo/registry/cache" "$outer/cargo-home-x/bin" "$outer/git/db" "$outer/git/checkouts/c"
+  ws=$outer/key/slot1/workspace
+  mkdir -p "$ws/.git/objects/pack" "$ws/src" "$ws/target/debug"
+  echo sig > "$ws/target/CACHEDIR.TAG"; echo data > "$ws/target/debug/b"
+  for f in rustup/target/tool mirror/m/pack toolchains/stable/lib/libstd home/.cargo/registry/cache/crate \
+    cargo-home-x/bin/cargo git/db/pack git/checkouts/c/lib.rs key/slot1/workspace/.git/objects/pack/p key/slot1/workspace/src/main.rs; do
+    echo data > "$outer/$f"; deny_files="$deny_files $outer/$f"
+  done
+  # shellcheck disable=SC2086
+  old "$outer/debug/o" "$ws/target/debug/b" $deny_files
+}
+deny_kept='kept_all=0; for f in $deny_files; do [ -e "$f" ] || { echo "deleted: $f"; kept_all=1; }; done; [ "$kept_all" -eq 0 ]'
+deny_tree; run FAKE_PODS=
+check "age pass: deny-listed and checkout files inside an outer slot kept" "$deny_kept"
+check "age pass: build output around them pruned" '[ ! -e "$outer/debug/o" ] && [ ! -e "$ws/target/debug/b" ] && [ -e "$outer/CACHEDIR.TAG" ] && [ -e "$ws/target/CACHEDIR.TAG" ]'
+deny_tree; echo "vol 0" > "$T/config/caps"; run FAKE_PODS=
+check "cap pass: deny-listed and checkout files inside an outer slot kept" "$deny_kept"
+check "cap pass: build output around them pruned" '[ ! -e "$outer/debug/o" ] && [ ! -e "$ws/target/debug/b" ]'
+echo "vol 1" > "$T/config/caps"
+
 # No lock file: the pod check is repeated; busy before the slot stops the volume.
 setup; run FAKE_PODS= FAKE_BUSY_AFTER=1
 check "turns busy mid-run: stopped, nothing deleted" '[ -e $r/ws/target/debug/old ] && grep -q "stopped" $T/out'
