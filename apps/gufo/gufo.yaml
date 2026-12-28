@@ -1,0 +1,94 @@
+# Qwen4-35B-A3B on Gufo (https://github.com/gufo-org/gufo), tailnet only:
+# karnataka's `tailscale serve --tcp 8737` points at the Service's clusterIP.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gufo
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gufo
+  namespace: gufo
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: gufo
+  template:
+    metadata:
+      labels:
+        app: gufo
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: karnataka
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        # Under the default SELinux type, model loading dies with
+        # "Memory critical error".
+        seLinuxOptions:
+          type: spc_t
+      containers:
+        - name: gufo
+          image: ghcr.io/gufo-org/toolboxes/gufo-runtime@sha256:1a01863b63d4342e5c0f2ca0fc2be33e152421cee1f3f1ffc2b1a37603d25946
+          command:
+            - gufo
+            - serve
+            - llm
+            - --model=qwen4-35b-a3b-q4
+            - --served-model-name=qwen
+            - --host=0.0.0.0
+            - --port=8737
+            - --context=131072
+            - --cache-ram-bytes=8589934592
+          ports:
+            - name: http
+              containerPort: 8737
+          startupProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: "4"
+              memory: 40Gi
+            limits:
+              amd.com/gpu: 1
+              memory: 56Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /home/gufo/.local/share/gufo
+      volumes:
+        - name: data
+          hostPath:
+            path: /var/lib/tuna-ci-scratch/gufo-models
+            type: Directory
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gufo
+  namespace: gufo
+spec:
+  clusterIP: 10.43.133.37
+  selector:
+    app: gufo
+  ports:
+    - name: http
+      port: 8737
+      targetPort: http
