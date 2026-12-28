@@ -307,6 +307,60 @@ run FAKE_PODS=
 check "nested CI slot lock: free slot pruned" \
   '[ ! -e "$slot/workspace/target/debug/old" ] && [ -e "$r/ws/target/cache-key/slot1.lock" ]'
 
+# A cargo target directory can hold another one (trybuild, cargo-in-cargo
+# fixtures). The outermost marked directory is the slot, so the outer files are
+# pruned too and no file belongs to two slots.
+nested_tree() {
+  setup; rm -rf "$r"; mkdir -p "$r"
+  outer=$r/ws/target; inner=$r/ws/target/tests/x/target
+  mkdir -p "$outer/debug" "$inner/debug"
+  echo sig > "$outer/CACHEDIR.TAG"; echo sig > "$inner/CACHEDIR.TAG"
+  echo data > "$outer/debug/big"; echo data > "$inner/debug/small"
+}
+# 1 MiB files: only a cap pass that reaches both slots gets under the small
+# cap. (Cap 0 cannot be met: the markers are never deleted.)
+nested_big() {
+  dd if=/dev/zero of="$outer/debug/big" bs=1024 count=1024 2>/dev/null
+  dd if=/dev/zero of="$inner/debug/small" bs=1024 count=1024 2>/dev/null
+}
+nested_ok='[ ! -e "$outer/debug/big" ] && [ ! -e "$inner/debug/small" ] && [ -e "$outer/CACHEDIR.TAG" ] && [ -e "$inner/CACHEDIR.TAG" ] && [ "$rc" -eq 0 ] && ! grep -q "remains over cap" "$T/out"'
+nested_tree; nested_big; echo "vol 8" > "$T/config/caps"
+prune_script=$T/prune-smallcap.sh; run FAKE_PODS=; prune_script=$T/prune.sh
+check "nested target, cap pass: outer and inner files pruned, markers kept" "$nested_ok"
+nested_tree; echo "vol 1" > "$T/config/caps"; old "$outer/debug/big" "$inner/debug/small"; run FAKE_PODS=
+check "nested target, age pass: outer and inner files pruned, markers kept" "$nested_ok"
+echo "vol 1" > "$T/config/caps"
+
+# A held lock of a slot nested inside the outer slot skips the whole outer slot.
+# The inner lock is beside the inner target, or beside an ancestor of it.
+nested_lock() { # $1: lock file, $2: inner target dir (both below the outer slot)
+  nested_tree; rm -rf "$r/ws/target/tests"
+  inner=$r/ws/target/tests/$2; mkdir -p "$inner/debug"
+  echo sig > "$inner/CACHEDIR.TAG"; echo data > "$inner/debug/small"
+  old "$outer/debug/big" "$inner/debug/small"
+  lockf=$r/ws/target/tests/$1; echo > "$lockf"
+  flock -n "$lockf" -c 'sleep 3' & holder=$!
+  sleep 1
+  run FAKE_PODS=
+}
+nested_lock x/target.lock x/target
+check "nested slot lock held: outer slot skipped" \
+  '[ -e "$outer/debug/big" ] && [ -e "$inner/debug/small" ] && grep -q "locked by a run" "$T/out" && [ "$rc" -eq 0 ]'
+wait "$holder"; run FAKE_PODS=
+check "nested slot lock free: outer slot pruned" '[ ! -e "$outer/debug/big" ] && [ ! -e "$inner/debug/small" ] && [ -e "$lockf" ]'
+nested_lock slot1.lock slot1/work/target
+check "lock beside an ancestor of the nested slot held: outer slot skipped" \
+  '[ -e "$outer/debug/big" ] && [ -e "$inner/debug/small" ] && grep -q "locked by a run" "$T/out" && [ "$rc" -eq 0 ]'
+wait "$holder"; run FAKE_PODS=
+check "lock beside an ancestor of the nested slot free: outer slot pruned" '[ ! -e "$outer/debug/big" ] && [ ! -e "$inner/debug/small" ]'
+# The cap pass takes the nested locks too.
+nested_lock x/target.lock x/target
+echo "vol 0" > "$T/config/caps"; run FAKE_PODS=
+check "nested slot lock held, cap pass: outer slot skipped" \
+  '[ -e "$outer/debug/big" ] && [ -e "$inner/debug/small" ] && grep -q "locked by a run" "$T/out" && [ "$rc" -eq 0 ]'
+wait "$holder"
+echo "vol 1" > "$T/config/caps"
+
 # No lock file: the pod check is repeated; busy before the slot stops the volume.
 setup; run FAKE_PODS= FAKE_BUSY_AFTER=1
 check "turns busy mid-run: stopped, nothing deleted" '[ -e $r/ws/target/debug/old ] && grep -q "stopped" $T/out'

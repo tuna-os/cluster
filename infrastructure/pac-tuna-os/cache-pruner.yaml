@@ -24,8 +24,9 @@
 #      stops the volume),
 #   2. finds the cargo target directories: directories whose path contains
 #      target and that hold a CACHEDIR.TAG or .rustc_info.json (cargo writes
-#      the marker in a real target directory), the deepest such directory
-#      when they nest. It never looks under CARGO_HOME, .cargo, registry or
+#      the marker in a real target directory), the outermost such directory
+#      when they nest (its files are pruned, and the CI locks of the nested
+#      ones are held too). It never looks under CARGO_HOME, .cargo, registry or
 #      git/checkouts, and a deny-list (git mirror, rustup toolchains,
 #      CARGO_HOME, registry, directories) is a second guard. A cachedir that
 #      is not a target directory (sccache, apt) is not touched.
@@ -263,19 +264,24 @@ data:
                 if (covers(h[i], want[j]) || covers(want[j], h[i])) { print $2; next }
             }' | tr '\n' ' '
       }
-      # Cargo target directories under $1, deepest only: a marker
+      # Cargo target directories under $1, outermost only: a marker
       # (CACHEDIR.TAG or .rustc_info.json) in a path containing
       # target. The name keeps out other cachedirs (sccache,
-      # apt); protected() is the second guard.
+      # apt); protected() is the second guard. A target directory can hold
+      # another one (trybuild, cargo-in-cargo fixtures). The outermost is the
+      # slot, so its own files are pruned and each file belongs to exactly one
+      # slot; the nested ones are pruned as part of it, and slot_locks takes
+      # their CI locks too. Every marker directory, nested or not, goes to
+      # $slots.all for slot_locks.
       find_slots() {
         find "$1" -xdev \( -name .cargo -o -name 'cargo-home*' -o -name registry -o -name checkouts -o -name .git \) -prune -o \
           -type f \( -name CACHEDIR.TAG -o -name .rustc_info.json \) -print 2>/dev/null |
-        while read -r f; do dirname "$f"; done | sort -u |
-        awk '{ d[NR]=$0 } END { for (i=1;i<=NR;i++) { keep=1; for (j=1;j<=NR;j++) if (j!=i && index(d[j], d[i] "/")==1) keep=0; if (keep) print d[i] } }' |
+        while read -r f; do dirname "$f"; done | sort -u | tee "$slots.all" |
         while read -r d; do
           case "${d#"$1"/}" in *target*) ;; *) continue ;; esac
           if protected "$d/"; then echo "$1: $d is a protected directory, skipped" >&2; else echo "$d"; fi
-        done
+        done |
+        awk '{ d[NR]=$0 } END { for (i=1;i<=NR;i++) { keep=1; for (j=1;j<=NR;j++) if (j!=i && index(d[i], d[j] "/")==1) keep=0; if (keep) print d[i] } }'
       }
       # Find lock files next to the target, plus matching sibling
       # locks for ancestor slot directories (e.g. slot1.lock for
@@ -289,6 +295,17 @@ data:
           [ ! -f "$lock" ] || echo "$lock"
           ancestor=$(dirname "$ancestor")
         done
+      }
+      # The locks that guard slot $1: its own, plus those of every marked
+      # directory nested below it (a CI run holding an inner slot's lock keeps
+      # the whole outer slot).
+      slot_locks() {
+        {
+          lock_files "$1"
+          while read -r nested; do
+            case "$nested" in "$1"/*) lock_files "$nested" ;; esac
+          done < "$slots.all"
+        } | sort -u
       }
       # Run $run_cmd while holding flock -n on every given file.
       # Exit 75 if one is held.
@@ -362,7 +379,7 @@ data:
             busy=$(busy_pods "$pvc") || return $?
             if [ -n "$busy" ]; then echo "$pvc: in use by $busy, stopped"; return 3; fi
             if [ "$(used_kb "$root")" -le "$cap_kb" ]; then return 0; fi
-            locks=$(lock_files "$slot_dir")
+            locks=$(slot_locks "$slot_dir")
             nl=$(printf '\n_'); set -f; IFS=${nl%_}
             # shellcheck disable=SC2086
             set -- $locks
@@ -407,7 +424,7 @@ data:
         while read -r slot_dir; do
           busy=$(busy_pods "$pvc") || return $?
           if [ -n "$busy" ]; then echo "$pvc: in use by $busy, stopped"; return 3; fi
-          locks=$(lock_files "$slot_dir")
+          locks=$(slot_locks "$slot_dir")
           nl=$(printf '\n_'); set -f; IFS=${nl%_}
           # shellcheck disable=SC2086
           set -- $locks
