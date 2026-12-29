@@ -5,16 +5,17 @@ The observer runs in a pod and cannot see the host: memory, swap, PSI and
 /var come from `headroom.log`, per-repo CI cost from `ci-cost.md` (both in
 ~/.local/state/hive-lite, written by other hive-lite timers), and what uses the
 scratch disk from the root unit cluster-observer-du. This packs the latest of
-each into ConfigMap cluster-observer/cluster-observer-host (key
-host.json), which the observer CronJob mounts read-only.
+each, with a live memory reading (/proc and cgroup v2), into ConfigMap
+cluster-observer/cluster-observer-host (key host.json), which the observer
+CronJob mounts read-only.
 
     report-host.py            write the ConfigMap (kubectl, the host's kubeconfig)
     report-host.py --print    print host.json only
 
-Only numbers and the tuna-os ci-cost table leave the host: no paths beyond
-these three files and the fixed directory labels below (other entries of the
-scratch disk are numbered by size, never named), no environment, nothing
-else from the logs.
+Only numbers and the tuna-os ci-cost table leave the host: no paths, only the
+fixed directory and cgroup labels below (other entries of the scratch disk are
+numbered by size, never named; no process, unit or user names), no
+environment, nothing else from the logs.
 """
 import argparse
 import datetime as dt
@@ -37,6 +38,14 @@ DU_DIRS = {SCRATCH + "/local-path": "local_path", SCRATCH + "/konflux-scratch": 
            SCRATCH + "/konflux-cache": "konflux_cache", SCRATCH + "/k3s-etcd": "etcd",
            SCRATCH + "/pool": "pool", SCRATCH + "/gufo-models": "gufo_models",
            "/var/lib/rancher/k3s/agent/containerd": "containerd", "/var/lib/kubelet": "kubelet"}
+# Top-level cgroup -> report label, fixed like DU_DIRS. The kubelet's is
+# "kubepods.slice" with the systemd cgroup driver, "kubepods" with cgroupfs.
+CGROUPS = {"user.slice": "user", "system.slice": "system", "machine.slice": "machine",
+           "kubepods.slice": "kubepods", "kubepods": "kubepods"}
+# A sample is kept as "high pressure" past headroom.sh's warning thresholds.
+HIGH_AVAILABLE_GIB, HIGH_PSI = 16, 10
+MEMORY_KEYS = {"available_gib", "psi_some_avg10", "mem_shmem_gib"} | {
+    "cgroup_%s%s_gib" % (label, kind) for label in CGROUPS.values() for kind in ("", "_anon", "_swap")}
 
 
 def headroom(path):
@@ -89,6 +98,60 @@ def du(path):
     return out
 
 
+def number(path, pattern):
+    """First match of pattern in the file, as a float; None if there is none."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            m = re.search(pattern, f.read(), re.M)
+    except OSError:
+        return None
+    return float(m[1]) if m else None
+
+
+def memory(proc, cgroup_root, high_file, save):
+    """What holds memory now (shmem includes tmpfs; a cgroup's total includes
+    page cache, "anon" does not), plus the last high-pressure sample as high_mem_*
+    rows: the report is published hours apart and would miss a short spike."""
+    proc, cgroup_root = str(proc), str(cgroup_root)
+    meminfo = lambda key: number(os.path.join(proc, "meminfo"), r"^%s: +(\d{1,18}) kB$" % key)
+    gib = lambda n, unit=1: None if n is None else round(n * unit / 2**30, 1)
+    now = {"mem_shmem_gib": gib(meminfo("Shmem"), 1024)}
+    for name, label in CGROUPS.items():
+        for kind, file, pattern in [("", "memory.current", r"\A(\d{1,18})$"),
+                                    ("_anon", "memory.stat", r"^anon (\d{1,18})$"),
+                                    ("_swap", "memory.swap.current", r"\A(\d{1,18})$")]:
+            n = number(os.path.join(cgroup_root, name, file), pattern)
+            if n is not None:
+                now["cgroup_%s%s_gib" % (label, kind)] = gib(n)
+    now = {k: v for k, v in now.items() if v is not None}
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out = {**now, "memory_measured_at": stamp} if now else {}
+
+    available = gib(meminfo("MemAvailable"), 1024)
+    psi = number(os.path.join(proc, "pressure", "memory"), r"^some avg10=(\d{1,3}\.\d+) ")
+    if (available is not None and available < HIGH_AVAILABLE_GIB) or (psi is not None and psi > HIGH_PSI):
+        high = {**now, "available_gib": available, "psi_some_avg10": psi, "measured_at": stamp}
+        if save:
+            try:
+                with open(high_file, "w", encoding="utf-8") as f:
+                    json.dump(high, f)
+            except OSError as e:
+                print("cannot keep the high-pressure sample: %s" % e.strerror, file=sys.stderr)
+    else:
+        try:
+            with open(high_file, encoding="utf-8") as f:
+                high = json.load(f)
+        except (OSError, ValueError):
+            high = None
+    if isinstance(high, dict):
+        # Only known labels with numbers, and a timestamp, reach the public report.
+        kept = {k: v for k, v in high.items() if k in MEMORY_KEYS and isinstance(v, (int, float))}
+        if kept and re.fullmatch(r"[\d-]{10}T[\d:]{8}Z", str(high.get("measured_at"))):
+            kept["measured_at"] = high["measured_at"]
+            out.update(("high_mem_" + k.removeprefix("mem_"), v) for k, v in kept.items())
+    return out
+
+
 def ci_cost(path):
     """The '## Per repo' table of ci-cost.md -> columns, rows."""
     try:
@@ -116,11 +179,14 @@ def main():
     ap.add_argument("--print", action="store_true")
     ap.add_argument("--state", default=STATE)
     ap.add_argument("--du-file", default=DU_FILE)
+    ap.add_argument("--proc", default="/proc")
+    ap.add_argument("--cgroup-root", default="/sys/fs/cgroup")
     a = ap.parse_args()
     head = headroom(os.path.join(a.state, "headroom.log"))
     if head is not None:
         # In "headroom" so the observer's report table shows it as it is.
         head.update(du(a.du_file) or {})
+        head.update(memory(a.proc, a.cgroup_root, os.path.join(a.state, "memory-high.json"), not a.print))
     data = {"generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "headroom": head,
             "ci_cost": ci_cost(os.path.join(a.state, "ci-cost.md"))}
