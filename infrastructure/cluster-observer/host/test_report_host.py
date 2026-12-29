@@ -103,6 +103,14 @@ class Du(StateDir):
         self.assertEqual(out["disk_pool_gib"], 15.0)
         self.assertEqual(out["disk_other_gib"], 5.0)
 
+    def test_the_gufo_model_cache_has_its_own_row_and_is_not_other(self):
+        out = self.parse("8589934592\t/var/lib/tuna-ci-scratch/gufo-models\n" + self.TEXT)
+        self.assertEqual(out["disk_gufo_models_gib"], 8.0)
+        self.assertEqual(out["disk_other_gib"], 12.0)
+        # 8 GiB would be the largest unlisted entry if it were not listed.
+        self.assertEqual({k: v for k, v in out.items() if k.startswith("disk_other_")},
+                         {"disk_other_gib": 12.0, "disk_other_1_gib": 5.0})
+
     def test_largest_unlisted_entries_get_anonymous_rows(self):
         entries = "".join("%d\t/var/lib/tuna-ci-scratch/%s\n" % (n * 2**30, name) for n, name in
                           [(2, "a"), (9, "b c"), (4, ".d"), (6, "e"), (3, "f"), (5, "g")])

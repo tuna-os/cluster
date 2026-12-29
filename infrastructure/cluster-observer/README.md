@@ -187,6 +187,8 @@ The same table shows what uses karnataka's scratch disk (the "root" and
 throttled when etcd's I/O latency target is missed) and writes
 `/run/cluster-observer-du.txt`. `disk_pool_gib` is the ARC `tuna-ci-scratch`
 runner pool, `/var/lib/tuna-ci-scratch/pool`, as one total (no slot names).
+`disk_gufo_models_gib` is the gufo Deployment's hostPath model cache
+(`apps/gufo/gufo.yaml`).
 `disk_other_gib` is the rest of the disk.
 `disk_other_1_gib` to `disk_other_5_gib` are the largest top-level entries of
 the disk that are not in the list (1 GiB or more, not counting what the listed
