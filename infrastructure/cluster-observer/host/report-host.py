@@ -35,7 +35,7 @@ SCRATCH = "/var/lib/tuna-ci-scratch"
 # the disk may reach it. cluster-observer-du.service measures the same list.
 DU_DIRS = {SCRATCH + "/local-path": "local_path", SCRATCH + "/konflux-scratch": "konflux_scratch",
            SCRATCH + "/konflux-cache": "konflux_cache", SCRATCH + "/k3s-etcd": "etcd",
-           SCRATCH + "/pool": "pool",
+           SCRATCH + "/pool": "pool", SCRATCH + "/gufo-models": "gufo_models",
            "/var/lib/rancher/k3s/agent/containerd": "containerd", "/var/lib/kubelet": "kubelet"}
 
 
