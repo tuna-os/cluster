@@ -142,7 +142,7 @@ every issue body links to its section of `reports/latest.md`.
 | Pods (`#pods`) | containers crash-looping or stuck, OOMKilled in 24 h, restarted in the last hour | pods |
 | Flux (`#flux`) | Ready / not Ready / suspended, and the not-Ready ones | Flux objects |
 | k3s restarts (`#k3s-restarts`) | k3s starts per node in 24 h, bad node conditions | kubelet events; kept in state |
-| Host (`#host`) | karnataka memory, swap, PSI, /tmp, /var | host data ConfigMap |
+| Host (`#host`) | karnataka memory (and what holds it), swap, PSI, /tmp, /var | host data ConfigMap |
 | CI cost (`#ci-cost`) | per-repo GitHub-vs-cluster CI cost table | host data ConfigMap |
 
 Where it goes:
@@ -196,6 +196,15 @@ directories already cover). The report is public, so it has no names: read them
 on karnataka with `sort -rn /run/cluster-observer-du.txt`.
 `disk_kubelet_gib` leaves out the local volumes and subPaths mounted under
 `/var/lib/kubelet`: they are not kubelet data.
+What holds memory is read live by `report-host.py`: `mem_shmem_gib` (shared
+and tmpfs memory) and, for the fixed top-level cgroups `user`, `system`,
+`machine` and `kubepods`, `cgroup_<name>_gib` (all of it, page cache included),
+`_anon_gib` and `_swap_gib`. A cgroup that does not exist has no rows. The last
+sample with less than 16 GiB available or memory PSI over 10 is kept in
+`~/.local/state/hive-lite/memory-high.json` and shown as `high_mem_*`; check
+`high_mem_measured_at`, as it stays until the next such sample. The script runs
+every 15 minutes, so a shorter spike can be missed.
+
 The rows show up only while `headroom.log` is there. Install or update, as james
 on karnataka. A change to the script or the du unit, such as a new row, shows
 up only after this reinstall:

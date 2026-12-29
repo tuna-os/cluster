@@ -199,12 +199,86 @@ class DuUnit(StateDir):
         self.assertIn("\nSlice=user.slice\n", self.UNIT)
 
 
+class Memory(StateDir):
+    def fake(self, available_gib=54, psi="0.00"):
+        files = {"proc/meminfo": "MemTotal: 131072000 kB\nMemAvailable: %d kB\nShmem: %d kB\n"
+                                 % (available_gib * 2**20, 3 * 2**20),
+                 "proc/pressure/memory": "some avg10=%s avg60=0.00 avg300=0.00 total=1\n"
+                                         "full avg10=0.00 avg60=0.00 avg300=0.00 total=1\n" % psi}
+        for name, gib in [("user.slice", 2), ("kubepods.slice", 8), ("someones.slice", 4)]:
+            files["cg/%s/memory.current" % name] = "%d\n" % (gib * 2**30)
+            files["cg/%s/memory.stat" % name] = "anon %d\nfile 5\n" % (gib * 2**29)
+            files["cg/%s/memory.swap.current" % name] = "%d\n" % 2**30
+        for name, text in files.items():
+            (self.state / name).parent.mkdir(parents=True, exist_ok=True)
+            self.write(name, text)
+
+    def sample(self, save=True):
+        return rh.memory(self.state / "proc", self.state / "cg", self.state / "high.json", save)
+
+    def test_fixed_rows_only(self):
+        self.fake()
+        out = self.sample()
+        self.assertRegex(out.pop("memory_measured_at"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        # No system.slice here, so no system rows; someones.slice is never named.
+        self.assertEqual(out, {"mem_shmem_gib": 3.0,
+                               "cgroup_user_gib": 2.0, "cgroup_user_anon_gib": 1.0, "cgroup_user_swap_gib": 1.0,
+                               "cgroup_kubepods_gib": 8.0, "cgroup_kubepods_anon_gib": 4.0,
+                               "cgroup_kubepods_swap_gib": 1.0})
+
+    def test_last_high_pressure_sample_is_kept(self):
+        for kwargs in [{"available_gib": 1}, {"psi": "97.15"}]:
+            with self.subTest(kwargs):
+                self.fake(**kwargs)
+                high = self.sample()
+                self.assertEqual(high["high_mem_cgroup_kubepods_gib"], 8.0)
+                self.assertEqual(high["high_mem_available_gib"], kwargs.get("available_gib", 54))
+                self.assertEqual(high["high_mem_psi_some_avg10"], float(kwargs.get("psi", 0)))
+                self.fake()
+                self.write("cg/kubepods.slice/memory.current", "0\n")
+                calm = self.sample()
+                self.assertEqual(calm["cgroup_kubepods_gib"], 0.0)
+                self.assertEqual({k: v for k, v in calm.items() if k.startswith("high_")},
+                                 {k: v for k, v in high.items() if k.startswith("high_")})
+
+    def test_print_does_not_save(self):
+        self.fake(available_gib=1)
+        self.assertIn("high_mem_available_gib", self.sample(save=False))
+        self.assertFalse((self.state / "high.json").exists())
+
+    def test_saved_sample_adds_no_other_names_or_text(self):
+        self.fake()
+        for text in ["not json", "[1]", '{"someones_unit": 1, "cgroup_user_gib": "a name"}']:
+            with self.subTest(text):
+                self.write("high.json", text)
+                self.assertFalse([k for k in self.sample() if k.startswith("high_")])
+
+    def test_missing_and_malformed_inputs(self):
+        self.assertEqual(self.sample(), {})
+        self.fake()
+        self.write("proc/meminfo", "Shmem: lots kB\n")
+        self.write("proc/pressure/memory", "some avg10=. total=1\n")
+        self.write("cg/user.slice/memory.current", "max\n")
+        self.write("cg/user.slice/memory.stat", "anon -\n")
+        self.write("cg/user.slice/memory.swap.current", "9" * 400)
+        out = self.sample()
+        self.assertFalse([k for k in out if k.startswith(("cgroup_user", "mem_shmem", "high_"))])
+        self.assertEqual(out["cgroup_kubepods_gib"], 8.0)
+
+    def test_unwritable_state_does_not_stop_the_report(self):
+        self.fake(available_gib=1)
+        (self.state / "high.json").mkdir()
+        self.assertIn("high_mem_available_gib", self.sample())
+
+
 class Main(StateDir):
     DU = "10737418240\t/var/lib/rancher/k3s/agent/containerd\n 53687091200 /var/lib/tuna-ci-scratch\n"
 
     def report(self):
         argv = ["report-host.py", "--print", "--state", str(self.state),
-                "--du-file", str(self.state / "du.txt")]
+                "--du-file", str(self.state / "du.txt"),
+                # Not this machine's memory.
+                "--proc", str(self.state / "proc"), "--cgroup-root", str(self.state / "cg")]
         out = io.StringIO()
         with mock.patch("sys.argv", argv), redirect_stdout(out):
             self.assertEqual(rh.main(), 0)
@@ -221,6 +295,12 @@ class Main(StateDir):
     def test_missing_du_file_leaves_headroom_as_it_was(self):
         log = self.write("headroom.log", LINE)
         self.assertEqual(self.report(), rh.headroom(log))
+
+    def test_memory_rows_join_the_headroom_fields(self):
+        self.write("headroom.log", LINE)
+        (self.state / "proc").mkdir()
+        self.write("proc/meminfo", "Shmem: 2097152 kB\n")
+        self.assertEqual(self.report()["mem_shmem_gib"], 2.0)
 
     def test_missing_headroom_log_means_no_rows(self):
         self.write("du.txt", self.DU)
