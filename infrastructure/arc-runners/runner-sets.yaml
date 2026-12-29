@@ -33,7 +33,7 @@ spec:
               requests:
                 cpu: 50m
                 memory: 64Mi
-    maxRunners: 0
+    maxRunners: 2
     minRunners: 0
     runnerGroup: tuna-desktop-karnataka
     runnerScaleSetName: tuna-ci-24.04
@@ -141,7 +141,7 @@ spec:
               requests:
                 cpu: 50m
                 memory: 64Mi
-    maxRunners: 0
+    maxRunners: 2
     minRunners: 0
     runnerGroup: tuna-desktop-karnataka
     runnerScaleSetName: tuna-ci-26.04
@@ -249,7 +249,7 @@ spec:
               requests:
                 cpu: 50m
                 memory: 64Mi
-    maxRunners: 0
+    maxRunners: 4
     minRunners: 0
     runnerGroup: tuna-ci-bihar
     runnerScaleSetName: tuna-ci-bihar
@@ -344,7 +344,7 @@ spec:
               requests:
                 cpu: 50m
                 memory: 64Mi
-    maxRunners: 0
+    maxRunners: 1
     minRunners: 0
     runnerGroup: tuna-desktop-karnataka
     runnerScaleSetName: tuna-iso-gpu
