@@ -1,35 +1,37 @@
 # Cluster report
 
-Generated 2026-12-29T23:37:01Z by [cluster-observer](https://github.com/tuna-os/cluster/tree/main/infrastructure/cluster-observer). Read this first when diagnosing the cluster: current findings, then the numbers behind them. Same data: [`latest.json`](latest.json). One per day: [`daily/`](daily/). Scope: tuna-os infrastructure namespaces only.
+Generated 2026-12-30T04:07:03Z by [cluster-observer](https://github.com/tuna-os/cluster/tree/main/infrastructure/cluster-observer). Read this first when diagnosing the cluster: current findings, then the numbers behind them. Same data: [`latest.json`](latest.json). One per day: [`daily/`](daily/). Scope: tuna-os infrastructure namespaces only.
 
 ## Open findings
 
-None.
+| finding | issue | section |
+|---|---|---|
+| k3s on karnataka restarted 2 times in 24h | [tuna-os/cluster#254](https://github.com/tuna-os/cluster/issues/254) | [k3s restarts](#k3s-restarts) |
 
 ## PaC queue
 
 TaskRun queue time: creation to first step, minutes. TaskRuns still waiting count with their wait so far.
 
-`pac-tuna-os`: 0 waiting now; history since 2026-12-28T23:40:00Z.
+`pac-tuna-os`: 1 waiting now; history since 2026-12-29T04:13:00Z.
 
 | window | n | p50 | p90 | max |
 |---|---|---|---|---|
-| last 1 h | 22 | 0.1 | 0.1 | 0.1 |
-| last 24 h | 343 | 0.1 | 0.1 | 2.8 |
+| last 1 h | 26 | 0.1 | 0.1 | 0.7 |
+| last 24 h | 376 | 0.1 | 0.1 | 2.8 |
 
 ## PaC admission
 
 PipelineRun admission wait: creation to start, minutes. Pending runs count with their age so far; runs that finished without starting are left out.
 
-`pac-tuna-os`; history since 2026-12-28T23:40:00Z:
+`pac-tuna-os`; history since 2026-12-29T04:13:00Z:
 
 | repo | pending now | 1 h n | 1 h p50/p90/max | 24 h n | 24 h p50/p90/max |
 |---|---|---|---|---|---|
-| tuna-os/cluster | 0 | 4 | 0.0/0.0/0.0 | 31 | 0.0/0.0/0.1 |
-| tuna-os/gtk-office-suite | 0 | 4 | 0.0/0.0/0.0 | 111 | 0.0/0.0/0.8 |
-| tuna-os/installer | 0 | 2 | 0.0/0.0/0.0 | 29 | 0.0/0.0/0.8 |
-| tuna-os/tunaOS | 0 | 2 | 0.0/0.0/0.0 | 72 | 0.0/0.0/2.7 |
-| tuna-os/tunaos-packages | 0 | 4 | 0.0/0.0/0.0 | 25 | 0.0/0.0/0.4 |
+| tuna-os/cluster | 0 | 0 | - | 23 | 0.0/0.0/0.1 |
+| tuna-os/gtk-office-suite | 0 | 6 | 0.0/0.0/0.0 | 121 | 0.0/0.0/0.8 |
+| tuna-os/installer | 0 | 8 | 0.0/0.0/0.0 | 40 | 0.0/0.0/0.8 |
+| tuna-os/tunaOS | 0 | 5 | 0.0/0.0/0.0 | 83 | 0.0/0.0/0.2 |
+| tuna-os/tunaos-packages | 0 | 1 | 0.0/0.0/0.0 | 25 | 0.0/0.0/0.4 |
 
 ## PaC runs
 
@@ -37,24 +39,26 @@ Completed PaC PipelineRuns, last 24 h, with queue time per repo. Rates are of no
 
 | repo | runs | ok % | failed % | timeout % | cancelled | queue p50/p90 min |
 |---|---|---|---|---|---|---|
-| tuna-os/gtk-office-suite | 111 | 95 | 5 | 0 | 2 | 0.1/0.1 |
-| tuna-os/tunaOS | 71 | 97 | 3 | 0 | 0 | 0.1/0.1 |
-| tuna-os/cluster | 31 | 100 | 0 | 0 | 0 | 0.1/1.0 |
-| tuna-os/installer | 29 | 100 | 0 | 0 | 0 | 0.1/0.1 |
+| tuna-os/gtk-office-suite | 119 | 95 | 5 | 0 | 2 | 0.1/0.1 |
+| tuna-os/tunaOS | 82 | 98 | 2 | 0 | 0 | 0.1/0.1 |
+| tuna-os/installer | 40 | 100 | 0 | 0 | 0 | 0.1/0.1 |
 | tuna-os/tunaos-packages | 25 | 100 | 0 | 0 | 0 | 0.1/0.1 |
+| tuna-os/cluster | 23 | 100 | 0 | 0 | 0 | 0.1/1.0 |
 
 ## Pending pods
 
-None.
+| namespace | reason | pods | oldest min |
+|---|---|---|---|
+| pac-tuna-os | scheduled, starting | 1 | 1 |
 
 ## Nodes
 
 | node | CPU alloc | CPU req | CPU used now | CPU used mean | mem alloc GiB | mem req | mem used |
 |---|---|---|---|---|---|---|---|
-| bihar | 24.0 | 5.3 (22%) | 21% | 22% (90 min) | 62.6 | 12.8 (21%) | 5.6 (9%) |
-| karnataka | 28.0 | 3.1 (11%) | 44% | 48% (90 min) | 111.0 | 14.5 (13%) | 78.6 (71%) |
+| bihar | 24.0 | 4.9 (20%) | 23% | 20% (90 min) | 62.6 | 12.0 (19%) | 6.7 (11%) |
+| karnataka | 28.0 | 7.2 (26%) | 101% | 100% (90 min) | 111.0 | 30.7 (28%) | 82.9 (75%) |
 
-CPU requests by namespace (cores): bihar: `hive-lite` 4.2, `(other namespaces)` 0.6, `registry-cache` 0.3, `build-cache` 0.1; karnataka: `(other namespaces)` 1.5, `flux-system` 0.4, `default-tenant` 0.3, `arc-systems` 0.2, `konflux-operator` 0.1, `namespace-lister` 0.1
+CPU requests by namespace (cores): bihar: `hive-lite` 2.8, `pac-tuna-os` 1.1, `(other namespaces)` 0.6, `registry-cache` 0.3, `build-cache` 0.1; karnataka: `tuna-ci` 4.0, `(other namespaces)` 1.5, `flux-system` 0.4, `default-tenant` 0.3, `tekton-pipelines` 0.2, `arc-systems` 0.2
 
 ## Quota
 
@@ -63,15 +67,15 @@ requests.cpu, requests.memory and pods, plus any resource at 80% or more; all of
 | quota | resource | used | hard | % |
 |---|---|---|---|---|
 | flux-system/critical-pods-flux-system | pods | 3 | 1k | 0 |
-| hive-lite/hive-lite | pods | 9 | 24 | 38 |
-| hive-lite/hive-lite | requests.cpu | 4250m | 8 | 53 |
-| hive-lite/hive-lite | requests.memory | 8.2 GiB | 16.0 GiB | 52 |
-| pac-tuna-os/pac-tuna-os | pods | 0 | 60 | 0 |
-| pac-tuna-os/pac-tuna-os | requests.cpu | 0 | 44 | 0 |
-| pac-tuna-os/pac-tuna-os | requests.memory | 0.0 GiB | 96.0 GiB | 0 |
-| tuna-ci/runner-ceiling | pods | 0 | 14 | 0 |
-| tuna-ci/runner-ceiling | requests.cpu | 0 | 28 | 0 |
-| tuna-ci/runner-ceiling | requests.memory | 0.0 GiB | 82.0 GiB | 0 |
+| hive-lite/hive-lite | pods | 6 | 24 | 25 |
+| hive-lite/hive-lite | requests.cpu | 2750m | 8 | 34 |
+| hive-lite/hive-lite | requests.memory | 5.2 GiB | 16.0 GiB | 33 |
+| pac-tuna-os/pac-tuna-os | pods | 2 | 60 | 3 |
+| pac-tuna-os/pac-tuna-os | requests.cpu | 1100m | 44 | 3 |
+| pac-tuna-os/pac-tuna-os | requests.memory | 2.2 GiB | 96.0 GiB | 2 |
+| tuna-ci/runner-ceiling | pods | 1 | 14 | 7 |
+| tuna-ci/runner-ceiling | requests.cpu | 4 | 28 | 14 |
+| tuna-ci/runner-ceiling | requests.memory | 16.0 GiB | 82.0 GiB | 20 |
 
 ## PVCs
 
@@ -79,16 +83,31 @@ Highest use first.
 
 | PVC | node | used GiB | size GiB | % | inodes % |
 |---|---|---|---|---|---|
-| default-tenant/konflux-zot-data | karnataka | 648.0 | 915.8 | 71 | 18 |
-| build-cache/sccache | bihar | 914.4 | 1903.7 | 48 | 0 |
-| registry-cache/zot-build-cache | bihar | 914.4 | 1903.7 | 48 | 0 |
-| registry-cache/zot-data | bihar | 914.4 | 1903.7 | 48 | 0 |
-| hive-lite/hive-lite-cache-bihar | bihar | 395.8 | 1861.9 | 21 | 1 |
-| hive-lite/reef-data-bihar | bihar | 395.8 | 1861.9 | 21 | 1 |
+| tuna-ci/tuna-iso-gpu-runner-swbxd-containers-root | karnataka | 710.1 | 915.8 | 78 | 19 |
+| tuna-ci/tuna-iso-gpu-runner-swbxd-containers-runner | karnataka | 710.1 | 915.8 | 78 | 19 |
+| tuna-ci/tuna-iso-gpu-runner-swbxd-work | karnataka | 710.1 | 915.8 | 78 | 19 |
+| default-tenant/konflux-zot-data | karnataka | 704.2 | 915.8 | 77 | 19 |
+| build-cache/sccache | bihar | 923.2 | 1903.7 | 48 | 0 |
+| registry-cache/zot-build-cache | bihar | 923.2 | 1903.7 | 48 | 0 |
+| registry-cache/zot-data | bihar | 923.2 | 1903.7 | 48 | 0 |
+| hive-lite/hive-lite-cache-bihar | bihar | 450.4 | 1861.9 | 24 | 1 |
+| hive-lite/reef-data-bihar | bihar | 450.4 | 1861.9 | 24 | 1 |
 
 ## Pods
 
-None.
+Containers waiting in a bad state now, OOMKilled in the last 24 h, or restarted in the last hour.
+
+| namespace | workload | container | pods | waiting | restarts 1 h | restarts total | last OOMKill |
+|---|---|---|---|---|---|---|---|
+| cert-manager | deployment/cert-manager | cert-manager-controller | 1 | - | 1 | 2 | - |
+| cert-manager | deployment/cert-manager-cainjector | cert-manager-cainjector | 1 | - | 1 | 2 | - |
+| flux-system | deployment/helm-controller | manager | 1 | - | 1 | 20 | - |
+| flux-system | deployment/kustomize-controller | manager | 1 | - | 1 | 21 | - |
+| flux-system | deployment/notification-controller | manager | 1 | - | 1 | 2 | - |
+| flux-system | deployment/source-controller | manager | 1 | - | 1 | 20 | - |
+| integration-service | deployment/integration-service-controller-manager | manager | 1 | - | 1 | 2 | - |
+| konflux-operator | deployment/konflux-operator-controller-manager | manager | 1 | - | 1 | 3 | - |
+| tekton-kueue | deployment/tekton-kueue-controller-manager | manager | 1 | - | 1 | 3 | - |
 
 ## Flux
 
@@ -101,82 +120,82 @@ k3s starts per node (kubelet `Starting` events, kept in observer state). Why it 
 | node | starts 24 h | last start | bad conditions |
 |---|---|---|---|
 | bihar | 0 | - | - |
-| karnataka | 1 | 2026-12-29T21:30:00Z | - |
+| karnataka | 2 | 2026-12-30T04:03:00Z | - |
 
 ## Host
 
-karnataka, from `headroom.log` at 2026-12-29T23:27:18Z.
+karnataka, from `headroom.log` at 2026-12-30T03:42:52Z.
 
 | metric | value |
 |---|---|
-| disk_containerd_gib | 61.8 |
-| disk_du_measured_at | 2026-12-29T18:37:18Z |
+| disk_containerd_gib | 62.3 |
+| disk_du_measured_at | 2026-12-30T00:28:18Z |
 | disk_konflux_cache_gib | 4.0 |
-| disk_konflux_scratch_gib | 19.6 |
+| disk_konflux_scratch_gib | 21.0 |
 | disk_kubelet_gib | 0.1 |
 | disk_local_path_gib | 1.9 |
-| disk_other_1_gib | 158.2 |
-| disk_other_2_gib | 146.4 |
-| disk_other_3_gib | 95.2 |
+| disk_other_1_gib | 172.1 |
+| disk_other_2_gib | 161.5 |
+| disk_other_3_gib | 91.3 |
 | disk_other_4_gib | 65.7 |
 | disk_other_5_gib | 34.8 |
-| disk_other_gib | 476.3 |
-| disk_pool_gib | 58.3 |
-| disk_used_gib | 621.9 |
-| mem_available_gib | 48.2 |
-| node_bihar | cpu 16%, mem 7% |
-| node_karnataka | cpu 10%, mem 54% |
-| psi_io_some_avg10 | 0.00 |
-| psi_mem_some_avg10 | 0.00 |
+| disk_other_gib | 556.2 |
+| disk_pool_gib | 61.9 |
+| disk_used_gib | 707.4 |
+| mem_available_gib | 35.1 |
+| node_bihar | cpu 14%, mem 19% |
+| node_karnataka | cpu 57%, mem 65% |
+| psi_io_some_avg10 | 14.06 |
+| psi_mem_some_avg10 | 0.05 |
 | swap_total_mib | 8191 |
 | swap_used_mib | 8191 |
-| tmp_used_pct | 51 |
-| var_free_gib | 28 |
-| warnings | swap>=80%, /var<80G |
+| tmp_used_pct | 74 |
+| var_free_gib | 2 |
+| warnings | swap>=80%, /tmp>=60%, /var<80G |
 
 ## CI cost
 
-Per repo, GitHub Actions vs the PaC cluster, from `ci-cost.md` generated 2026-12-29T23:00:05Z. Column meanings are in that file's header.
+Per repo, GitHub Actions vs the PaC cluster, from `ci-cost.md` generated 2026-12-30T03:01:29Z. Column meanings are in that file's header.
 
 | repo | GH min/d by kind | Q-contrib min/d | GH jobs/d | GH q p50/p90 | req% | GH ok/fail/to | fork% | PaC runs | PaC req/used cm/d | PaC cost/run cm | PaC q p50/p90 | PaC exec p50/p90 | PaC ok/fail/to/cancel | cache GiB | rec | why |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| tunaOS | hosted-ubuntu 39479.8, self:runs-on=51600864414/runner=kvm-amd64 2723.2, hosted-ubuntu-arm 2086.5 | 67912 | 6027 | 0.1/1.3 | 4 | 93/3/0 | 0 | 875 | 143.9/294.5 | 1.5 | 0.1/0.1 | 0.3/0.5 | 97/2/0/1 | 1020 | GitHub | job-min/d PaC 73, GitHub 39584, either 7928 |
-| tuna-desktop | hosted-ubuntu 47389.9, self:tuna-ci-24.04 74.3, self:tuna-iso-gpu 4.5 | 58648 | 8814 | 0.1/2.7 | 7 | 91/9/0 | 0 | 136 | 279.7/154.2 | 18.5 | 1.1/11.0 | 15.2/28.3 | 51/41/0/8 | 200 | GitHub | job-min/d PaC 0, GitHub 46029, either 1439 |
-| gtk-office-suite | hosted-ubuntu 17349.6, hosted-ubuntu-arm 162.3 | 21806 | 2594 | 0.0/1.7 | 0 | 94/2/0 | 0 | 1557 | 15069.8/804.6 | 87.1 | 0.1/0.2 | 0.8/7.3 | 91/8/0/1 | 100 | GitHub | job-min/d PaC 0, GitHub 10466, either 7045 |
-| escape-hatch | hosted-ubuntu 10119.2, hosted-windows 1403.3, hosted-macos 340.1 | 14862 | 2632 | 0.1/1.8 | 5 | 94/4/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 15, GitHub 10942, either 1116 |
-| tunaos-packages | hosted-ubuntu 6338.8, hosted-ubuntu-arm 5848.2, self:runs-on=52440329886/runner=chain-amd64 135.1 | 13394 | 985 | 0.1/1.3 | 4 | 86/11/0 | 0 | 223 | 26.3/61.3 | 1.1 | 0.1/0.2 | 0.2/4.8 | 97/2/0/1 | 10 | GitHub | job-min/d PaC 3, GitHub 9254, either 3303 |
-| installer | hosted-ubuntu 3202.5, hosted-ubuntu-arm 230.7, self:tuna-iso-gpu 0.9 | 8300 | 2106 | 0.1/6.6 | 31 | 99/1/0 | 0 | 257 | 339.3/61.7 | 11.9 | 2.5/13.2 | 2.1/36.2 | 49/2/5/44 | 100 | split | job-min/d PaC 327, GitHub 1499, either 1607 |
-| compass | hosted-ubuntu 4361.2, hosted-ubuntu-arm 220.4 | 6000 | 992 | 0.1/3.3 | 0 | 96/2/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 0, GitHub 519, either 4062 |
-| ohio | hosted-ubuntu 2846.4, hosted-ubuntu-arm 479.3 | 3615 | 518 | 0.1/0.7 | 0 | 94/5/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 3057, either 267 |
-| tromso | hosted-ubuntu 2185.1, hosted-ubuntu-arm 628.0, self:runs-on=51204909237/runner=bst-amd64 12.8 | 3226 | 205 | 0.1/2.2 | 32 | 93/6/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 2894, either 6 |
-| spindle | hosted-ubuntu 2095.8, hosted-ubuntu-arm 1.4, larger:ubuntu-cca-77785908-7ef3-498a-9ae0-bbebb95125d3 1.1 | 2974 | 620 | 0.1/3.1 | 13 | 98/1/0 | 0 | 41 | 54.3/34.7 | 11.9 | 3.2/9.3 | 15.8/35.4 | 51/22/0/27 | 250 | split | job-min/d PaC 120, GitHub 8, either 1968 |
-| [private] | hosted-ubuntu 1869.6, hosted-macos 13.7, hosted-ubuntu-arm 12.4 | 2189 | 678 | 0.1/0.9 | 22 | 96/3/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 1859, either 35 |
-| bootables | hosted-ubuntu 1677.0 | 1757 | 119 | 0.1/1.8 | 0 | 88/3/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 0, GitHub 173, either 1503 |
-| hive-lite | hosted-ubuntu 991.7, larger:ubuntu-cca-77785908-7ef3-498a-9ae0-bbebb95125d3 0.5 | 1248 | 157 | 0.2/2.3 | 48 | 89/11/0 | 0 | 36 | 1715.6/3.3 | 428.8 | 3.3/15.3 | 18.9/30.0 | 28/38/3/31 | - | PaC | job-min/d PaC 732, GitHub 0, either 260 |
-| tuna-auth | hosted-ubuntu 524.7 | 639 | 206 | 0.1/1.4 | 11 | 96/4/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 1, GitHub 121, either 401 |
-| brussels | hosted-ubuntu 236.4, hosted-ubuntu-arm 163.0, self:runs-on=51398259535/runner=bst-amd64/image=ubuntu26-full-x64 4.7 | 528 | 97 | 0.2/2.2 | 24 | 93/3/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 427, either 4; BuildStream base rebuild suspected: WRONG |
-| tuna-remote | hosted-ubuntu 210.2 | 521 | 62 | 0.8/12.2 | 0 | 89/11/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 174, either 35 |
-| fisherman | hosted-ubuntu 391.3, hosted-ubuntu-arm 9.9 | 494 | 111 | 0.2/2.3 | 16 | 92/5/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 388, either 12 |
+| tunaOS | hosted-ubuntu 39069.8, self:runs-on=51600864414/runner=kvm-amd64 2930.7, hosted-ubuntu-arm 2082.9 | 63423 | 6027 | 0.1/1.0 | 4 | 93/3/0 | 0 | 859 | 136.0/211.4 | 1.4 | 0.1/0.1 | 0.3/0.4 | 98/1/0/1 | 1020 | GitHub | job-min/d PaC 71, GitHub 39186, either 7881 |
+| tuna-desktop | hosted-ubuntu 49034.0, self:tuna-ci-24.04 86.2, self:tuna-iso-gpu 4.8 | 60094 | 9330 | 0.1/2.0 | 7 | 92/8/0 | 0 | 124 | 203.6/132.2 | 14.8 | 1.0/7.8 | 14.6/25.6 | 51/42/0/7 | 200 | GitHub | job-min/d PaC 0, GitHub 47658, either 1466 |
+| gtk-office-suite | hosted-ubuntu 16082.9, hosted-ubuntu-arm 186.3 | 17391 | 2511 | 0.0/0.6 | 0 | 95/2/0 | 0 | 1571 | 15414.0/810.2 | 88.3 | 0.1/0.2 | 0.8/7.3 | 91/8/0/1 | 100 | GitHub | job-min/d PaC 0, GitHub 9858, either 6410 |
+| tunaos-packages | hosted-ubuntu 6353.2, hosted-ubuntu-arm 5752.5, self:runs-on=52440329886/runner=chain-amd64 135.1 | 13091 | 998 | 0.1/1.0 | 4 | 86/11/0 | 0 | 228 | 26.4/62.7 | 1.0 | 0.1/0.1 | 0.2/4.8 | 97/2/0/1 | 10 | GitHub | job-min/d PaC 3, GitHub 9214, either 3262 |
+| escape-hatch | hosted-ubuntu 10068.6, hosted-windows 1256.5, hosted-macos 312.8 | 12746 | 2429 | 0.1/1.3 | 5 | 94/4/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 14, GitHub 10711, either 1068 |
+| compass | hosted-ubuntu 4619.3, hosted-ubuntu-arm 240.4 | 5612 | 1065 | 0.1/2.3 | 0 | 96/2/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 0, GitHub 565, either 4294 |
+| installer | hosted-ubuntu 3743.1, hosted-ubuntu-arm 252.6, self:tuna-iso-gpu 0.9 | 4942 | 2304 | 0.1/1.4 | 31 | 98/2/0 | 0 | 261 | 339.4/62.7 | 11.7 | 2.5/13.1 | 1.6/35.3 | 50/2/5/43 | 100 | split | job-min/d PaC 361, GitHub 1547, either 2088 |
+| ohio | hosted-ubuntu 3127.3, hosted-ubuntu-arm 501.6 | 3849 | 549 | 0.1/0.6 | 0 | 94/5/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 3349, either 279 |
+| tromso | hosted-ubuntu 1696.7, hosted-ubuntu-arm 628.0, self:runs-on=51284788578/runner=bst-amd64 9.8 | 2601 | 201 | 0.1/1.1 | 35 | 94/5/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 2405, either 6 |
+| [private] | hosted-ubuntu 1980.9, hosted-macos 14.7, hosted-ubuntu-arm 13.3 | 2320 | 720 | 0.1/0.9 | 23 | 96/3/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 1971, either 36 |
+| spindle | hosted-ubuntu 2073.2, hosted-ubuntu-arm 1.4, larger:ubuntu-cca-77785908-7ef3-498a-9ae0-bbebb95125d3 1.1 | 2264 | 608 | 0.1/0.8 | 13 | 99/1/0 | 0 | 41 | 54.3/34.7 | 11.9 | 3.2/9.3 | 15.8/35.4 | 51/22/0/27 | 250 | split | job-min/d PaC 126, GitHub 8, either 1940 |
+| bootables | hosted-ubuntu 1583.6 | 1636 | 117 | 0.1/1.4 | 0 | 88/3/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 0, GitHub 124, either 1459 |
+| hive-lite | hosted-ubuntu 1128.3, larger:ubuntu-cca-77785908-7ef3-498a-9ae0-bbebb95125d3 0.5 | 1206 | 167 | 0.1/0.8 | 45 | 90/10/0 | 0 | 32 | 1746.2/2.7 | 490.8 | 4.1/16.8 | 26.4/30.2 | 18/43/4/36 | - | PaC | job-min/d PaC 855, GitHub 0, either 273 |
+| tuna-auth | hosted-ubuntu 571.0 | 634 | 204 | 0.1/0.6 | 11 | 97/2/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 1, GitHub 121, either 447 |
+| fisherman | hosted-ubuntu 418.7, hosted-ubuntu-arm 10.6 | 529 | 119 | 0.2/2.3 | 16 | 92/5/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 416, either 13 |
 | tuna-mail | hosted-ubuntu 471.2 | 482 | 51 | 0.1/0.5 | 0 | 96/4/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 0, GitHub 0, either 471 |
-| bst-image-template | hosted-ubuntu 408.4 | 417 | 38 | 0.1/0.6 | 0 | 93/0/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 408, either 0 |
-| athens | hosted-ubuntu 376.3 | 381 | 56 | 0.1/0.1 | 0 | 96/4/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 376, either 0 |
+| bst-image-template | hosted-ubuntu 470.9 | 477 | 46 | 0.1/0.4 | 0 | 93/0/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 470, either 0 |
+| brussels | hosted-ubuntu 198.2, hosted-ubuntu-arm 160.1, self:runs-on=51398259535/runner=bst-amd64/image=ubuntu26-full-x64 4.3 | 424 | 90 | 0.1/1.1 | 24 | 95/2/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 388, either 3; BuildStream base rebuild suspected: WRONG |
+| athens | hosted-ubuntu 404.8 | 410 | 60 | 0.1/0.1 | 0 | 96/4/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 404, either 0 |
 | remora | hosted-ubuntu 300.2 | 354 | 92 | 0.2/1.5 | 13 | 92/8/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 293, either 6 |
-| ci | hosted-ubuntu 153.4, self:runs-on=51434699741/runner=konflux-amd64 37.7, self:runs-on=51522101743/runner=konflux-amd64 35.2 | 320 | 20 | 0.1/0.3 | 0 | 92/6/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 187, either 127 |
-| blueshell | hosted-ubuntu 237.1, hosted-ubuntu-arm 20.1 | 288 | 42 | 0.1/1.3 | 0 | 100/0/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 0, GitHub 54, either 202 |
-| bootc-vdi | hosted-ubuntu 265.7 | 274 | 28 | 0.1/0.5 | 0 | 65/29/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 262, either 3 |
+| bootc-vdi | hosted-ubuntu 337.5 | 348 | 37 | 0.1/0.4 | 0 | 64/30/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 333, either 3 |
+| ci | hosted-ubuntu 154.5, self:runs-on=51434699741/runner=konflux-amd64 37.7, self:runs-on=51522101743/runner=konflux-amd64 35.2 | 321 | 22 | 0.1/0.3 | 0 | 92/6/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 187, either 128 |
 | iso-builder | hosted-ubuntu 204.1, self:tuna-iso-gpu 29.5, hosted-windows 0.8 | 264 | 62 | 0.1/0.8 | 18 | 99/1/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 230, either 4 |
-| docs | hosted-ubuntu 79.5, hosted-macos 11.9 | 218 | 206 | 0.2/1.2 | 7 | 93/7/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 2, GitHub 45, either 43 |
+| blueshell | hosted-ubuntu 212.6, hosted-ubuntu-arm 20.1 | 243 | 40 | 0.1/1.0 | 0 | 99/1/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 0, GitHub 54, either 178 |
+| tuna-remote | hosted-ubuntu 167.9 | 184 | 47 | 0.1/0.8 | 0 | 82/18/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 122, either 45 |
+| docs | hosted-ubuntu 83.7, hosted-macos 12.6 | 179 | 220 | 0.1/0.9 | 7 | 93/7/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 2, GitHub 47, either 45 |
 | tacklebox | hosted-ubuntu 134.8, hosted-ubuntu-arm 0.6, hosted-macos 0.4 | 148 | 50 | 0.1/0.4 | 20 | 100/0/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 95, either 41 |
 | bluefin-cli | hosted-ubuntu 71.6, hosted-windows 21.1, hosted-macos 6.6 | 140 | 115 | 0.1/0.8 | 36 | 100/0/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 92, either 6 |
-| tuta-unofficial-sdk | hosted-ubuntu 125.2 | 130 | 18 | 0.1/0.6 | 0 | 100/0/0 | 30 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 123, either 1 |
-| gnome-extensions-store | hosted-ubuntu 61.8, hosted-ubuntu-arm 4.0 | 93 | 37 | 0.1/2.4 | 0 | 98/2/0 | 3 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 43, either 22 |
+| tuta-unofficial-sdk | hosted-ubuntu 117.0 | 121 | 17 | 0.1/0.6 | 0 | 100/0/0 | 18 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 115, either 1 |
 | proton-unofficial-sdk | hosted-ubuntu 35.4, hosted-ubuntu-arm 16.6 | 88 | 37 | 0.5/2.4 | 0 | 100/0/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 0, GitHub 0, either 52 |
 | valent | hosted-ubuntu 64.1, hosted-ubuntu-arm 9.9 | 79 | 16 | 0.1/1.1 | 0 | 63/35/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 52, either 21 |
+| gnome-extensions-store | hosted-ubuntu 63.7, hosted-ubuntu-arm 4.2 | 78 | 39 | 0.1/0.5 | 0 | 98/2/0 | 3 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 44, either 23 |
 | Tavern | hosted-ubuntu 59.8 | 73 | 67 | 0.1/0.3 | 9 | 97/3/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 47, either 12 |
+| tuna-system | hosted-ubuntu 56.3, hosted-ubuntu-arm 5.3 | 69 | 55 | 0.1/0.3 | 0 | 90/10/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 60, either 0 |
 | mandelbrot | hosted-ubuntu 62.0 | 65 | 9 | 0.1/0.7 | 11 | 94/2/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 50, either 11 |
-| tuna-system | hosted-ubuntu 45.6, hosted-ubuntu-arm 4.3 | 56 | 45 | 0.1/0.2 | 0 | 90/10/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 49, either 0 |
 | quickcast | hosted-ubuntu 42.2 | 50 | 24 | 0.1/0.9 | 0 | 98/2/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 0, GitHub 0, either 42 |
+| .github | hosted-ubuntu 13.1 | 44 | 95 | 0.1/0.9 | 0 | 100/0/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 0, GitHub 0, either 13 |
 | bst-ci | hosted-ubuntu 38.1 | 43 | 26 | 0.1/0.5 | 15 | 99/1/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 36, either 1 |
-| .github | hosted-ubuntu 10.9 | 38 | 84 | 0.1/0.9 | 0 | 100/0/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 0, GitHub 0, either 10 |
 | homebrew-tap | hosted-ubuntu 20.6 | 25 | 26 | 0.1/0.3 | 0 | 100/0/0 | 0 | - | -/- | - | -/- | -/- | - | - | GitHub | job-min/d PaC 0, GitHub 18, either 1 |
 | ccleft | hosted-ubuntu 10.2 | 16 | 17 | 0.1/0.8 | 0 | 100/0/0 | 0 | - | -/- | - | -/- | -/- | - | - | split | job-min/d PaC 0, GitHub 0, either 10 |
