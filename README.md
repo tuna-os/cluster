@@ -25,7 +25,7 @@ infrastructure/
   registry-cache/         zot pull-through image cache on bihar (node-mirror.yaml: the NodePort, guarded)
   build-cache/            sccache over rclone WebDAV on bihar, plus nightly eviction
   tekton-config/          the one key we own in Tekton's config-defaults (guarded)
-  konflux-config/         the one field we own in the Konflux CR: build-service's memory limit
+  konflux-config/         the one field we own in the Konflux CR: build-service's memory limit (guarded)
   kueue/                  Kueue, the admission queue for PipelineRuns
   tekton-kueue/           hands PipelineRuns to Kueue: queues, per-repository caps, priorities
   utah-packages-placement/ node placement, scratch volumes and cleanup for the utah-packages Konflux builds

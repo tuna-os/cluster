@@ -14,6 +14,7 @@ in step: a path added here must be added there in the same pull request.
 | `clusters/**` | Flux itself (`clusters/home/flux-system/`), which layers Flux manages (`suspend`, `prune`), and the entry point to the private personal-services repository. |
 | `components/**` | `adopt-safe`: the Merge and no-prune annotations that keep Flux from restarting workloads or deleting state. |
 | `infrastructure/tekton-config/**` | Cluster-wide Tekton pod defaults for PaC and Konflux: node placement (the bihar taint toleration). |
+| `infrastructure/konflux-config/**` | The `Konflux` CR, which drives the whole operator-managed Konflux install. |
 | `infrastructure/registry-cache/node-mirror.yaml` | The NodePort 30500 every node's containerd pulls images through. |
 | `.sops.yaml`, `**/*.sops.yaml` | SOPS recipients and encrypted Secrets. |
 | `.tekton/**`, `scripts/**`, `.gitleaks.toml` | The required check itself and the secret scan. |

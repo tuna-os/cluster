@@ -4,6 +4,7 @@
 /clusters/                                     @hanthor
 /components/                                   @hanthor
 /infrastructure/tekton-config/                 @hanthor
+/infrastructure/konflux-config/                @hanthor
 /infrastructure/registry-cache/node-mirror.yaml @hanthor
 /.sops.yaml                                    @hanthor
 *.sops.yaml                                    @hanthor

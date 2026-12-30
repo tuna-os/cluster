@@ -24,6 +24,13 @@ class BuildServiceMemory(unittest.TestCase):
         flux = (ROOT / "clusters/home/infrastructure.yaml").read_text()
         self.assertIn("path: ./infrastructure/konflux-config\n", flux)
 
+    def test_layer_needs_a_code_owner_review(self):
+        # The CR drives the whole Konflux install: any field can be set here.
+        owners = (ROOT / ".github/CODEOWNERS").read_text()
+        self.assertRegex(owners, r"(?m)^/infrastructure/konflux-config/\s+@hanthor$")
+        policy = (ROOT / "GUARDED_PATHS.md").read_text()
+        self.assertIn("\n| `infrastructure/konflux-config/**` |", policy)
+
 
 if __name__ == "__main__":
     unittest.main()
