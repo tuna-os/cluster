@@ -47,8 +47,9 @@ trims idle units from the shared Cargo cache when `/var` has under 100G free.
   writer on nvme1n1 raised it to ≤ 16 ms (2026-12-21).
 - Both nodes Ready; `kubectl get --raw '/readyz?verbose' | grep etcd`.
 - karnataka `/var` at least 100G free: `df -h /var` on the host. The kubelet and
-  cluster-observer do not see this disk (their "root" is the scratch disk); only
-  host timers watch it (`hive-lite-headroom`, `hive-lite-trim-cargo`).
+  cluster-observer do not see this disk (their "root" is the scratch disk); host
+  timers watch it (`hive-lite-headroom`, `hive-lite-trim-cargo`), and
+  cluster-observer files `var/karnataka` from what `hive-lite-headroom` logged.
 
 Before moving a sustained heavy writer onto nvme1n1, measure the fsync p99
 under it. `system.slice` has an io.latency target of 5 ms on nvme1n1

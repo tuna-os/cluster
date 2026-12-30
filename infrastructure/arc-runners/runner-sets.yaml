@@ -372,6 +372,7 @@ spec:
                   #                main, schedule and workflow_dispatch
                   #   tuna-desktop runa-gpu.yml (what the shells cost on a GPU) on workflow_dispatch,
                   #                from main or the proof of concept's branch
+                  #   corral       gpu-probe.yml and sunshine-gpu.yml on workflow_dispatch from main
                   # Pull-request events and every other repository are refused.
                   # Test: infrastructure/arc-runners/test_job_started_hook.py
                   set -euo pipefail
@@ -385,6 +386,7 @@ spec:
                   workflow="${GITHUB_WORKFLOW_REF:-}"
                   icefish=tuna-os/tunaOS/.github/workflows/build-icefish.yml
                   runa=tuna-os/tuna-desktop/.github/workflows/runa-gpu.yml
+                  corral=tuna-os/corral/.github/workflows
                   case "$repo" in
                     tuna-os/iso-builder)
                       [[ "$event" == workflow_dispatch ]] || deny "event '$event' of $repo is not workflow_dispatch"
@@ -409,7 +411,13 @@ spec:
                         *) deny "ref '$ref' of $repo is not refs/heads/main or refs/heads/claude/upbeat-dirac-m6jn8d" ;;
                       esac
                       ;;
-                    *) deny "repository '$repo' is not tuna-os/iso-builder, tuna-os/tunaOS, tuna-os/installer or tuna-os/tuna-desktop" ;;
+                    tuna-os/corral)
+                      [[ "$workflow" == "$corral"/gpu-probe.yml@* || "$workflow" == "$corral"/sunshine-gpu.yml@* ]] \
+                        || deny "workflow '$workflow' is not $corral/gpu-probe.yml or $corral/sunshine-gpu.yml"
+                      [[ "$event" == workflow_dispatch ]] || deny "event '$event' of $repo is not workflow_dispatch"
+                      [[ "$ref" == refs/heads/main ]] || deny "ref '$ref' of $repo is not refs/heads/main"
+                      ;;
+                    *) deny "repository '$repo' is not tuna-os/iso-builder, tuna-os/tunaOS, tuna-os/installer, tuna-os/tuna-desktop or tuna-os/corral" ;;
                   esac
                   echo "tuna-iso-gpu runner admitted $event from $repo@$ref"
             image: localhost/tuna-ci-runner:24.04-2.338.2-202611070451
