@@ -35,6 +35,7 @@ the next run reads them (the ConfigMap is mounted, no rebuild).
 | `pvc/<ns>/<name>` | a PVC >= 85% full, bytes or inodes (kubelet stats/summary). Bytes are not filed for a volume of the scratch storage class, or one the size of its node's root filesystem: it reports a shared filesystem that `disk/...` watches (while that collector is on with a threshold no higher). Such a volume stays in the report's PVC table | tuna-os/cluster |
 | `disk/<node>/<root\|tuna-ci-scratch>` | the node root filesystem (kubelet `node.fs`) or the tuna-ci-scratch volume >= 80% used (`disk.used_pct`). The scratch figure is the filesystem behind PVCs of storage class `tuna-ci-scratch`, so it is only measured on a node while such a PVC is mounted there. At >= 90% (`disk.killswitch_pct`) on a node in `disk.killswitch_nodes` the kill-switch fires, see below. karnataka's root is the shared scratch disk, where kubelet image GC only starts at 87% (see [`docs/control-plane.md`](../../docs/control-plane.md)), so use in the low 70s is expected; the alert at 80% still comes before image GC and the 90% kill-switch. A local-path PVC on karnataka, such as `default-tenant/konflux-zot-data`, reports the usage of the whole filesystem, so its figure in the PVC table is not the size of that volume | tuna-os/cluster |
 | `var/karnataka` | karnataka's `/var` has less than 100 GiB free (`var.min_free_gib`), from `var_free_gib` in the [host data](#host-data-karnataka). With the ConfigMap or `headroom.log` older than `report.host_stale_minutes` (60), or no figure, the collector errors: nothing is filed and an open issue stays open | tuna-os/cluster |
+| `cache/<name>` | a PaC cache volume on karnataka's `/var` (`tuna-desktop`, `gtk-office-suite`) is more than 10 GiB (`cache.margin_gib`) over its cap (`cache.caps_gib`, the same as `caps-karnataka` of the [pruner](../pac-tuna-os/cache-pruner.yaml); a test checks it), from `cache_*_gib` in the [host data](#host-data-karnataka). With the ConfigMap older than `report.host_stale_minutes`, the `du` measurement older than `cache.du_stale_hours` (13, two `du` intervals) or a size missing, the collector errors: an open issue stays open. A cache whose size is there is still filed | tuna-os/cluster |
 | `node-restart/<node>` | 2+ kubelet `Starting` events (one per k3s start) in 24 h. Starts more than 5 minutes older than the Node object are not counted: a node that left and joined again under the same name, such as the AWS spot machine `aws-utah`, has not restarted | tuna-os/cluster |
 | `node-condition/<node>/<type>` | Ready not True, or Memory/Disk/PID pressure | tuna-os/cluster |
 
@@ -44,7 +45,7 @@ pod churn.
 
 Not visible from a pod, so not checked: the host journal (why k3s
 restarted), host disk beyond the root filesystem, the scratch volume and the
-free space of karnataka's `/var` (from the host data), containerd's image store.
+free space of karnataka's `/var` and the size of its PaC caches (from the host data), containerd's image store.
 On karnataka `node.fs` is the scratch disk, because `/var/lib/kubelet` is bind-mounted from it: the
 `root` finding and the kill-switch do **not** cover karnataka's `/var`; `var/karnataka` does (alert only).
 
@@ -192,6 +193,10 @@ runner pool, `/var/lib/tuna-ci-scratch/pool`, as one total (no slot names).
 `disk_gufo_models_gib` is the gufo Deployment's hostPath model cache
 (`apps/gufo/gufo.yaml`).
 `disk_other_gib` is the rest of the disk.
+`cache_tuna_desktop_gib` and `cache_gtk_office_suite_gib` are the PaC cache
+volumes `/var/lib/tuna-ci-cache/{tuna-desktop,gtk-office-suite}`. They are on
+`/var`, not on the scratch disk, so the same unit measures them with a separate
+`du` that follows the symlink, and they are not part of `disk_other_gib`.
 `disk_other_1_gib` to `disk_other_5_gib` are the largest top-level entries of
 the disk that are not in the list (1 GiB or more, not counting what the listed
 directories already cover). The report is public, so it has no names: read them

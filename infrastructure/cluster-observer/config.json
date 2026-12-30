@@ -12,6 +12,7 @@
     "pvc",
     "disk",
     "var",
+    "cache",
     "nodes"
   ],
   "github": {
@@ -131,6 +132,14 @@
   },
   "var": {
     "min_free_gib": 100
+  },
+  "cache": {
+    "caps_gib": {
+      "tuna-desktop": 40,
+      "gtk-office-suite": 40
+    },
+    "margin_gib": 10,
+    "du_stale_hours": 13
   },
   "run_comment": {
     "namespace": "pac-tuna-os",

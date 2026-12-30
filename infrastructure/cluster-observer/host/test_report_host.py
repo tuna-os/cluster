@@ -131,13 +131,27 @@ class Du(StateDir):
         self.assertNotIn("disk_other_gib", out)
         self.assertEqual(out["disk_containerd_gib"], 20.0)
 
+    def test_cache_directories_have_their_own_rows_and_are_not_on_the_scratch_disk(self):
+        caches = ("45097156608\t/var/lib/tuna-ci-cache/tuna-desktop\n"
+                  "3221225472\t/var/lib/tuna-ci-cache/gtk-office-suite\n")
+        plain, out = self.parse(self.TEXT), self.parse(caches + self.TEXT)
+        self.assertEqual((out.pop("cache_tuna_desktop_gib"), out.pop("cache_gtk_office_suite_gib")), (42.0, 3.0))
+        # Neither disk_other_gib nor the numbered rows change.
+        self.assertEqual({k: v for k, v in out.items() if k != "disk_du_measured_at"},
+                         {k: v for k, v in plain.items() if k != "disk_du_measured_at"})
+
+    def test_cache_rows_survive_without_scratch_rows(self):
+        out = self.parse("1073741824\t/var/lib/tuna-ci-cache/tuna-desktop\n")
+        self.assertEqual(out.pop("cache_tuna_desktop_gib"), 1.0)
+        self.assertEqual(list(out), ["disk_du_measured_at"])
+
     def test_missing_or_empty_file(self):
         self.assertIsNone(rh.du(self.state / "du.txt"))
         self.assertIsNone(self.parse(""))
 
     def test_the_unit_measures_the_listed_directories(self):
         unit = Path(__file__).with_name("cluster-observer-du.service").read_text()
-        for path in rh.DU_DIRS:
+        for path in [*rh.DU_DIRS, *rh.CACHE_DIRS]:
             self.assertIn(" %s " % path, unit.replace(";", " ;"))
 
 
@@ -190,6 +204,26 @@ class DuUnit(StateDir):
         self.assertEqual(sizes[scratch + "images"], 1)
         self.assertNotIn(scratch + "local-path/.", sizes)
         self.assertEqual(sum(p == scratch + "local-path" for p in sizes), 1)
+
+    def test_cache_directories_are_measured_through_a_symlink_and_a_missing_one_loses_nothing(self):
+        command = re.search(r"^ExecStart=/bin/sh -c '(.*)'$", self.UNIT, re.M)[1]
+        root = str(self.state)
+        command = command.replace("/var/lib", root + "/var/lib").replace("/run/", root + "/")
+        self.write_blob("var/lib/k3s-fast/pac-tuna-desktop-cache/blob")
+        self.write_blob("var/lib/tuna-ci-scratch/local-path/blob")
+        link = self.state / "var/lib/tuna-ci-cache/tuna-desktop"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(self.state / "var/lib/k3s-fast/pac-tuna-desktop-cache")
+        # gtk-office-suite is not there.
+        subprocess.run(["/bin/sh", "-c", command], check=False, capture_output=True)
+        out = rh.du(self.state / "cluster-observer-du.txt") or {}
+        text = (self.state / "cluster-observer-du.txt").read_text()
+        sizes = {p[len(root):]: int(n) // 2**20 for n, p in re.findall(r"^(\d+)\t(\S+)$", text, re.M)}
+        self.assertEqual(sizes["/var/lib/tuna-ci-cache/tuna-desktop"], 1)
+        self.assertNotIn("/var/lib/tuna-ci-cache/gtk-office-suite", sizes)
+        self.assertEqual(sizes["/var/lib/tuna-ci-scratch/local-path"], 1)
+        self.assertIn("Mounted on\n", text)  # df still ran
+        self.assertNotIn("cache_gtk_office_suite_gib", out)
 
     def write_blob(self, name):
         path = self.state / name

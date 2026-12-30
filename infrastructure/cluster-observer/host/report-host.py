@@ -39,6 +39,9 @@ DU_DIRS = {SCRATCH + "/local-path": "local_path", SCRATCH + "/konflux-scratch": 
            SCRATCH + "/konflux-cache": "konflux_cache", SCRATCH + "/k3s-etcd": "etcd",
            SCRATCH + "/pool": "pool", SCRATCH + "/gufo-models": "gufo_models",
            "/var/lib/rancher/k3s/agent/containerd": "containerd", "/var/lib/kubelet": "kubelet"}
+# PaC cache volume on /var -> report label, not part of the scratch disk.
+CACHE_DIRS = {"/var/lib/tuna-ci-cache/tuna-desktop": "tuna_desktop",
+              "/var/lib/tuna-ci-cache/gtk-office-suite": "gtk_office_suite"}
 K3S_FILE = "/run/cluster-observer-k3s.txt"
 # The collector runs every 15 minutes; after three missed runs its file is stale.
 K3S_STALE = dt.timedelta(minutes=45)
@@ -84,7 +87,8 @@ def headroom(path):
 def du(path):
     """cluster-observer-du.service's output (du -sB1 lines, then df's used and
     target) -> GiB per known directory; "other" is the rest of the disk. Its
-    largest top-level entries are numbered by size: their names stay on the host."""
+    largest top-level entries are numbered by size: their names stay on the host.
+    The PaC caches (CACHE_DIRS) are on another disk and only get their own rows."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             text = f.read()
@@ -93,10 +97,14 @@ def du(path):
         return None
     sizes = {p: int(n) for n, p in re.findall(r"^ *(\d{1,18})[ \t]+(/.+)$", text, re.M)}
     dirs = {label: sizes[p] for p, label in DU_DIRS.items() if p in sizes}
-    if not dirs:
+    caches = {label: sizes[p] for p, label in CACHE_DIRS.items() if p in sizes}
+    if not dirs and not caches:
         return None
     gib = lambda n: round(n / 2**30, 1)
     out = {"disk_du_measured_at": dt.datetime.fromtimestamp(mtime, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    out.update(("cache_%s_gib" % label, gib(n)) for label, n in caches.items())
+    if not dirs:
+        return out
     if SCRATCH in sizes:
         out["disk_used_gib"] = gib(sizes[SCRATCH])
         out["disk_other_gib"] = gib(max(0, sizes[SCRATCH] - sum(dirs.values())))

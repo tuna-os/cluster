@@ -1049,6 +1049,37 @@ class Observer:
                               % (free, least, head["measured_at"])],
                              "`/var` on karnataka has at least %s GiB free." % least))
 
+    # -- karnataka's PaC cache volumes, from the host data -------------------
+    def c_cache(self):
+        """Sizes the host's du measured, against the pruner's caps. Like c_var,
+        raises on missing or stale data; a cache that was measured is still
+        filed when another one's size is missing."""
+        c = self.cfg["cache"]
+        host = load_host(self.host_file, self.now, (self.cfg.get("report") or {}).get("host_stale_minutes", 60))
+        if not host:
+            raise RuntimeError("no host data")
+        head = host.get("headroom") or {}
+        measured = ts(head.get("disk_du_measured_at"))
+        if host["stale"] or not measured or self.now - measured > dt.timedelta(hours=c["du_stale_hours"]):
+            raise RuntimeError("host data is stale")
+        missing = []
+        for name, cap in c["caps_gib"].items():
+            key = "cache_%s_gib" % name.replace("-", "_")
+            if head.get(key) is None:
+                missing.append(key)
+                continue
+            size, most = float(head[key]), cap + c["margin_gib"]
+            if size > most:
+                self.add(Finding("cache/%s" % name, "PaC cache %s on karnataka is over its %d GiB cap" % (name, cap),
+                                 self.cfg["github"]["cluster_repo"],
+                                 ["PaC cache `%s` on `karnataka`: **%.1f GiB**, cap %d GiB (alert above %d GiB), measured by "
+                                  "`du` at %s. The CronJob `pac-cache-pruner-karnataka` "
+                                  "(`infrastructure/pac-tuna-os/cache-pruner.yaml`) should hold it under the cap."
+                                  % (name, size, cap, most, head["disk_du_measured_at"])],
+                                 "PaC cache `%s` is at most %d GiB." % (name, most)))
+        if missing:
+            raise RuntimeError("host data has no %s" % ", ".join(missing))
+
     # -- Nodes: conditions and k3s/kubelet restarts --------------------------
     def c_nodes(self):
         c = self.cfg["nodes"]
@@ -1103,7 +1134,7 @@ class Observer:
                 del starts[k]
 
 
-COLLECTORS = ["pac-queue", "pac-admission", "pac-pending", "node-cpu", "quota", "pac-red", "pods", "flux", "pvc", "disk", "var", "nodes"]
+COLLECTORS = ["pac-queue", "pac-admission", "pac-pending", "node-cpu", "quota", "pac-red", "pods", "flux", "pvc", "disk", "var", "cache", "nodes"]
 # fingerprint prefix -> the collector that emits it (a clear streak only
 # advances when that collector ran cleanly)
 FP_COLLECTOR = {"pac-push-red": "pac-red", "pod-stuck": "pods", "oom": "pods", "restarts": "pods",
@@ -1368,7 +1399,7 @@ LABEL_META = {
 # Which findings get an issue first when max_new_issues_per_run is reached:
 # broken checks and stuck workloads before capacity, capacity before trends.
 PRIORITY = ["pac-red", "pac-push-red", "node-condition", "flux", "pod-stuck", "oom", "restarts",
-            "quota", "pac-queue", "pac-admission", "pac-pending", "disk", "var", "pvc", "node-restart", "node-cpu"]
+            "quota", "pac-queue", "pac-admission", "pac-pending", "disk", "var", "cache", "pvc", "node-restart", "node-cpu"]
 
 
 def priority(fp):
@@ -1512,7 +1543,7 @@ SECTION_TITLES = {
 # fingerprint prefix -> report section (the anchor an issue links to)
 SECTIONS = {"pac-queue": "pac-queue", "pac-admission": "pac-admission", "pac-pending": "pending-pods", "node-cpu": "nodes", "quota": "quota",
             "pac-red": "pac-runs", "pac-push-red": "pac-runs", "pod-stuck": "pods", "oom": "pods", "restarts": "pods",
-            "flux": "flux", "pvc": "pvcs", "disk": "nodes", "var": "host", "node-restart": "k3s-restarts", "node-condition": "nodes"}
+            "flux": "flux", "pvc": "pvcs", "disk": "nodes", "var": "host", "cache": "host", "node-restart": "k3s-restarts", "node-condition": "nodes"}
 SYSTEM_NAMESPACES = {"default", "kube-system", "kube-public", "kube-node-lease"}
 
 
