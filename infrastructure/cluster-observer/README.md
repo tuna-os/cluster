@@ -325,6 +325,33 @@ podman save localhost/cluster-observer:$TAG | sudo k3s ctr -n k8s.io images impo
 Then set the tag in `cronjob.yaml` in the same PR as the code change. A
 change to `config.json` alone needs no rebuild.
 
+## Mutation testing
+
+`sh infrastructure/cluster-observer/mutation.sh` runs [mutmut](https://github.com/boxed/mutmut)
+(`pip install 'mutmut==3.10.0'`) against `src/observer.py` with the unit tests
+and takes about ten minutes. It is not part of `scripts/validate.sh` or the
+required check, which stay standard library only. Configuration is in
+`src/pyproject.toml` (`also_copy` brings in `config.json` and `apps/`, which
+`test_hive_lite_pvcs_leave_quota_headroom` reads). The script fails when a
+function has more surviving mutants than its line in
+`mutation-baseline.txt` (in this directory). After adding tests,
+`sh infrastructure/cluster-observer/mutation.sh --update` lowers the baseline.
+
+It also fails when mutmut's results are empty or unreadable, or when a mutant
+has no verdict (not checked, segfault, suspicious).
+
+Coverage is partial. In `reconcile`, `render_body`, `priority`, `collector_of`,
+`evidence_digest`, `redact`, `scrub`, `short`, `public` and `red_streak`, the
+mutants that survive change no behavior, such as `split("/", 1)[0]` becoming
+`split("/", )[0]`. In `Observer.run` they change only how a collector failure is
+worded and logged.
+
+The collectors (`c_*`) and their helpers also decide what is filed or closed,
+and mutants that change behavior survive there: several thresholds and time
+windows have no boundary test. Some functions in the baseline have no test at
+all ("without tests" in its third column), among them `main`, `do_report`,
+`publish_report` and `failing_step`.
+
 ## Run it by hand
 
 ```sh

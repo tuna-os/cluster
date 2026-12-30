@@ -1,10 +1,15 @@
 """Unit tests for observer.py: python3 -m unittest discover -s src"""
 
 import atexit
+import contextlib
+import copy
 import datetime as dt
+import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 import tracemalloc
 import unittest
@@ -1077,6 +1082,543 @@ class RunComments(unittest.TestCase):
         gh, st = self.post(log=None)
         self.assertEqual(gh.writes, [])
         self.assertEqual(len(self.post(st=st)[0].writes), 1)
+
+
+# ------------------------------------------- mutation-testing pins (infrastructure/cluster-observer/mutation.sh)
+# These pin the redaction helpers and the create / refresh / close decisions
+# of reconcile() down to the exact output, so a changed constant, comparison
+# or string is caught by `sh infrastructure/cluster-observer/mutation.sh`.
+
+class RedactPins(unittest.TestCase):
+    def test_redact_replaces_each_secret_shape(self):
+        R = "[redacted]"
+        for text, want in (
+                ("ghp_" + "a" * 20, R),
+                ("ghp_" + "a" * 19, "ghp_" + "a" * 19),
+                ("gho_" + "b" * 20 + " ghu_" + "c" * 20 + " ghs_" + "d" * 20 + " ghr_" + "e" * 20, " ".join([R] * 4)),
+                ("ghx_" + "a" * 20, "ghx_" + "a" * 20),
+                ("github_pat_" + "A1_" * 7, R),
+                ("github_pat_" + "a" * 19, "github_pat_" + "a" * 19),
+                ("password=hunter22", R),
+                ("Authorization: Bearer abcdef123", "Authorization: " + R),
+                ("passwd hunter22", R),
+                ("API-KEY=abcdefgh", R),
+                ("api_key: abcdefgh", R),
+                ("SECRET: sixsix", R),
+                ("token: abc123", R),
+                ("token: abc12", "token: abc12"),
+                ("secret=abcde", "secret=abcde"),
+                ("AKIA" + "A" * 16, R),
+                ("AKIA" + "A" * 15, "AKIA" + "A" * 15),
+                ("-----BEGIN RSA PRIVATE KEY-----", R),
+                ("-----BEGIN PRIVATE KEY-----", R),
+                ("mail a.b+c@d-e.io now", "mail " + R + " now"),
+                ("x@y.z", "x@y.z"),
+                ("https://user:pw@host/p", R + "host/p"),
+                ("http://u:p@h", R + "h"),
+                ("https://host/a@b", "https://host/a@b"),
+                ("https://a:https://b:c@x@h", R + "h"),
+                ("", ""),
+                ("--- FAIL: TestFoo (0.01s)", "--- FAIL: TestFoo (0.01s)")):
+            with self.subTest(text):
+                self.assertEqual(o.redact(text), want)
+
+    def test_redact_handles_several_secrets_in_one_line(self):
+        self.assertEqual(o.redact("a@b.io ghp_" + "z" * 20 + " ok"), "[redacted] [redacted] ok")
+
+    def test_short(self):
+        self.assertEqual(o.short("a" * 300), "a" * 300)
+        self.assertEqual(o.short("a" * 301), "a" * 299 + "…")
+        self.assertEqual(o.short("a" * 50, 10), "a" * 9 + "…")
+        self.assertEqual(o.short("a" * 10, 10), "a" * 10)
+        self.assertEqual(o.short("\x1b[31mred\x1b[0m `x` "), "red 'x'")
+        self.assertEqual(o.short(12), "12")
+        self.assertEqual(o.short("  x  "), "x")
+
+    def test_scrub_without_private_names_only_redacts(self):
+        self.assertEqual(o.scrub({"a": ["life ghp_" + "a" * 20, 3, None]}, []), {"a": ["life [redacted]", 3, None]})
+
+    def test_scrub_keeps_non_string_keys_and_values(self):
+        self.assertEqual(o.scrub({1: "life", "k": 2.5, ("t",): True}, ["life"]), {1: "[private]", "k": 2.5, ("t",): True})
+
+    def test_scrub_prefers_the_longest_name(self):
+        self.assertEqual(o.scrub("a.b and a", ["a", "a.b"]), "[private] and [private]")
+        self.assertEqual(o.scrub("a.b", ["a.b", "a"]), "[private]")
+
+    def test_scrub_redacts_keys_and_nested_values(self):
+        out = o.scrub({"ops@example.org": {"x": ["token: abc123"]}}, ["life"])
+        self.assertEqual(out, {"[redacted]": {"x": ["[redacted]"]}})
+
+
+class OrderPins(unittest.TestCase):
+    def test_priority(self):
+        self.assertEqual(o.priority("pac-red/a/b"), 0)
+        self.assertEqual(o.priority("flux/x"), 3)
+        self.assertEqual(o.priority("flux"), 3)
+        self.assertEqual(o.priority("node-cpu/n"), len(o.PRIORITY) - 1)
+        self.assertEqual(o.priority("unknown/x"), len(o.PRIORITY))
+        self.assertEqual(o.priority("pac-red"), 0)
+
+    def test_collector_of(self):
+        for fp, want in (("pod-stuck/a/b", "pods"), ("oom/a", "pods"), ("restarts/a", "pods"),
+                         ("pac-push-red/o/r/p/main", "pac-red"), ("pac-red/o/r/p", "pac-red"),
+                         ("node-restart/n", "nodes"), ("node-condition/n", "nodes"),
+                         ("pac-queue/ns", "pac-queue"), ("quota/ns/q", "quota"), ("flux", "flux")):
+            with self.subTest(fp):
+                self.assertEqual(o.collector_of(fp), want)
+
+    def test_evidence_digest(self):
+        def f(title="t", ev=("e1", "e2")):
+            return o.Finding("a/b", title, "r", list(ev), "d")
+        d = o.evidence_digest(f())
+        self.assertRegex(d, r"^[0-9a-f]{12}$")
+        self.assertEqual(d, o.evidence_digest(f()))
+        self.assertNotEqual(d, o.evidence_digest(f(title="u")))
+        self.assertNotEqual(d, o.evidence_digest(f(ev=("e1", "e3"))))
+        self.assertNotEqual(d, o.evidence_digest(f(ev=("e1",))))
+        self.assertEqual(o.evidence_digest(o.Finding("other", "t", "other", ["e1", "e2"], "x")), d)  # fp, repo, done_when do not count
+
+
+class RecGitHub:
+    """A GitHub fake that records every argument reconcile() passes."""
+
+    def __init__(self, issues=None, no_create_result=False, label_error=None):
+        self.list = issues or {}
+        self.issue_calls, self.calls, self.labels = [], [], []
+        self.no_create_result, self.label_error = no_create_result, label_error
+
+    def issues(self, repo, label, since):
+        self.issue_calls.append((repo, label, since))
+        v = self.list.get(repo, [])
+        if isinstance(v, Exception):
+            raise v
+        return v
+
+    def create(self, repo, title, body, labels):
+        self.calls.append(("create", repo, title, body, list(labels)))
+        return None if self.no_create_result else {"number": 100 + len(self.calls)}
+
+    def edit(self, repo, num, **f):
+        self.calls.append(("edit", repo, num, f))
+
+    def comment(self, repo, num, body):
+        self.calls.append(("comment", repo, num, body))
+
+    def ensure_label(self, repo, name, color, desc):
+        self.labels.append((repo, name, color, desc))
+        if self.label_error:
+            raise self.label_error
+
+
+CLUSTER = "tuna-os/cluster"
+APP = "tuna-os/app"
+FIRST = "2026-12-01T00:00:00Z"
+NOW_ISO = "2026-12-19T22:30:00Z"
+
+
+def _issue(n, fp, state="open", closed_at=None, title="t", body=True):
+    return {"number": n, "title": title, "state": state, "closed_at": closed_at,
+            "body": ("x\n" + o.MARKER % fp) if body else None}
+
+
+def _finding(fp="pac-queue/ns", repo=CLUSTER, title="title"):
+    return o.Finding(fp, title, repo, ["ev"], "done")
+
+
+def _cfg(**github):
+    cfg = copy.deepcopy(CFG)
+    cfg["github"].update(github)
+    return cfg
+
+
+def _rec(gh, findings, state=None, ok=None, cfg=None, dry=False, links=None):
+    state = state or FakeState()
+    if ok is None:
+        ok = {o.collector_of(f.fp) for f in findings} | {"pac-queue", "pods"}
+    acts = o.reconcile(gh, findings, state, ok, cfg or CFG, NOW, dry, links)
+    return acts, state
+
+
+class ReconcilePins(unittest.TestCase):
+    def test_lists_issues_of_every_known_repo_for_the_last_seven_days(self):
+        st = FakeState()
+        st.data["repos"] = ["x/old"]
+        gh = RecGitHub({"x/old": [_issue(3, "gone/x")]})
+        _rec(gh, [_finding(repo=APP)], st, ok=set())
+        self.assertEqual(gh.issue_calls, [(r, "cluster-observer", NOW - dt.timedelta(days=7))
+                                          for r in ("tuna-os/app", CLUSTER, "x/old")])
+        self.assertEqual(st.data["repos"], ["tuna-os/app", CLUSTER, "x/old"])
+
+    def test_repos_in_state_drop_out_without_an_issue_or_finding(self):
+        st = FakeState()
+        st.data["repos"] = ["x/old"]
+        _rec(RecGitHub(), [], st)
+        self.assertEqual(st.data["repos"], [CLUSTER])
+
+    def test_unmarked_issue_is_skipped_and_the_next_is_read(self):
+        gh = RecGitHub({CLUSTER: [_issue(1, "x", body=False), {"number": 2, "state": "open", "body": "no marker"},
+                                  _issue(7, "pac-queue/ns")]})
+        acts, _ = _rec(gh, [_finding()])
+        self.assertEqual([a[:3] for a in acts], [("update", CLUSTER, "#7 title")])
+
+    def test_unreadable_repo_reports_the_http_code_and_no_writes(self):
+        gh = RecGitHub({CLUSTER: o.urllib.error.HTTPError("u", 502, "bad", {}, None)})
+        acts, _ = _rec(gh, [_finding()])
+        self.assertEqual(acts, [("error", CLUSTER, "list issues: 502; no writes to this repo this run"),
+                                ("skipped", CLUSTER, "title (issues unreadable)")])
+        self.assertEqual((gh.calls, gh.labels), ([], []))
+
+    def test_unreadable_repo_without_a_code_reports_the_error(self):
+        gh = RecGitHub({CLUSTER: o.urllib.error.URLError("down")})
+        acts, _ = _rec(gh, [])
+        self.assertEqual(acts, [("error", CLUSTER, "list issues: %s; no writes to this repo this run" % gh.list[CLUSTER])])
+
+    def test_unreadable_repo_does_not_stop_the_other_repos(self):
+        gh = RecGitHub({CLUSTER: o.urllib.error.URLError("down")})
+        acts, _ = _rec(gh, [_finding("pac-red/a", CLUSTER), _finding("pod-stuck/b", APP)])
+        self.assertEqual([c[:3] for c in gh.calls], [("create", APP, "title")])
+        self.assertIn(("skipped", CLUSTER, "title (issues unreadable)"), acts)
+
+    def test_creates_labels_only_where_an_issue_will_be_created(self):
+        gh = RecGitHub({CLUSTER: [_issue(7, "pac-queue/ns")]})
+        _rec(gh, [_finding("pac-queue/ns", CLUSTER), _finding("pod-stuck/b", APP)])
+        self.assertEqual(gh.labels, [
+            (APP, "cluster-observer", "0e8a16", o.LABEL_META["cluster-observer"][1]),
+            (APP, "stage/010-actionable", "c5def5", "hive-lite: ready to be worked"),
+            (APP, "hive-lite/actionable", "c5def5", "hive-lite: ready to be worked")])
+
+    def test_unknown_label_gets_the_default_colour(self):
+        gh = RecGitHub()
+        _rec(gh, [_finding()], cfg=_cfg(labels=["extra"]))
+        self.assertEqual(gh.labels[-1], (CLUSTER, "extra", "ededed", ""))
+        self.assertEqual(gh.calls[0][4], ["cluster-observer", "extra"])
+
+    def test_label_failure_is_reported_and_issue_is_still_created(self):
+        gh = RecGitHub(label_error=o.urllib.error.HTTPError("u", 403, "no", {}, None))
+        acts, _ = _rec(gh, [_finding()])
+        self.assertEqual([a[:3] for a in acts if a[0] == "error"],
+                         [("error", CLUSTER, "label %s: HTTP 403" % n) for n in ("cluster-observer", "stage/010-actionable", "hive-lite/actionable")])
+        self.assertEqual(gh.calls[0][0], "create")
+
+    def test_dry_run_creates_no_labels_and_no_state(self):
+        gh = RecGitHub()
+        links = {}
+        acts, st = _rec(gh, [_finding()], dry=True, links=links)
+        self.assertEqual((gh.labels, gh.calls, links), ([], [], {}))
+        self.assertEqual(acts, [("create", CLUSTER, "title", o.render_body(_finding(), NOW_ISO, NOW))])
+        self.assertNotIn("digest", st.data)
+
+    def test_findings_are_handled_by_priority_then_name(self):
+        gh = RecGitHub()
+        _rec(gh, [_finding("node-cpu/a"), _finding("pac-red/b"), _finding("pac-red/a"), _finding("zzz/a")])
+        self.assertEqual([c[3].split("`")[1] for c in gh.calls], ["pac-red/a", "pac-red/b", "node-cpu/a", "zzz/a"])
+
+    def test_create_files_the_issue_and_records_it(self):
+        gh, links = RecGitHub(), {}
+        f = _finding()
+        acts, st = _rec(gh, [f], links=links)
+        body = o.render_body(f, NOW_ISO, NOW)
+        self.assertEqual(gh.calls, [("create", CLUSTER, "title", body, ["cluster-observer", "stage/010-actionable", "hive-lite/actionable"])])
+        self.assertEqual(acts, [("create", CLUSTER, "title", body)])
+        self.assertEqual(links, {f.fp: (CLUSTER, 101)})
+        self.assertEqual(st.data["first_seen"], {f.fp: NOW_ISO})
+        self.assertEqual(st.data["digest"], {f.fp: o.evidence_digest(f)})
+
+    def test_create_without_a_result_records_no_link(self):
+        links = {}
+        _, st = _rec(RecGitHub(no_create_result=True), [_finding()], links=links)
+        self.assertEqual(links, {})
+        self.assertEqual(st.data["digest"], {"pac-queue/ns": o.evidence_digest(_finding())})
+
+    def test_create_keeps_the_first_seen_time(self):
+        st = FakeState()
+        st.data["first_seen"]["pac-queue/ns"] = FIRST
+        gh = RecGitHub()
+        _rec(gh, [_finding()], st)
+        self.assertIn("First seen: %s ·" % FIRST, gh.calls[0][3])
+        self.assertEqual(st.data["first_seen"]["pac-queue/ns"], FIRST)
+
+    def test_create_links_a_recently_closed_issue_of_the_same_repo(self):
+        gh = RecGitHub({CLUSTER: [_issue(5, "pac-queue/ns", "closed", "2026-12-10T00:00:00Z"),
+                                  _issue(9, "other/x", "closed", "2026-12-18T00:00:00Z")]})
+        _rec(gh, [_finding()])
+        self.assertIn("Previously reported in #5 (closed 2026-12-10T00:00:00Z): the signal came back.", gh.calls[0][3])
+
+    def test_create_links_the_newest_closed_issue_in_either_order(self):
+        old = _issue(5, "pac-queue/ns", "closed", "2026-12-10T00:00:00Z")
+        new = _issue(6, "pac-queue/ns", "closed", "2026-12-12T00:00:00Z")
+        for issues in ([old, new], [new, old]):
+            gh = RecGitHub({CLUSTER: issues})
+            _rec(gh, [_finding()])
+            self.assertIn("Previously reported in #6 (closed 2026-12-12T00:00:00Z)", gh.calls[0][3])
+
+    def test_create_links_the_first_of_two_issues_closed_at_the_same_time(self):
+        gh = RecGitHub({CLUSTER: [_issue(5, "pac-queue/ns", "closed", "2026-12-10T00:00:00Z"),
+                                  _issue(6, "pac-queue/ns", "closed", "2026-12-10T00:00:00Z")]})
+        _rec(gh, [_finding()])
+        self.assertIn("Previously reported in #5 ", gh.calls[0][3])
+
+    def test_closed_issue_without_a_close_time_is_ignored(self):
+        gh = RecGitHub({CLUSTER: [_issue(5, "pac-queue/ns", "closed", None)]})
+        _rec(gh, [_finding()])
+        self.assertNotIn("Previously reported", gh.calls[0][3])
+
+    def test_create_does_not_link_a_closed_issue_of_another_repo(self):
+        gh = RecGitHub({CLUSTER: [_issue(5, "pod-stuck/x", "closed", "2026-12-10T00:00:00Z")]})
+        _rec(gh, [_finding("pod-stuck/x", APP)])
+        self.assertNotIn("Previously reported", gh.calls[0][3])
+
+    def test_cap_defers_the_rest_and_still_refreshes_open_issues(self):
+        gh = RecGitHub({CLUSTER: [_issue(7, "node-cpu/z", title="old")]})
+        fs = [_finding("pac-red/a"), _finding("pac-red/b"), _finding("node-cpu/z", title="new")]
+        acts, st = _rec(gh, fs, cfg=_cfg(max_new_issues_per_run=1))
+        self.assertEqual([c[:3] for c in gh.calls], [("create", CLUSTER, "title"), ("edit", CLUSTER, 7)])
+        self.assertEqual(acts[1], ("deferred", CLUSTER, "title (max_new_issues_per_run reached)"))
+        self.assertEqual(len(acts), 3)
+        self.assertNotIn("pac-red/b", st.data["digest"])
+
+    def test_open_issue_is_refreshed_with_the_new_body(self):
+        gh, links = RecGitHub({CLUSTER: [_issue(7, "pac-queue/ns")]}), {}
+        f = _finding()
+        st = FakeState()
+        st.data["first_seen"][f.fp] = FIRST
+        acts, st = _rec(gh, [f], st, links=links)
+        body = o.render_body(f, FIRST, NOW)
+        self.assertEqual(gh.calls, [("edit", CLUSTER, 7, {"body": body})])
+        self.assertEqual(acts, [("update", CLUSTER, "#7 title", body)])
+        self.assertEqual(links, {f.fp: (CLUSTER, 7)})
+        self.assertEqual(st.data["digest"], {f.fp: o.evidence_digest(f)})
+
+    def test_open_issue_with_the_same_evidence_is_left_alone(self):
+        f = _finding()
+        st = FakeState()
+        st.data["digest"] = {f.fp: o.evidence_digest(f)}
+        gh = RecGitHub({CLUSTER: [_issue(7, f.fp)]})
+        links = {}
+        acts, _ = _rec(gh, [f, _finding("zzz/last")], st, links=links)
+        self.assertEqual(acts[0], ("unchanged", CLUSTER, "#7 title"))
+        self.assertEqual(links[f.fp], (CLUSTER, 7))
+        self.assertEqual([c[0] for c in gh.calls], ["create"])  # the next finding is still handled
+
+    def test_dry_run_refresh_writes_nothing(self):
+        gh = RecGitHub({CLUSTER: [_issue(7, "pac-queue/ns")]})
+        acts, st = _rec(gh, [_finding()], dry=True)
+        self.assertEqual(gh.calls, [])
+        self.assertEqual(acts[0][:3], ("update", CLUSTER, "#7 title"))
+        self.assertNotIn(_finding().fp, st.data.get("digest", {}))
+
+    def test_present_finding_resets_its_clear_streak(self):
+        st = FakeState()
+        st.data["clear"] = {"pac-queue/ns": 1}
+        _rec(RecGitHub({CLUSTER: [_issue(7, "pac-queue/ns")]}), [_finding()], st)
+        self.assertEqual(st.data["clear"], {})
+
+    def test_clear_issue_counts_runs_before_closing(self):
+        cfg = _cfg(close_after_clear_runs=3)
+        gh = RecGitHub({CLUSTER: [_issue(7, "pac-queue/a"), _issue(8, "pac-queue/b")]})
+        st = FakeState()
+        acts, _ = _rec(gh, [], st, cfg=cfg)
+        self.assertEqual(acts, [("clearing", CLUSTER, "#7 clear 1/3"), ("clearing", CLUSTER, "#8 clear 1/3")])
+        acts, _ = _rec(gh, [], st, cfg=cfg)
+        self.assertEqual(acts, [("clearing", CLUSTER, "#7 clear 2/3"), ("clearing", CLUSTER, "#8 clear 2/3")])
+        self.assertEqual((gh.calls, st.data["clear"]), ([], {"pac-queue/a": 2, "pac-queue/b": 2}))
+
+    def test_issue_of_a_collector_that_failed_is_held_and_the_next_is_read(self):
+        gh = RecGitHub({CLUSTER: [_issue(7, "pods-x/a"), _issue(8, "pac-queue/b")]})
+        gh.list[CLUSTER][0]["body"] = "x\n" + o.MARKER % "pod-stuck/a"
+        st = FakeState()
+        acts, _ = _rec(gh, [], st, ok={"pac-queue"}, cfg=_cfg(close_after_clear_runs=3))
+        self.assertEqual(acts, [("clearing", CLUSTER, "#8 clear 1/3"),
+                                ("hold", CLUSTER, "#7: collector did not run cleanly, clear streak not advanced")])
+        self.assertEqual(st.data["clear"], {"pac-queue/b": 1})
+
+    def test_hold_does_not_stop_later_issues_from_closing(self):
+        gh = RecGitHub({CLUSTER: [_issue(7, "pac-queue/a"), _issue(8, "pod-stuck/b")]})
+        st = FakeState()
+        st.data["clear"] = {"pod-stuck/b": 1}
+        acts, _ = _rec(gh, [], st, ok={"pods"})
+        self.assertEqual([a[0] for a in acts], ["hold", "close"])
+
+    def test_issue_closes_after_the_configured_clear_runs(self):
+        fp = "pac-queue/ns"
+        st = FakeState()
+        st.data["clear"] = {fp: 1}
+        st.data["first_seen"] = {fp: FIRST}
+        st.data["digest"] = {fp: "abc"}
+        gh = RecGitHub({CLUSTER: [_issue(7, fp, title="the title")]})
+        acts, _ = _rec(gh, [], st)
+        self.assertEqual(acts, [("close", CLUSTER, "#7 the title")])
+        self.assertEqual(gh.calls, [
+            ("comment", CLUSTER, 7, "cluster-observer: the signal `%s` has been clear for 2 consecutive runs (as of %s). Closing. "
+                                    "If it comes back, a new issue will link here." % (fp, NOW_ISO)),
+            ("edit", CLUSTER, 7, {"state": "closed", "state_reason": "completed"})])
+        self.assertEqual((st.data["clear"], st.data["first_seen"], st.data["digest"]), ({}, {}, {}))
+
+    def test_dry_run_close_writes_nothing(self):
+        st = FakeState()
+        st.data["clear"] = {"pac-queue/ns": 1}
+        gh = RecGitHub({CLUSTER: [_issue(7, "pac-queue/ns")]})
+        acts, _ = _rec(gh, [], st, dry=True)
+        self.assertEqual((gh.calls, [a[0] for a in acts]), ([], ["close"]))
+
+    def test_state_of_gone_signals_is_forgotten_and_the_rest_kept(self):
+        st = FakeState()
+        for k in ("clear", "first_seen", "digest"):
+            st.data[k] = {"gone/x": 1, "pac-queue/open": 1, "pod-stuck/live": 1}
+        gh = RecGitHub({CLUSTER: [_issue(7, "pac-queue/open"), _issue(8, "pod-stuck/live")]})
+        _rec(gh, [_finding("pod-stuck/live")], st, ok={"pac-queue", "pods"}, cfg=_cfg(close_after_clear_runs=5))
+        self.assertEqual(st.data["clear"], {"pac-queue/open": 2})
+        self.assertEqual(sorted(st.data["first_seen"]), ["pac-queue/open", "pod-stuck/live"])
+        self.assertEqual(sorted(st.data["digest"]), ["pac-queue/open", "pod-stuck/live"])
+
+    def test_links_dict_passed_in_is_filled(self):
+        links = {"keep": (APP, 1)}
+        _rec(RecGitHub(), [_finding()], links=links)
+        self.assertEqual(links, {"keep": (APP, 1), "pac-queue/ns": (CLUSTER, 101)})
+
+    def test_without_links_argument_reconcile_still_runs(self):
+        acts, _ = _rec(RecGitHub(), [_finding()])
+        self.assertEqual(acts[0][0], "create")
+
+
+    def test_an_open_issue_does_not_stop_the_next_finding(self):
+        gh = RecGitHub({CLUSTER: [_issue(7, "pac-red/a")]})
+        _rec(gh, [_finding("pac-red/a"), _finding("pac-red/b")])
+        self.assertEqual([c[0] for c in gh.calls], ["edit", "create"])
+
+    def test_a_present_finding_does_not_stop_clearing_the_next_issue(self):
+        gh = RecGitHub({CLUSTER: [_issue(7, "pac-red/a"), _issue(8, "pac-red/b")]})
+        st = FakeState()
+        st.data["clear"] = {"pac-red/b": 1}
+        acts, _ = _rec(gh, [_finding("pac-red/a")], st, ok={"pac-red"})
+        self.assertEqual([a[0] for a in acts], ["update", "close"])
+
+
+class RenderBodyPins(unittest.TestCase):
+    def test_body_text(self):
+        f = o.Finding("pac-queue/pac-tuna-os", "title", CLUSTER, ["ev1", "ev2"], "done")
+        want = "\n".join([
+            "**Signal:** `pac-queue/pac-tuna-os`",
+            "",
+            "**Read first:** the cluster report [`reports/latest.md`, section \"PaC queue\"]"
+            "(https://github.com/tuna-os/cluster/blob/main/reports/latest.md#pac-queue) in tuna-os/cluster has "
+            "this signal's current numbers in context (`reports/latest.json`: the same data; `reports/daily/`: one per day).",
+            "",
+            "_Filed by cluster-observer (a read-only CronJob in the `cluster-observer` namespace of the tuna-os k3s cluster; "
+            "code and thresholds in [tuna-os/cluster `infrastructure/cluster-observer/`]"
+            "(https://github.com/tuna-os/cluster/tree/main/infrastructure/cluster-observer))._",
+            "",
+            "First seen: " + FIRST + " · Evidence as of: " + NOW_ISO,
+            "",
+            "## Evidence",
+            "",
+            "ev1",
+            "ev2",
+            "",
+            "## Done when",
+            "",
+            "done",
+            "",
+            "cluster-observer re-checks every 30 minutes and closes this issue itself once the signal has been clear "
+            "for two runs. Fix the cause in git (a pull request to this repository); "
+            "if a threshold is wrong, change it in `infrastructure/cluster-observer/config.json` of tuna-os/cluster instead.",
+            "",
+            "<!-- cluster-observer fingerprint: pac-queue/pac-tuna-os -->"])
+        self.assertEqual(o.render_body(f, FIRST, NOW), want)
+
+    def test_app_repo_body_names_the_cluster_repo_and_links_the_previous_issue(self):
+        f = o.Finding("unknown-signal/x", "title", APP, ["ev"], "done")
+        got = o.render_body(f, FIRST, NOW, (5, "2026-12-10T00:00:00Z"))
+        self.assertIn("section \"Open findings\"](https://github.com/tuna-os/cluster/blob/main/reports/latest.md#findings)", got)
+        self.assertIn("(a pull request to this repository, or to tuna-os/cluster for cluster-side limits); ", got)
+        self.assertTrue(got.endswith("\n\nPreviously reported in #5 (closed 2026-12-10T00:00:00Z): the signal came back."
+                                     "\n\n<!-- cluster-observer fingerprint: unknown-signal/x -->"))
+
+    def test_each_signal_links_its_report_section(self):
+        for prefix, section in o.SECTIONS.items():
+            with self.subTest(prefix):
+                got = o.render_body(o.Finding(prefix + "/x", "t", CLUSTER, [], "d"), FIRST, NOW)
+                self.assertIn("section \"%s\"](%s#%s)" % (o.SECTION_TITLES[section], o.REPORT_URL, section), got)
+
+
+class ScopePins(unittest.TestCase):
+    NO_PREFIXES = {k: v for k, v in CFG.items() if k != "public_namespace_prefixes"}
+
+    def test_cluster_level_is_public(self):
+        self.assertIs(o.Observer(None, CFG, FakeState(), NOW).public(None), True)
+
+    def test_prefix_list_is_optional(self):
+        ob = o.Observer(None, self.NO_PREFIXES, FakeState(), NOW)
+        self.assertTrue(ob.public("pac-tuna-os"))
+        self.assertFalse(ob.public("konflux-ui"))
+
+    def test_every_collector_runs_without_a_collectors_key(self):
+        cfg = {k: v for k, v in CFG.items() if k != "collectors"}
+        ob = o.Observer(FakeKube(), cfg, FakeState(), NOW, host_file=host_file(self, HOST))
+        with contextlib.redirect_stderr(io.StringIO()):
+            ob.run()
+        self.assertEqual(ob.ok | set(ob.errors), set(o.COLLECTORS))
+
+    def test_exactly_the_minimum_of_distinct_prs_is_a_streak(self):
+        runs = [run(str(i), "Failed", i % 3, str(i)) for i in range(5)]
+        self.assertEqual(o.Observer.red_streak(runs, 5, 3), runs)
+
+
+class MutationScript(unittest.TestCase):
+    """mutation.sh against a stub mutmut: it must not pass on output it cannot read."""
+
+    BASELINE = "# header\nx_f 1 0\n"
+    KILLED = "    observer.x_f__mutmut_1: killed\n"
+
+    def check(self, results, *args):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        comp = os.path.join(d.name, "infrastructure", "cluster-observer")
+        os.makedirs(os.path.join(comp, "src"))
+        shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mutation.sh"), comp)
+        baseline = os.path.join(comp, "mutation-baseline.txt")
+        with open(baseline, "w") as f:
+            f.write(self.BASELINE)
+        with open(os.path.join(d.name, "results"), "w") as f:
+            f.write(results)
+        stub = os.path.join(d.name, "mutmut")
+        with open(stub, "w") as f:
+            # like mutmut 3.10.0: `results` leaves killed mutants out unless --all is given
+            f.write('#!/bin/sh\n[ "$1" = results ] || exit 0\n'
+                    'if [ "${2:-}" = --all ]; then cat "%s/results"; else grep -v ": killed$" "%s/results" || :; fi\n'
+                    % (d.name, d.name))
+        os.chmod(stub, 0o755)
+        r = subprocess.run(["sh", os.path.join(comp, "mutation.sh"), *args], capture_output=True, text=True,
+                           env=dict(os.environ, PATH=d.name + os.pathsep + os.environ["PATH"]))
+        with open(baseline) as f:
+            return r, f.read()
+
+    def test_within_the_baseline_passes(self):
+        r, _ = self.check(self.KILLED + "    observer.x_f__mutmut_2: survived\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_every_mutant_killed_passes(self):
+        r, _ = self.check(self.KILLED)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_more_survivors_than_the_baseline_fails(self):
+        r, _ = self.check("    observer.x_f__mutmut_1: survived\n    observer.x_f__mutmut_2: survived\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("x_f: 2 survived (baseline 1)", r.stdout)
+
+    def test_unreadable_or_unfinished_results_fail_and_keep_the_baseline(self):
+        cases = {"empty": "", "other format": "observer.x_f #1 survived\n",
+                 "not checked": self.KILLED + "    observer.x_f__mutmut_2: not checked\n",
+                 "interrupted": self.KILLED + "    observer.x_f__mutmut_2: check was interrupted by user\n",
+                 "segfault": self.KILLED + "    observer.x_f__mutmut_2: segfault\n",
+                 "suspicious": self.KILLED + "    observer.x_f__mutmut_2: suspicious\n",
+                 "unknown status": self.KILLED + "    observer.x_f__mutmut_2: lived\n"}
+        for name, results in cases.items():
+            for args in ((), ("--update",)):
+                with self.subTest(name, args=args):
+                    r, baseline = self.check(results, *args)
+                    self.assertEqual(r.returncode, 1, r.stdout)
+                    self.assertEqual(baseline, self.BASELINE)
 
 
 class DeclaredQuotaHeadroom(unittest.TestCase):
