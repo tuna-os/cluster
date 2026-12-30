@@ -207,8 +207,35 @@ sample with less than 16 GiB available or memory PSI over 10 is kept in
 `high_mem_measured_at`, as it stays until the next such sample. The script runs
 every 15 minutes, so a shorter spike can be missed.
 
+Why k3s restarted is in the `k3s_*` rows. The root system unit
+`cluster-observer-k3s` runs every 15 minutes and keeps, from the journal of all
+boots, systemd's messages about `k3s.service` (24 h) and the kernel's OOM kills
+in `/run/cluster-observer-k3s.txt`. For the latest 5 starts, `1` the newest:
+
+| Row `k3s_start_<n>_…` | Value |
+|---|---|
+| `at` | when k3s was started |
+| `prev_result` | how the run before ended: `stopped` (a stop was requested: `systemctl stop` or `restart`, or a host shutdown; a failure that systemd logged for that run is shown instead), `success` (k3s ended cleanly with no stop requested: it exited 0 by itself, or for example got SIGTERM from `kill`), `exit-code`, `signal`, `oom-kill`, `timeout`, `watchdog`, `core-dump`, `other` or `unknown` (the journal does not say, for example after a power loss) |
+| `prev_status`, `prev_signal` | its exit status or signal number, when systemd logged one |
+| `prev_stop_requested` | `yes` when systemd logged a stop request since the previous start, also when `prev_result` is a failure (for example k3s hit the stop timeout during `systemctl restart`). No row when none was collected |
+| `host_booted` | `yes`, `no`, or `unknown` (nothing about k3s was collected before this start): the host booted since the previous start |
+| `oom_before` | what the kernel OOM-killed in the 15 minutes before the start, by cgroup: `none`, `k3s`, `kubepods` or `other` |
+
+`k3s_collected_at` is when the unit last ran. `k3s_data` is `missing` or `stale`
+(older than 45 minutes) instead of the start rows: that says nothing about
+restarts or OOM kills. A fresh `k3s_collected_at` with no start rows means no
+start in 24 h. After the host was down for hours, the lines about the run before
+can be older than 24 h while the start is not: `prev_result` and `host_booted`
+are then `unknown`, or partial. A journal that is not persistent does not reach across boots.
+No log text leaves the host; read the same entries on karnataka with:
+
+```sh
+sudo journalctl --since=-24h _PID=1 UNIT=k3s.service
+sudo journalctl --since=-25h _TRANSPORT=kernel | grep -iE 'oom|out of memory'
+```
+
 The rows show up only while `headroom.log` is there. Install or update, as james
-on karnataka. A change to the script or the du unit, such as a new row, shows
+on karnataka. A change to the script or a root unit, such as a new row, shows
 up only after this reinstall:
 
 ```sh
@@ -218,6 +245,9 @@ systemctl --user daemon-reload && systemctl --user enable --now cluster-observer
 sudo install -m 0644 host/cluster-observer-du.{service,timer} /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now cluster-observer-du.timer
 sudo systemctl start cluster-observer-du.service   # first measurement now
+sudo install -m 0644 host/cluster-observer-k3s.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now cluster-observer-k3s.timer
+sudo systemctl start cluster-observer-k3s.service  # first collection now
 python3 host/report-host.py --print     # what would be sent
 ```
 

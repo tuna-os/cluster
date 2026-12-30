@@ -1,0 +1,19 @@
+# Installed on karnataka as a root system unit; see ../README.md "Host data".
+# Read-only: the journal lines that say why k3s restarted, across boots, kept in
+# /run on the host; report-host.py sends only times, numbers and fixed labels.
+# Root, because a user unit cannot read the system journal.
+[Unit]
+Description=Collect why k3s restarted, for the cluster report
+
+[Service]
+Type=oneshot
+# systemd's own messages about k3s.service for 24 h, and the kernel's OOM kills
+# (by transport: -k would be this boot only) for 25 h, so that the 15 minutes
+# before the oldest start are covered. grep exits 1 when nothing matches; a
+# failed journalctl leaves the old file, which then goes stale.
+ExecStart=/bin/bash -c 'set -eo pipefail; { journalctl -q -o json --output-fields=MESSAGE --since=-24h _PID=1 UNIT=k3s.service | { grep -E "(Starting |Started |Stopping |Main process exited,|Failed with result |Deactivated successfully)" || [ $$? = 1 ]; }; journalctl -q -o json --output-fields=MESSAGE --since=-25h _TRANSPORT=kernel | { grep -F "oom-kill:constraint=" || [ $$? = 1 ]; }; } > /run/cluster-observer-k3s.tmp; mv /run/cluster-observer-k3s.tmp /run/cluster-observer-k3s.txt'
+TimeoutStartSec=5min
+# As cluster-observer-du: etcd comes first.
+Slice=user.slice
+Nice=19
+IOSchedulingClass=idle
