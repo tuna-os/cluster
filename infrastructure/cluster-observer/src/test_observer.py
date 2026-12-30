@@ -1,11 +1,15 @@
 """Unit tests for observer.py: python3 -m unittest discover -s src"""
 
 import atexit
+import contextlib
 import copy
 import datetime as dt
+import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 import tracemalloc
 import unittest
@@ -1535,6 +1539,86 @@ class RenderBodyPins(unittest.TestCase):
             with self.subTest(prefix):
                 got = o.render_body(o.Finding(prefix + "/x", "t", CLUSTER, [], "d"), FIRST, NOW)
                 self.assertIn("section \"%s\"](%s#%s)" % (o.SECTION_TITLES[section], o.REPORT_URL, section), got)
+
+
+class ScopePins(unittest.TestCase):
+    NO_PREFIXES = {k: v for k, v in CFG.items() if k != "public_namespace_prefixes"}
+
+    def test_cluster_level_is_public(self):
+        self.assertIs(o.Observer(None, CFG, FakeState(), NOW).public(None), True)
+
+    def test_prefix_list_is_optional(self):
+        ob = o.Observer(None, self.NO_PREFIXES, FakeState(), NOW)
+        self.assertTrue(ob.public("pac-tuna-os"))
+        self.assertFalse(ob.public("konflux-ui"))
+
+    def test_every_collector_runs_without_a_collectors_key(self):
+        cfg = {k: v for k, v in CFG.items() if k != "collectors"}
+        ob = o.Observer(FakeKube(), cfg, FakeState(), NOW, host_file=host_file(self, HOST))
+        with contextlib.redirect_stderr(io.StringIO()):
+            ob.run()
+        self.assertEqual(ob.ok | set(ob.errors), set(o.COLLECTORS))
+
+    def test_exactly_the_minimum_of_distinct_prs_is_a_streak(self):
+        runs = [run(str(i), "Failed", i % 3, str(i)) for i in range(5)]
+        self.assertEqual(o.Observer.red_streak(runs, 5, 3), runs)
+
+
+class MutationScript(unittest.TestCase):
+    """mutation.sh against a stub mutmut: it must not pass on output it cannot read."""
+
+    BASELINE = "# header\nx_f 1 0\n"
+    KILLED = "    observer.x_f__mutmut_1: killed\n"
+
+    def check(self, results, *args):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        comp = os.path.join(d.name, "infrastructure", "cluster-observer")
+        os.makedirs(os.path.join(comp, "src"))
+        shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mutation.sh"), comp)
+        baseline = os.path.join(comp, "mutation-baseline.txt")
+        with open(baseline, "w") as f:
+            f.write(self.BASELINE)
+        with open(os.path.join(d.name, "results"), "w") as f:
+            f.write(results)
+        stub = os.path.join(d.name, "mutmut")
+        with open(stub, "w") as f:
+            # like mutmut 3.10.0: `results` leaves killed mutants out unless --all is given
+            f.write('#!/bin/sh\n[ "$1" = results ] || exit 0\n'
+                    'if [ "${2:-}" = --all ]; then cat "%s/results"; else grep -v ": killed$" "%s/results" || :; fi\n'
+                    % (d.name, d.name))
+        os.chmod(stub, 0o755)
+        r = subprocess.run(["sh", os.path.join(comp, "mutation.sh"), *args], capture_output=True, text=True,
+                           env=dict(os.environ, PATH=d.name + os.pathsep + os.environ["PATH"]))
+        with open(baseline) as f:
+            return r, f.read()
+
+    def test_within_the_baseline_passes(self):
+        r, _ = self.check(self.KILLED + "    observer.x_f__mutmut_2: survived\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_every_mutant_killed_passes(self):
+        r, _ = self.check(self.KILLED)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_more_survivors_than_the_baseline_fails(self):
+        r, _ = self.check("    observer.x_f__mutmut_1: survived\n    observer.x_f__mutmut_2: survived\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("x_f: 2 survived (baseline 1)", r.stdout)
+
+    def test_unreadable_or_unfinished_results_fail_and_keep_the_baseline(self):
+        cases = {"empty": "", "other format": "observer.x_f #1 survived\n",
+                 "not checked": self.KILLED + "    observer.x_f__mutmut_2: not checked\n",
+                 "interrupted": self.KILLED + "    observer.x_f__mutmut_2: check was interrupted by user\n",
+                 "segfault": self.KILLED + "    observer.x_f__mutmut_2: segfault\n",
+                 "suspicious": self.KILLED + "    observer.x_f__mutmut_2: suspicious\n",
+                 "unknown status": self.KILLED + "    observer.x_f__mutmut_2: lived\n"}
+        for name, results in cases.items():
+            for args in ((), ("--update",)):
+                with self.subTest(name, args=args):
+                    r, baseline = self.check(results, *args)
+                    self.assertEqual(r.returncode, 1, r.stdout)
+                    self.assertEqual(baseline, self.BASELINE)
 
 
 class DeclaredQuotaHeadroom(unittest.TestCase):

@@ -337,12 +337,20 @@ function has more surviving mutants than its line in
 `mutation-baseline.txt` (in this directory). After adding tests,
 `sh infrastructure/cluster-observer/mutation.sh --update` lowers the baseline.
 
-`reconcile`, `render_body`, `priority`, `collector_of`, `evidence_digest`,
-`redact`, `scrub` and `short` decide what is filed, refreshed or closed and
-what is redacted. Only mutants that change no behavior survive there, such as
-`split("/", 1)[0]` becoming `split("/", )[0]`. The other functions in the
-baseline (collectors, report renderer, GitHub and Kube clients) have tests
-that do not pin exact output yet.
+It also fails when mutmut's results are empty or unreadable, or when a mutant
+has no verdict (not checked, segfault, suspicious).
+
+Coverage is partial. In `reconcile`, `render_body`, `priority`, `collector_of`,
+`evidence_digest`, `redact`, `scrub`, `short`, `public` and `red_streak`, the
+mutants that survive change no behavior, such as `split("/", 1)[0]` becoming
+`split("/", )[0]`. In `Observer.run` they change only how a collector failure is
+worded and logged.
+
+The collectors (`c_*`) and their helpers also decide what is filed or closed,
+and mutants that change behavior survive there: several thresholds and time
+windows have no boundary test. Some functions in the baseline have no test at
+all ("without tests" in its third column), among them `main`, `do_report`,
+`publish_report` and `failing_step`.
 
 ## Run it by hand
 

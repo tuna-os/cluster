@@ -31,24 +31,30 @@ if ! mutmut run > "$tmp/run.log" 2>&1; then
   echo "FAIL: mutmut run" >&2
   exit 1
 fi
-mutmut results > "$tmp/results.txt"
+# --all lists killed mutants too, so empty or unreadable output cannot pass for
+# "nothing survived".
+mutmut results --all true > "$tmp/results.txt"
 
 # "observer.x_reconcile__mutmut_12: survived" -> "x_reconcile survived"
-sed -n -E 's/^ *observer\.([^:]*)__mutmut_[0-9]+: (.*)$/\1 \2/p' "$tmp/results.txt" |
-  awk '
-    $2 == "survived" { s[$1]++ }
-    $2 == "no" && $3 == "tests" { n[$1]++ }
-    $2 == "not" { unchecked++ }
-    { seen[$1] = 1 }
-    END {
-      for (f in seen) print f, s[f] + 0, n[f] + 0
-      if (unchecked) print "!not-checked", unchecked, 0
-    }' | LC_ALL=C sort > "$tmp/current.txt"
-
-if grep -q '^!not-checked' "$tmp/current.txt"; then
-  echo "FAIL: mutmut left mutants unchecked: $(grep '^!not-checked' "$tmp/current.txt")" >&2
+sed -n -E 's/^ *observer\.([^:]*)__mutmut_[0-9]+: (.*)$/\1 \2/p' "$tmp/results.txt" > "$tmp/parsed.txt"
+if [ ! -s "$tmp/parsed.txt" ]; then
+  echo "FAIL: no mutant in the output of 'mutmut results'; is this mutmut 3.10.0?" >&2
   exit 1
 fi
+
+# Every status must be one that says whether the tests caught the mutant.
+bad=$(awk '{ sub(/^[^ ]+ /, "") } !/^(killed|timeout|caught by type check|skipped|survived|no tests)$/ { c[$0]++ }
+  END { for (s in c) printf "%d %s; ", c[s], s }' "$tmp/parsed.txt")
+if [ -n "$bad" ]; then
+  echo "FAIL: mutmut left mutants without a verdict: $bad" >&2
+  exit 1
+fi
+
+awk '
+  $2 == "survived" { s[$1]++ }
+  $2 == "no" { n[$1]++ }
+  { seen[$1] = 1 }
+  END { for (f in seen) print f, s[f] + 0, n[f] + 0 }' "$tmp/parsed.txt" | LC_ALL=C sort > "$tmp/current.txt"
 
 total() { awk '{ s += $2; n += $3 } END { printf "%d survived, %d without tests", s, n }' "$1"; }
 

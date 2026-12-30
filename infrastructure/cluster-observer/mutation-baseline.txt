@@ -82,10 +82,8 @@ xǁObserverǁpac_repo 16 0
 xǁObserverǁpending_reason 1 0
 xǁObserverǁpod_cpu_request 3 0
 xǁObserverǁpod_request 45 0
-xǁObserverǁpublic 3 0
-xǁObserverǁred_streak 1 0
 xǁObserverǁrepo_label 6 0
-xǁObserverǁrun 9 0
+xǁObserverǁrun 6 0
 xǁObserverǁrun_class 4 0
 xǁObserverǁworkload 52 0
 xǁStateǁ__init__ 0 62
