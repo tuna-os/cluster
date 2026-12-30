@@ -17,3 +17,12 @@ spec:
   values:
     flags:
       watchSingleNamespace: tuna-ci
+    # Requests equal to limits (Guaranteed QoS): without them the pod is
+    # BestEffort, the first one OOMKilled when the node runs out of memory.
+    resources:
+      requests:
+        cpu: 500m
+        memory: 512Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi

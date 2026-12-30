@@ -1,9 +1,12 @@
 """Unit tests for observer.py: python3 -m unittest discover -s src"""
 
+import atexit
 import copy
 import datetime as dt
 import json
 import os
+import re
+import tempfile
 import tracemalloc
 import unittest
 
@@ -308,6 +311,120 @@ class Disk(unittest.TestCase):
         self.assertIn("AttributeError", ob.errors["no-such-collector"])
 
 
+class VarSpace(unittest.TestCase):
+    FP = "var/karnataka"
+
+    def observe(self, free="2", generated="2026-12-19T22:25:00Z", measured="2026-12-19T22:24:00Z", cfg=CFG, host=...):
+        if host is ...:
+            host = {"generated_at": generated, "headroom": {"measured_at": measured, "var_free_gib": free}}
+        cfg = dict(cfg, collectors=["var"])
+        ob = o.Observer(FakeKube(), cfg, FakeState(), NOW, host_file=host_file(self, host))
+        ob.run()
+        return ob
+
+    def test_low_var_fires(self):
+        ob = self.observe("2")
+        self.assertEqual([f.fp for f in ob.findings], [self.FP])
+        f = ob.findings[0]
+        self.assertEqual((f.repo, f.namespace), ("tuna-os/cluster", None))
+        self.assertIn("2 GiB free", f.evidence[0])
+        self.assertIn("100 GiB", f.done_when)
+        self.assertEqual(o.collector_of(self.FP), "var")
+        self.assertIn("section \"Host\"", o.render_body(f, "x", NOW))
+
+    def test_threshold_comes_from_config(self):
+        self.assertEqual(CFG["var"]["min_free_gib"], 100)
+        self.assertIn("var", CFG["collectors"])
+        self.assertEqual(len(self.observe("99").findings), 1)
+        ob = self.observe("100")
+        self.assertEqual((ob.findings, ob.ok), ([], {"var"}))
+        self.assertEqual(self.observe("99", cfg=dict(CFG, var={"min_free_gib": 50})).findings, [])
+
+    def test_stale_or_missing_data_is_not_clear(self):
+        fresh = "2026-12-19T22:25:00Z"
+        cases = {
+            "no file": dict(host=None),
+            "not json": dict(host="{"),
+            "no headroom": dict(host={"generated_at": fresh, "headroom": None}),
+            "no var figure": dict(free=None),
+            "stale ConfigMap": dict(free="345", generated="2026-12-19T21:00:00Z"),
+            "stale headroom.log": dict(free="345", measured="2026-12-19T21:00:00Z"),
+            "no timestamp": dict(free="345", measured=None),
+        }
+        for name, kw in cases.items():
+            with self.subTest(name):
+                ob = self.observe(**kw)
+                self.assertEqual(ob.findings, [])
+                self.assertNotIn("var", ob.ok)
+                self.assertIn("var", ob.errors)
+                # so an open issue stays open
+                gh = FakeGitHub({"tuna-os/cluster": [{"number": 9, "title": "t", "state": "open",
+                                                      "closed_at": None, "body": o.MARKER % self.FP}]})
+                st = FakeState()
+                for _ in range(3):
+                    o.reconcile(gh, [], st, ob.ok, CFG, NOW, dry=False)
+                self.assertEqual(gh.calls, [])
+
+
+class CacheSize(unittest.TestCase):
+    def observe(self, desktop=10.0, gtk=10.0, generated="2026-12-19T22:25:00Z",
+                measured="2026-12-19T18:20:00Z", host=...):
+        if host is ...:
+            head = {"disk_du_measured_at": measured, "cache_tuna_desktop_gib": desktop,
+                    "cache_gtk_office_suite_gib": gtk}
+            host = {"generated_at": generated, "headroom": {k: v for k, v in head.items() if v is not None}}
+        ob = o.Observer(FakeKube(), dict(CFG, collectors=["cache"]), FakeState(), NOW,
+                        host_file=host_file(self, host))
+        ob.run()
+        return ob
+
+    def test_one_finding_per_cache_over_cap_and_margin(self):
+        ob = self.observe(desktop=59.0, gtk=50.1)
+        self.assertEqual([f.fp for f in ob.findings], ["cache/tuna-desktop", "cache/gtk-office-suite"])
+        f = ob.findings[0]
+        self.assertEqual((f.repo, f.namespace, f.collector), ("tuna-os/cluster", None, "cache"))
+        self.assertIn("59.0 GiB", f.evidence[0])
+        self.assertIn("40 GiB", f.evidence[0])
+        self.assertIn("section \"Host\"", o.render_body(f, "x", NOW))
+        self.assertEqual(ob.ok, {"cache"})
+
+    def test_under_and_within_margin_are_clear(self):
+        for size in (0.0, 39.0, 40.0, 45.0, 50.0):
+            with self.subTest(size):
+                ob = self.observe(desktop=size, gtk=size)
+                self.assertEqual((ob.findings, ob.ok), ([], {"cache"}))
+
+    def test_one_missing_size_still_files_the_other(self):
+        ob = self.observe(desktop=59.0, gtk=None)
+        self.assertEqual([f.fp for f in ob.findings], ["cache/tuna-desktop"])
+        self.assertIn("cache", ob.errors)
+
+    def test_missing_or_stale_data_is_not_clear(self):
+        cases = {
+            "no file": dict(host=None),
+            "no headroom": dict(host={"generated_at": "2026-12-19T22:25:00Z", "headroom": None}),
+            "no size": dict(gtk=None),
+            "no timestamp": dict(measured=None),
+            "old du": dict(measured="2026-12-19T09:00:00Z"),
+            "stale ConfigMap": dict(generated="2026-12-19T21:00:00Z"),
+        }
+        for name, kw in cases.items():
+            with self.subTest(name):
+                ob = self.observe(**kw)
+                self.assertEqual(ob.findings, [])
+                self.assertNotIn("cache", ob.ok)
+                self.assertIn("cache", ob.errors)
+
+    def test_caps_match_the_pruner(self):
+        path = os.path.join(os.path.dirname(__file__), "..", "..", "pac-tuna-os", "cache-pruner.yaml")
+        with open(path) as f:
+            block = re.search(r"^  caps-karnataka: \|\n((?:    .*\n)+)", f.read(), re.M)[1]
+        pruned = {name.removesuffix("-cache"): int(cap) for name, cap, *_ in map(str.split, block.splitlines())}
+        self.assertEqual(CFG["cache"]["caps_gib"], pruned)
+        self.assertEqual(CFG["cache"]["margin_gib"], 10)
+        self.assertIn("cache", CFG["collectors"])
+
+
 class SharedFilesystemPVC(unittest.TestCase):
     """A local-path volume reports the whole filesystem's usage, which the disk signals already watch."""
     GIB = 2**30
@@ -482,9 +599,22 @@ HOST = {"generated_at": "2026-12-19T22:25:00Z",
                     "rows": [{"repo": "tunaOS", "rec": "PaC", "why": "frequent; mail ops@example.org"}]}}
 
 
+def host_file(test_or_none, host):
+    """host.json on disk, as the ConfigMap mount gives it to the observer."""
+    d = tempfile.TemporaryDirectory()
+    (test_or_none.addCleanup if test_or_none else atexit.register)(d.cleanup)
+    path = os.path.join(d.name, "host.json")
+    if host is not None:
+        with open(path, "w") as f:
+            f.write(host if isinstance(host, str) else json.dumps(host))
+    return path
+
+
 def observed():
     st = FakeState()
-    ob = o.Observer(FakeKube(), CFG, st, NOW)
+    healthy = dict(HOST, headroom=dict(HOST["headroom"], var_free_gib="345", cache_tuna_desktop_gib=1.0,
+                                       cache_gtk_office_suite_gib=1.0, disk_du_measured_at="2026-12-19T18:20:00Z"))
+    ob = o.Observer(FakeKube(), CFG, st, NOW, host_file=host_file(None, healthy))
     ob.run()
     return ob, st
 
@@ -950,10 +1080,10 @@ class RunComments(unittest.TestCase):
         self.assertEqual(len(self.post(st=st)[0].writes), 1)
 
 
-# ------------------------------------------- mutation-testing pins (scripts/mutation.sh)
+# ------------------------------------------- mutation-testing pins (infrastructure/cluster-observer/mutation.sh)
 # These pin the redaction helpers and the create / refresh / close decisions
 # of reconcile() down to the exact output, so a changed constant, comparison
-# or string is caught by `sh scripts/mutation.sh`.
+# or string is caught by `sh infrastructure/cluster-observer/mutation.sh`.
 
 class RedactPins(unittest.TestCase):
     def test_redact_replaces_each_secret_shape(self):

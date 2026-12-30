@@ -3,15 +3,17 @@
 # Not part of scripts/validate.sh: the `tests` stage is standard library only,
 # and this needs mutmut (pip install 'mutmut==3.10.0') and takes about ten minutes.
 #
-#   sh scripts/mutation.sh            run mutmut; fail when any function has more
-#                                     surviving mutants than scripts/mutation-baseline.txt
-#   sh scripts/mutation.sh --update   run mutmut and rewrite the baseline
+#   sh infrastructure/cluster-observer/mutation.sh
+#       run mutmut; fail when any function has more surviving mutants than
+#       infrastructure/cluster-observer/mutation-baseline.txt
+#   sh infrastructure/cluster-observer/mutation.sh --update
+#       run mutmut and rewrite the baseline
 #
 # A "survivor" is a mutant the tests did not kill ("survived") or no test runs
 # ("no tests"). Config: infrastructure/cluster-observer/src/pyproject.toml.
 set -eu
-root=$(cd "$(dirname "$0")/.." && pwd)
-baseline=$root/scripts/mutation-baseline.txt
+root=$(cd "$(dirname "$0")/../.." && pwd)
+baseline=$root/infrastructure/cluster-observer/mutation-baseline.txt
 mode=${1:-check}
 case $mode in check | --update) ;; *) echo "usage: $0 [--update]" >&2; exit 2 ;; esac
 command -v mutmut > /dev/null || { echo "mutmut is not installed: pip install 'mutmut==3.10.0'" >&2; exit 2; }
@@ -53,7 +55,7 @@ total() { awk '{ s += $2; n += $3 } END { printf "%d survived, %d without tests"
 if [ "$mode" = --update ]; then
   {
     echo "# Surviving mutants per function of observer.py: survived, no tests."
-    echo "# Written by 'sh scripts/mutation.sh --update'; the check fails when a function exceeds its line."
+    echo "# Written by 'sh infrastructure/cluster-observer/mutation.sh --update'; the check fails when a function exceeds its line."
     awk '$2 + $3 > 0' "$tmp/current.txt"
   } > "$baseline"
   echo "baseline written: $(total "$tmp/current.txt")"
