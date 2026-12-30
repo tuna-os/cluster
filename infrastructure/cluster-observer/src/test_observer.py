@@ -2355,7 +2355,9 @@ class PvcBounds(Collect):
 
 
 class DiskBounds(Collect):
-    def disk(self, nodes, claims=(_claim("tuna-ci-scratch"),), cfg=CFG):
+    def disk(self, nodes, claims=None, cfg=CFG):
+        if claims is None:
+            claims = [_claim("tuna-ci-scratch")]
         paths = {"/api/v1/nodes": _nodes("down", *nodes), "/api/v1/persistentvolumeclaims": list(claims)}
         for name, summary in nodes.items():
             paths["/api/v1/nodes/%s/proxy/stats/summary" % name] = summary
