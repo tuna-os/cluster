@@ -3,5 +3,6 @@ kind: Kustomization
 resources:
   - config-defaults.yaml
   - pipelines-as-code.yaml
+  - controller-resources.yaml
 components:
   - ../../components/adopt-safe

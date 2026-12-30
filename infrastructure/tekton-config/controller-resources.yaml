@@ -1,0 +1,31 @@
+# The Tekton Pipelines controller belongs to the Tekton install (v1.6.0, with
+# Konflux). Only its resources are ours. The release sets none, so the pod was
+# BestEffort and was OOMKilled when karnataka ran out of memory (#283).
+# Requests equal limits (Guaranteed QoS). The CPU value is fractional on
+# purpose: with karnataka's static CPU manager a whole number would pin cores.
+# selector and labels are the release's own: the Deployment schema wants them.
+# ssa: Merge (components/adopt-safe) leaves every other field alone; never
+# pruned: deleting this object would delete Tekton's controller.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tekton-pipelines-controller
+  namespace: tekton-pipelines
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  selector:
+    matchLabels: &selector
+      app.kubernetes.io/name: controller
+      app.kubernetes.io/component: controller
+      app.kubernetes.io/instance: default
+      app.kubernetes.io/part-of: tekton-pipelines
+  template:
+    metadata:
+      labels: *selector
+    spec:
+      containers:
+        - name: tekton-pipelines-controller
+          resources:
+            requests: {cpu: 1500m, memory: 2Gi}
+            limits: {cpu: 1500m, memory: 2Gi}
