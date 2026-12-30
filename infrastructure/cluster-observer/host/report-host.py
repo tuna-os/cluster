@@ -147,13 +147,20 @@ def k3s(path, now):
         if message.startswith("oom-kill:constraint="):
             m = re.search(r",task_memcg=([^,]{1,4096}),", message)
             cgroup = m[1] if m else ""
-            ooms.append((at, "k3s" if cgroup == "/system.slice/k3s.service" else
+            ooms.append((at, "k3s" if re.match(r"/system\.slice/k3s\.service(/|$)", cgroup) else
                          "kubepods" if re.match(r"/kubepods(\.slice)?/", cgroup) else "other"))
         elif message.startswith("Starting "):
             booted = "unknown" if boot_before is None else "yes" if boot != boot_before else "no"
             starts.append((at, booted, end))
             boot_before, end = boot, {}
-        elif message.startswith("Stopping "):
+            continue
+        # Any other line is about the run before the next start, in that run's boot.
+        boot_before = boot
+        if message.startswith("Stopping "):
+            # A stop job: systemctl stop or restart, or the host shutting down.
+            end.setdefault("result", "stopped")
+        elif message.startswith("k3s.service: Deactivated successfully"):
+            # Ended cleanly; with no stop job before it, by itself.
             end.setdefault("result", "success")
         elif m := re.match(r"k3s\.service: Failed with result '([a-z-]{1,32})'", message):
             end["result"] = m[1] if m[1] in K3S_RESULTS else "other"

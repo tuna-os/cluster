@@ -215,9 +215,9 @@ in `/run/cluster-observer-k3s.txt`. For the latest 5 starts, `1` the newest:
 | Row `k3s_start_<n>_…` | Value |
 |---|---|
 | `at` | when k3s was started |
-| `prev_result` | how the run before ended: `success`, `exit-code`, `signal`, `oom-kill`, `timeout`, `watchdog`, `core-dump`, `other` or `unknown` (nothing in the journal, for example after a power loss) |
+| `prev_result` | how the run before ended: `stopped` (a stop was requested: `systemctl stop` or `restart`, or a host shutdown), `success` (k3s ended cleanly with no stop requested: it exited 0 by itself, or for example got SIGTERM from `kill`), `exit-code`, `signal`, `oom-kill`, `timeout`, `watchdog`, `core-dump`, `other` or `unknown` (the journal does not say, for example after a power loss) |
 | `prev_status`, `prev_signal` | its exit status or signal number, when systemd logged one |
-| `host_booted` | `yes`, `no`, or `unknown` (the oldest start collected): the host booted since the previous start |
+| `host_booted` | `yes`, `no`, or `unknown` (nothing about k3s was collected before this start): the host booted since the previous start |
 | `oom_before` | what the kernel OOM-killed in the 15 minutes before the start, by cgroup: `none`, `k3s`, `kubepods` or `other` |
 
 `k3s_collected_at` is when the unit last ran. `k3s_data` is `missing` or `stale`

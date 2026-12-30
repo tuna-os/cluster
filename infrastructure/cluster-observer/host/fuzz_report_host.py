@@ -33,14 +33,15 @@ HEADROOM_PARTS = ["2026-12-19T22:30:00Z", " ", "\n", "avail=", "swap=", "tmp=", 
 CI_COST_PARTS = ["# CI cost\n", "Generated ", "2026-12-19T22:00:00Z", "## Per repo", " (7 days)", "\n", "\n\n",
                  "## ", "|", "---", " ", "repo", "minutes", "7", "é", "\x00"]
 K3S_PARTS = ['{"__REALTIME_TIMESTAMP":"', "1798603200000000", '","_BOOT_ID":"', '","MESSAGE":"', '"}', "\n",
-             "Starting ", "Stopping ", "k3s.service: ", "Main process exited, code=", "exited", "killed",
+             "Starting ", "Stopping ", "k3s.service: ", "Deactivated successfully.", "Main process exited, code=",
+             "exited", "killed",
              ", status=", "Failed with result '", "'", "oom-kill:constraint=", ",task_memcg=", "/kubepods",
              "/system.slice/k3s.service", "secret", "1", "9" * 400, "[" * 100, " ", "é", "\x00"]
 # Every key and value that may leave the host from those lines.
 STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
 K3S_ROWS = {r"k3s_data": r"missing|stale", r"k3s_collected_at": STAMP, r"k3s_start_[1-5]_at": STAMP,
             r"k3s_start_[1-5]_prev_result":
-                r"success|exit-code|signal|oom-kill|timeout|watchdog|core-dump|other|unknown",
+                r"success|stopped|exit-code|signal|oom-kill|timeout|watchdog|core-dump|other|unknown",
             r"k3s_start_[1-5]_prev_(status|signal)": r"\d{1,3}",
             r"k3s_start_[1-5]_host_booted": r"yes|no|unknown",
             r"k3s_start_[1-5]_oom_before": r"none|k3s|kubepods|other"}
@@ -91,7 +92,8 @@ class Fuzz(unittest.TestCase):
         # Whole entries too, so that random runs reach the row building.
         line = '{"__REALTIME_TIMESTAMP":"1798603200000000","MESSAGE":"%s"}\n'
         self.check(k3s, K3S_PARTS + [line % m for m in (
-            "Starting secret", "Stopping secret", "k3s.service: Failed with result 'secret'.",
+            "Starting secret", "Stopping secret", "k3s.service: Deactivated successfully. secret",
+            "k3s.service: Failed with result 'secret'.",
             "k3s.service: Main process exited, code=killed, status=9/secret",
             "oom-kill:constraint=secret,task_memcg=/secret,task=secret")] * 3)
 

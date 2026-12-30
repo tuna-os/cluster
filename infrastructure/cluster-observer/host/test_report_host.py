@@ -331,6 +331,14 @@ def failed(when, result, boot="a"):
     return entry(when, "k3s.service: Failed with result '%s'." % result, boot)
 
 
+def stopping(when, boot="a"):
+    return entry(when, "Stopping k3s.service - Lightweight Kubernetes...", boot)
+
+
+def deactivated(when, boot="a"):
+    return entry(when, "k3s.service: Deactivated successfully.", boot)
+
+
 def oom(when, cgroup, boot="a"):
     return entry(when, "oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=secretcpuset,mems_allowed=0,"
                        "global_oom,task_memcg=%s,task=secretproc,pid=42,uid=0" % cgroup, boot)
@@ -352,7 +360,7 @@ class K3s(StateDir):
                          starting("04:03:00"), oom("04:01:59", "/system.slice/k3s.service"))
         self.assertEqual(out["k3s_collected_at"], "2026-12-30T04:15:00Z")
         self.assertEqual(self.row(out, 1), {"at": "2026-12-30T04:03:00Z", "prev_result": "oom-kill",
-                                            "prev_signal": 9, "host_booted": "unknown", "oom_before": "k3s"})
+                                            "prev_signal": 9, "host_booted": "no", "oom_before": "k3s"})
 
     def test_non_zero_exit_and_latest_first(self):
         out = self.parse(starting("03:00:00"), entry("03:00:30", "Started k3s.service - Lightweight Kubernetes."),
@@ -362,11 +370,30 @@ class K3s(StateDir):
                                             "prev_status": 1, "host_booted": "no", "oom_before": "none"})
         self.assertEqual(self.row(out, 2)["prev_result"], "unknown")
 
-    def test_clean_stop_and_start(self):
-        out = self.parse(starting("03:00:00"), entry("04:00:00", "Stopping k3s.service - Lightweight Kubernetes..."),
-                         starting("04:00:05"))
+    def test_requested_stop(self):
+        # `systemctl restart k3s`; a stop without the last line is one too.
+        for lines in [[stopping("04:00:00"), deactivated("04:00:01")], [stopping("04:00:00")]]:
+            with self.subTest(lines=lines):
+                out = self.parse(starting("03:00:00"), *lines, starting("04:00:05"))
+                self.assertEqual(self.row(out, 1), {"at": "2026-12-30T04:00:05Z", "prev_result": "stopped",
+                                                    "host_booted": "no", "oom_before": "none"})
+
+    def test_clean_exit_without_a_stop_job(self):
+        out = self.parse(starting("03:00:00"), deactivated("04:00:00"), starting("04:00:05"))
         self.assertEqual(self.row(out, 1), {"at": "2026-12-30T04:00:05Z", "prev_result": "success",
                                             "host_booted": "no", "oom_before": "none"})
+
+    def test_failed_stop_keeps_the_failure(self):
+        out = self.parse(stopping("03:59:00"), failed("04:00:00", "timeout"), starting("04:00:05"))
+        self.assertEqual(out["k3s_start_1_prev_result"], "timeout")
+
+    def test_host_booted_of_the_oldest_start(self):
+        for end in [stopping, deactivated, lambda when, boot: failed(when, "signal", boot),
+                    lambda when, boot: exited(when, "killed", "9/KILL", boot)]:
+            for boot, booted in [("a", "no"), ("b", "yes")]:
+                with self.subTest(booted, line=end("03:59:00", "a")):
+                    out = self.parse(end("03:59:00", "a"), starting("04:00:00", boot))
+                    self.assertEqual(out["k3s_start_1_host_booted"], booted)
 
     def test_host_reboot_and_oom_of_the_boot_before(self):
         out = self.parse(starting("03:00:00"), starting("04:00:00", "b"),
@@ -378,6 +405,8 @@ class K3s(StateDir):
         for lines, label in [([oom("03:44:59", "/system.slice/k3s.service")], "none"),
                              ([oom("04:00:01", "/system.slice/k3s.service")], "none"),
                              ([oom("03:45:00", "/user.slice/secretunit")], "other"),
+                             ([oom("03:50:00", "/system.slice/k3s.service/secretchild")], "k3s"),
+                             ([oom("03:50:00", "/system.slice/k3s.service-other")], "other"),
                              ([oom("03:50:00", "/kubepods/burstable/x")], "kubepods"),
                              ([oom("03:50:00", "/system.slice/k3s.service"),
                                oom("03:55:00", "/user.slice")], "k3s")]:
@@ -427,10 +456,11 @@ class K3sUnit(StateDir):
 
     def test_keeps_only_the_wanted_lines(self):
         code = self.collect('case "$*" in\n*_TRANSPORT=kernel*) echo usb; echo "oom-kill:constraint=x" ;;\n'
-                            '*) echo "Starting k3s"; echo "Consumed CPU" ;;\nesac\n')
+                            '*) echo "Starting k3s"; echo "Consumed CPU";'
+                            ' echo "k3s.service: Deactivated successfully." ;;\nesac\n')
         self.assertEqual(code, 0)
         self.assertEqual((self.state / "cluster-observer-k3s.txt").read_text(),
-                         "Starting k3s\noom-kill:constraint=x\n")
+                         "Starting k3s\nk3s.service: Deactivated successfully.\noom-kill:constraint=x\n")
 
     def test_nothing_found_is_an_empty_file(self):
         self.assertEqual(self.collect("exit 0\n"), 0)

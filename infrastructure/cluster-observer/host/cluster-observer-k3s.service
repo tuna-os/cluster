@@ -11,7 +11,7 @@ Type=oneshot
 # (by transport: -k would be this boot only) for 25 h, so that the 15 minutes
 # before the oldest start are covered. grep exits 1 when nothing matches; a
 # failed journalctl leaves the old file, which then goes stale.
-ExecStart=/bin/bash -c 'set -eo pipefail; { journalctl -q -o json --output-fields=MESSAGE --since=-24h _PID=1 UNIT=k3s.service | { grep -E "(Starting |Started |Stopping |Main process exited,|Failed with result )" || [ $$? = 1 ]; }; journalctl -q -o json --output-fields=MESSAGE --since=-25h _TRANSPORT=kernel | { grep -F "oom-kill:constraint=" || [ $$? = 1 ]; }; } > /run/cluster-observer-k3s.tmp; mv /run/cluster-observer-k3s.tmp /run/cluster-observer-k3s.txt'
+ExecStart=/bin/bash -c 'set -eo pipefail; { journalctl -q -o json --output-fields=MESSAGE --since=-24h _PID=1 UNIT=k3s.service | { grep -E "(Starting |Started |Stopping |Main process exited,|Failed with result |Deactivated successfully)" || [ $$? = 1 ]; }; journalctl -q -o json --output-fields=MESSAGE --since=-25h _TRANSPORT=kernel | { grep -F "oom-kill:constraint=" || [ $$? = 1 ]; }; } > /run/cluster-observer-k3s.tmp; mv /run/cluster-observer-k3s.tmp /run/cluster-observer-k3s.txt'
 TimeoutStartSec=5min
 # As cluster-observer-du: etcd comes first.
 Slice=user.slice
