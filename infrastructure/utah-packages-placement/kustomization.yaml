@@ -26,7 +26,8 @@
 #   scratch.yaml    storage class konflux-scratch, served by a second
 #                   local-path provisioner with per-node paths (see there).
 #   reaper.yaml     deletes finished build pods every 5 min (each keeps
-#                   4-5G of writable layer on the node until deleted).
+#                   4-5G of writable layer on the node until deleted), and the
+#                   scratch volumes of finished runs.
 #   pruner.yaml     deletes PipelineRuns/TaskRuns finished > 24 h ago, hourly
 #                   (was hand-applied; adopted here, paged so it fits 1Gi).
 #   superseded.yaml cancels a waiting build when a newer push to main queued
