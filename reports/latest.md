@@ -1,6 +1,6 @@
 # Cluster report
 
-Generated 2026-12-30T19:37:09Z by [cluster-observer](https://github.com/tuna-os/cluster/tree/main/infrastructure/cluster-observer). Read this first when diagnosing the cluster: current findings, then the numbers behind them. Same data: [`latest.json`](latest.json). One per day: [`daily/`](daily/). Scope: tuna-os infrastructure namespaces only.
+Generated 2026-12-30T20:07:01Z by [cluster-observer](https://github.com/tuna-os/cluster/tree/main/infrastructure/cluster-observer). Read this first when diagnosing the cluster: current findings, then the numbers behind them. Same data: [`latest.json`](latest.json). One per day: [`daily/`](daily/). Scope: tuna-os infrastructure namespaces only.
 
 Collectors that failed this run (their sections may be missing): `cache` (AttributeError: 'Observer' object has no attribute 'c_cache'), `var` (AttributeError: 'Observer' object has no attribute 'c_var')
 
@@ -8,33 +8,32 @@ Collectors that failed this run (their sections may be missing): `cache` (Attrib
 
 | finding | issue | section |
 |---|---|---|
-| Disk root on karnataka 80% full | [tuna-os/cluster#295](https://github.com/tuna-os/cluster/issues/295) | [Nodes](#nodes) |
 | k3s on karnataka restarted 4 times in 24h | [tuna-os/cluster#254](https://github.com/tuna-os/cluster/issues/254) | [k3s restarts](#k3s-restarts) |
 
 ## PaC queue
 
 TaskRun queue time: creation to first step, minutes. TaskRuns still waiting count with their wait so far.
 
-`pac-tuna-os`: 0 waiting now; history since 2026-12-29T19:42:00Z.
+`pac-tuna-os`: 0 waiting now; history since 2026-12-29T20:07:00Z.
 
 | window | n | p50 | p90 | max |
 |---|---|---|---|---|
-| last 1 h | 34 | 0.1 | 0.1 | 0.5 |
-| last 24 h | 431 | 0.1 | 0.1 | 1.7 |
+| last 1 h | 33 | 0.1 | 0.3 | 0.7 |
+| last 24 h | 438 | 0.1 | 0.1 | 1.7 |
 
 ## PaC admission
 
 PipelineRun admission wait: creation to start, minutes. Pending runs count with their age so far; runs that finished without starting are left out.
 
-`pac-tuna-os`; history since 2026-12-29T19:42:00Z:
+`pac-tuna-os`; history since 2026-12-29T20:07:00Z:
 
 | repo | pending now | 1 h n | 1 h p50/p90/max | 24 h n | 24 h p50/p90/max |
 |---|---|---|---|---|---|
-| tuna-os/cluster | 0 | 1 | 0.0/0.0/0.0 | 47 | 0.0/0.0/0.5 |
-| tuna-os/gtk-office-suite | 0 | 13 | 0.0/0.0/0.0 | 124 | 0.0/0.0/1.2 |
-| tuna-os/installer | 0 | 3 | 0.0/0.0/0.0 | 63 | 0.0/0.0/0.0 |
-| tuna-os/tunaOS | 0 | 6 | 0.0/0.0/0.0 | 99 | 0.0/0.0/0.8 |
-| tuna-os/tunaos-packages | 0 | 3 | 0.0/0.0/0.0 | 21 | 0.0/0.0/0.0 |
+| tuna-os/cluster | 0 | 4 | 0.0/0.0/0.0 | 50 | 0.0/0.0/0.5 |
+| tuna-os/gtk-office-suite | 0 | 12 | 0.0/0.0/0.0 | 125 | 0.0/0.0/1.2 |
+| tuna-os/installer | 0 | 1 | 0.0/0.0/0.0 | 61 | 0.0/0.0/0.0 |
+| tuna-os/tunaOS | 0 | 2 | 0.0/0.0/0.0 | 100 | 0.0/0.0/0.8 |
+| tuna-os/tunaos-packages | 0 | 4 | 0.0/0.0/0.0 | 23 | 0.0/0.0/0.0 |
 
 ## PaC runs
 
@@ -42,26 +41,24 @@ Completed PaC PipelineRuns, last 24 h, with queue time per repo. Rates are of no
 
 | repo | runs | ok % | failed % | timeout % | cancelled | queue p50/p90 min |
 |---|---|---|---|---|---|---|
-| tuna-os/gtk-office-suite | 124 | 98 | 2 | 0 | 0 | 0.1/0.1 |
-| tuna-os/tunaOS | 99 | 100 | 0 | 0 | 0 | 0.1/0.1 |
-| tuna-os/installer | 63 | 100 | 0 | 0 | 0 | 0.1/0.1 |
-| tuna-os/cluster | 47 | 98 | 2 | 0 | 0 | 0.1/0.1 |
-| tuna-os/tunaos-packages | 21 | 100 | 0 | 0 | 0 | 0.1/0.1 |
+| tuna-os/gtk-office-suite | 125 | 98 | 2 | 0 | 0 | 0.1/0.1 |
+| tuna-os/tunaOS | 100 | 100 | 0 | 0 | 0 | 0.1/0.1 |
+| tuna-os/installer | 61 | 100 | 0 | 0 | 0 | 0.1/0.1 |
+| tuna-os/cluster | 50 | 94 | 6 | 0 | 0 | 0.1/0.2 |
+| tuna-os/tunaos-packages | 23 | 100 | 0 | 0 | 0 | 0.1/0.1 |
 
 ## Pending pods
 
-| namespace | reason | pods | oldest min |
-|---|---|---|---|
-| default-tenant | scheduled, starting | 4 | 1 |
+None.
 
 ## Nodes
 
 | node | CPU alloc | CPU req | CPU used now | CPU used mean | mem alloc GiB | mem req | mem used |
 |---|---|---|---|---|---|---|---|
-| bihar | 24.0 | 3.9 (16%) | 28% | 21% (90 min) | 62.6 | 10.1 (16%) | 12.3 (20%) |
-| karnataka | 28.0 | 8.1 (29%) | 26% | 36% (90 min) | 111.0 | 32.5 (29%) | 68.4 (62%) |
+| bihar | 24.0 | 1.1 (5%) | 7% | 17% (90 min) | 62.6 | 4.8 (8%) | 9.9 (16%) |
+| karnataka | 28.0 | 3.1 (11%) | 9% | 29% (90 min) | 111.0 | 14.5 (13%) | 64.8 (58%) |
 
-CPU requests by namespace (cores): bihar: `hive-lite` 2.8, `(other namespaces)` 0.6, `registry-cache` 0.3, `build-cache` 0.1, `default-tenant` 0.1, `konflux-scratch` 0.0; karnataka: `tuna-ci` 4.0, `(other namespaces)` 1.5, `default-tenant` 1.2, `flux-system` 0.4, `tekton-pipelines` 0.2, `arc-systems` 0.2
+CPU requests by namespace (cores): bihar: `(other namespaces)` 0.6, `registry-cache` 0.3, `build-cache` 0.1, `default-tenant` 0.1; karnataka: `(other namespaces)` 1.5, `flux-system` 0.4, `default-tenant` 0.3, `arc-systems` 0.2, `konflux-operator` 0.1, `namespace-lister` 0.1
 
 ## Quota
 
@@ -70,15 +67,15 @@ requests.cpu, requests.memory and pods, plus any resource at 80% or more; all of
 | quota | resource | used | hard | % |
 |---|---|---|---|---|
 | flux-system/critical-pods-flux-system | pods | 3 | 1k | 0 |
-| hive-lite/hive-lite | pods | 6 | 24 | 25 |
-| hive-lite/hive-lite | requests.cpu | 2750m | 8 | 34 |
-| hive-lite/hive-lite | requests.memory | 5.2 GiB | 16.0 GiB | 33 |
+| hive-lite/hive-lite | pods | 0 | 24 | 0 |
+| hive-lite/hive-lite | requests.cpu | 0 | 8 | 0 |
+| hive-lite/hive-lite | requests.memory | 0.0 GiB | 16.0 GiB | 0 |
 | pac-tuna-os/pac-tuna-os | pods | 0 | 60 | 0 |
 | pac-tuna-os/pac-tuna-os | requests.cpu | 0 | 44 | 0 |
 | pac-tuna-os/pac-tuna-os | requests.memory | 0.0 GiB | 96.0 GiB | 0 |
-| tuna-ci/runner-ceiling | pods | 1 | 14 | 7 |
-| tuna-ci/runner-ceiling | requests.cpu | 4 | 28 | 14 |
-| tuna-ci/runner-ceiling | requests.memory | 16.0 GiB | 82.0 GiB | 20 |
+| tuna-ci/runner-ceiling | pods | 0 | 14 | 0 |
+| tuna-ci/runner-ceiling | requests.cpu | 0 | 28 | 0 |
+| tuna-ci/runner-ceiling | requests.memory | 0.0 GiB | 82.0 GiB | 0 |
 
 ## PVCs
 
@@ -86,15 +83,10 @@ Highest use first.
 
 | PVC | node | used GiB | size GiB | % | inodes % |
 |---|---|---|---|---|---|
-| default-tenant/konflux-zot-data | karnataka | 728.6 | 915.8 | 80 | 20 |
-| tuna-ci/tuna-iso-gpu-runner-hf5xs-containers-root | karnataka | 730.9 | 915.8 | 80 | 20 |
-| tuna-ci/tuna-iso-gpu-runner-hf5xs-containers-runner | karnataka | 730.9 | 915.8 | 80 | 20 |
-| tuna-ci/tuna-iso-gpu-runner-hf5xs-work | karnataka | 730.9 | 915.8 | 80 | 20 |
-| build-cache/sccache | bihar | 972.6 | 1903.7 | 51 | 0 |
-| registry-cache/zot-build-cache | bihar | 974.1 | 1903.7 | 51 | 0 |
-| registry-cache/zot-data | bihar | 972.9 | 1903.7 | 51 | 0 |
-| hive-lite/hive-lite-cache-bihar | bihar | 389.3 | 1861.9 | 21 | 2 |
-| hive-lite/reef-data-bihar | bihar | 389.3 | 1861.9 | 21 | 2 |
+| default-tenant/konflux-zot-data | karnataka | 642.9 | 915.8 | 70 | 19 |
+| build-cache/sccache | bihar | 974.8 | 1903.7 | 51 | 0 |
+| registry-cache/zot-build-cache | bihar | 974.8 | 1903.7 | 51 | 0 |
+| registry-cache/zot-data | bihar | 974.8 | 1903.7 | 51 | 0 |
 
 ## Pods
 
@@ -129,7 +121,7 @@ k3s starts per node (kubelet `Starting` events, kept in observer state). Why it 
 
 ## Host
 
-karnataka, from `headroom.log` at 2026-12-30T19:30:54Z.
+karnataka, from `headroom.log` at 2026-12-30T20:01:21Z.
 
 | metric | value |
 |---|---|
@@ -147,16 +139,16 @@ karnataka, from `headroom.log` at 2026-12-30T19:30:54Z.
 | disk_other_gib | 574.0 |
 | disk_pool_gib | 0.0 |
 | disk_used_gib | 674.7 |
-| mem_available_gib | 35.4 |
-| node_bihar | cpu 45%, mem 16% |
-| node_karnataka | cpu 51%, mem 66% |
-| psi_io_some_avg10 | 26.68 |
+| mem_available_gib | 45.3 |
+| node_bihar | cpu 2%, mem 9% |
+| node_karnataka | cpu 10%, mem 58% |
+| psi_io_some_avg10 | 0.00 |
 | psi_mem_some_avg10 | 0.00 |
 | swap_total_mib | 8191 |
 | swap_used_mib | 8191 |
-| tmp_used_pct | 59 |
+| tmp_used_pct | 60 |
 | var_free_gib | 12 |
-| warnings | swap>=80%, /var<80G, io-pressure>20% |
+| warnings | swap>=80%, /tmp>=60%, /var<80G |
 
 ## CI cost
 
