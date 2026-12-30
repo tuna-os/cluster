@@ -30,9 +30,10 @@ Host settings since then, none of them managed by Flux:
   `system.slice.d/20-etcd-latency.conf`: I/O latency targets that favour k3s, and a
   180 s / 150 s lease for k3s's own leader election.
 
-The Konflux CR (`konflux`, also outside this repository) gives the build-service and
-integration-service controllers 512Mi: at 128Mi each re-read its binary from disk at
-about 36 MB/s.
+The Konflux CR (`konflux`, also outside this repository) gives the
+integration-service controller 512Mi: at 128Mi it and build-service's each re-read
+their binary from disk at about 36 MB/s. build-service's limit is 1Gi, set by
+`infrastructure/konflux-config`: it was OOMKilled at 512Mi.
 
 2026-12-22, 03:30Z: k3s lost its leader lease again after slow etcd writes and
 was back about a minute later. hive-lite's Rust builds had just been allowed

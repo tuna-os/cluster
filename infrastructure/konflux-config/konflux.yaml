@@ -1,0 +1,21 @@
+# The Konflux CR belongs to whoever installed Konflux (not this repository).
+# Only the field below is ours. The operator puts the CR's resources on the
+# container as a whole; ssa: Merge (components/adopt-safe) keeps the CR's
+# other requests and limits. Never pruned: deleting this object would
+# uninstall Konflux.
+#
+# build-controller-manager was OOMKilled at 512Mi (#270).
+apiVersion: konflux.konflux-ci.dev/v1alpha1
+kind: Konflux
+metadata:
+  name: konflux
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  buildService:
+    spec:
+      buildControllerManager:
+        manager:
+          resources:
+            limits:
+              memory: 1Gi

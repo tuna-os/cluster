@@ -25,6 +25,7 @@ infrastructure/
   registry-cache/         zot pull-through image cache on bihar (node-mirror.yaml: the NodePort, guarded)
   build-cache/            sccache over rclone WebDAV on bihar, plus nightly eviction
   tekton-config/          the one key we own in Tekton's config-defaults (guarded)
+  konflux-config/         the one field we own in the Konflux CR: build-service's memory limit
   kueue/                  Kueue, the admission queue for PipelineRuns
   tekton-kueue/           hands PipelineRuns to Kueue: queues, per-repository caps, priorities
   utah-packages-placement/ node placement, scratch volumes and cleanup for the utah-packages Konflux builds
@@ -136,7 +137,8 @@ No plaintext Secret ever enters git; the check fails on one.
 - Host config: k3s `config.yaml`, `registries.yaml`, firewall, taints, node
   labels. See `hanthor/dotfiles` `home-k3s/`.
 - Operator-managed objects: Konflux and Tekton (except the
-  `config-defaults` key in `infrastructure/tekton-config`), KubeVirt, CDI.
+  `config-defaults` key in `infrastructure/tekton-config` and the build-service
+  memory limit in `infrastructure/konflux-config`), KubeVirt, CDI.
 - Konflux tenants, front-door, lemonade, corral VMs: not imported.
 
 ## ARC runner sets
