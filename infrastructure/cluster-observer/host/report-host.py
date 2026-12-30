@@ -4,16 +4,17 @@
 The observer runs in a pod and cannot see the host: memory, swap, PSI and
 /var come from `headroom.log`, per-repo CI cost from `ci-cost.md` (both in
 ~/.local/state/hive-lite, written by other hive-lite timers), and what uses the
-scratch disk from the root unit cluster-observer-du. This packs the latest of
-each, with a live memory reading (/proc and cgroup v2), into ConfigMap
+scratch disk from the root unit cluster-observer-du, and why k3s restarted from
+the journal lines the root unit cluster-observer-k3s keeps. This packs the latest
+of each, with a live memory reading (/proc and cgroup v2), into ConfigMap
 cluster-observer/cluster-observer-host (key host.json), which the observer
 CronJob mounts read-only.
 
     report-host.py            write the ConfigMap (kubectl, the host's kubeconfig)
     report-host.py --print    print host.json only
 
-Only numbers and the tuna-os ci-cost table leave the host: no paths, only the
-fixed directory and cgroup labels below (other entries of the scratch disk are
+Only timestamps, numbers and the tuna-os ci-cost table leave the host: no paths,
+only fixed k3s result and OOM labels, the fixed directory and cgroup labels below (other entries of the scratch disk are
 numbered by size, never named; no process, unit or user names), no
 environment, nothing else from the logs.
 """
@@ -38,6 +39,14 @@ DU_DIRS = {SCRATCH + "/local-path": "local_path", SCRATCH + "/konflux-scratch": 
            SCRATCH + "/konflux-cache": "konflux_cache", SCRATCH + "/k3s-etcd": "etcd",
            SCRATCH + "/pool": "pool", SCRATCH + "/gufo-models": "gufo_models",
            "/var/lib/rancher/k3s/agent/containerd": "containerd", "/var/lib/kubelet": "kubelet"}
+K3S_FILE = "/run/cluster-observer-k3s.txt"
+# The collector runs every 15 minutes; after three missed runs its file is stale.
+K3S_STALE = dt.timedelta(minutes=45)
+MAX_STARTS = 5
+# A kernel OOM kill this long before a k3s start is shown with it.
+OOM_WINDOW = dt.timedelta(minutes=15)
+# systemd's service results that may be named; any other is "other".
+K3S_RESULTS = {"success", "exit-code", "signal", "oom-kill", "timeout", "watchdog", "core-dump"}
 # Top-level cgroup -> report label, fixed like DU_DIRS. The kubelet's is
 # "kubepods.slice" with the systemd cgroup driver, "kubepods" with cgroupfs.
 CGROUPS = {"user.slice": "user", "system.slice": "system", "machine.slice": "machine",
@@ -95,6 +104,68 @@ def du(path):
     other = sorted((n for p, n in sizes.items()
                     if os.path.dirname(p) == SCRATCH and p not in DU_DIRS and n >= 2**30), reverse=True)
     out.update(("disk_other_%d_gib" % i, gib(n)) for i, n in enumerate(other[:MAX_OTHER], 1))
+    return out
+
+
+def journal(text):
+    """(time, boot, message) of each usable `journalctl -o json` line."""
+    for line in text.split("\n"):
+        if len(line) > 16384:
+            continue
+        try:
+            e = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(e, dict):
+            continue
+        usec, message = str(e.get("__REALTIME_TIMESTAMP")), e.get("MESSAGE")
+        if re.fullmatch(r"[0-9]{1,16}", usec) and isinstance(message, str):
+            yield (dt.datetime.fromtimestamp(int(usec) // 10**6, dt.timezone.utc),
+                   str(e.get("_BOOT_ID", "")), message)
+
+
+def k3s(path, now):
+    """cluster-observer-k3s.service's journal lines (systemd's about k3s.service,
+    and the kernel's OOM kills) -> rows for the latest k3s starts, 1 the newest:
+    how the run before ended, whether the host booted in between, and what the
+    kernel OOM-killed just before. The messages stay on the host. A missing or
+    stale file says so and has no rows: it does not mean "no restart"."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+            mtime = os.fstat(f.fileno()).st_mtime
+    except OSError:
+        return {"k3s_data": "missing"}
+    stamp = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
+    collected = dt.datetime.fromtimestamp(mtime, dt.timezone.utc)
+    out = {"k3s_collected_at": stamp(collected)}
+    if now - collected > K3S_STALE:
+        return {**out, "k3s_data": "stale"}
+    starts, ooms, boot_before = [], [], None
+    end = {}  # how the run since the previous start ended
+    for at, boot, message in sorted(journal(text), key=lambda e: e[0]):
+        if message.startswith("oom-kill:constraint="):
+            m = re.search(r",task_memcg=([^,]{1,4096}),", message)
+            cgroup = m[1] if m else ""
+            ooms.append((at, "k3s" if cgroup == "/system.slice/k3s.service" else
+                         "kubepods" if re.match(r"/kubepods(\.slice)?/", cgroup) else "other"))
+        elif message.startswith("Starting "):
+            booted = "unknown" if boot_before is None else "yes" if boot != boot_before else "no"
+            starts.append((at, booted, end))
+            boot_before, end = boot, {}
+        elif message.startswith("Stopping "):
+            end.setdefault("result", "success")
+        elif m := re.match(r"k3s\.service: Failed with result '([a-z-]{1,32})'", message):
+            end["result"] = m[1] if m[1] in K3S_RESULTS else "other"
+        elif m := re.match(r"k3s\.service: Main process exited, code=(exited|killed|dumped), status=([0-9]{1,3})/",
+                           message):
+            end["status" if m[1] == "exited" else "signal"] = int(m[2])
+    for i, (at, booted, end) in enumerate(reversed(starts[-MAX_STARTS:]), 1):
+        before = {label for t, label in ooms if at - OOM_WINDOW <= t <= at}
+        row = {"at": stamp(at), "prev_result": end.pop("result", "unknown"),
+               **{"prev_" + k: v for k, v in end.items()}, "host_booted": booted,
+               "oom_before": next((l for l in ("k3s", "kubepods", "other") if l in before), "none")}
+        out.update(("k3s_start_%d_%s" % (i, k), v) for k, v in row.items())
     return out
 
 
@@ -179,6 +250,7 @@ def main():
     ap.add_argument("--print", action="store_true")
     ap.add_argument("--state", default=STATE)
     ap.add_argument("--du-file", default=DU_FILE)
+    ap.add_argument("--k3s-file", default=K3S_FILE)
     ap.add_argument("--proc", default="/proc")
     ap.add_argument("--cgroup-root", default="/sys/fs/cgroup")
     a = ap.parse_args()
@@ -186,6 +258,7 @@ def main():
     if head is not None:
         # In "headroom" so the observer's report table shows it as it is.
         head.update(du(a.du_file) or {})
+        head.update(k3s(a.k3s_file, dt.datetime.now(dt.timezone.utc)))
         head.update(memory(a.proc, a.cgroup_root, os.path.join(a.state, "memory-high.json"), not a.print))
     data = {"generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "headroom": head,

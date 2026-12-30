@@ -3,9 +3,11 @@
 python3 -m unittest infrastructure/cluster-observer/host/test_report_host.py
 """
 
+import datetime as dt
 import importlib.util
 import io
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -276,7 +278,7 @@ class Main(StateDir):
 
     def report(self):
         argv = ["report-host.py", "--print", "--state", str(self.state),
-                "--du-file", str(self.state / "du.txt"),
+                "--du-file", str(self.state / "du.txt"), "--k3s-file", str(self.state / "k3s.txt"),
                 # Not this machine's memory.
                 "--proc", str(self.state / "proc"), "--cgroup-root", str(self.state / "cg")]
         out = io.StringIO()
@@ -289,12 +291,12 @@ class Main(StateDir):
         self.write("du.txt", self.DU)
         head = self.report()
         self.assertRegex(head.pop("disk_du_measured_at"), r"Z$")
-        self.assertEqual(head, {**rh.headroom(log), "disk_used_gib": 50.0,
+        self.assertEqual(head, {**rh.headroom(log), "k3s_data": "missing", "disk_used_gib": 50.0,
                                 "disk_containerd_gib": 10.0, "disk_other_gib": 40.0})
 
     def test_missing_du_file_leaves_headroom_as_it_was(self):
         log = self.write("headroom.log", LINE)
-        self.assertEqual(self.report(), rh.headroom(log))
+        self.assertEqual(self.report(), {**rh.headroom(log), "k3s_data": "missing"})
 
     def test_memory_rows_join_the_headroom_fields(self):
         self.write("headroom.log", LINE)
@@ -305,6 +307,141 @@ class Main(StateDir):
     def test_missing_headroom_log_means_no_rows(self):
         self.write("du.txt", self.DU)
         self.assertIsNone(self.report())
+
+
+NOW = dt.datetime(2026, 12, 30, 4, 20, tzinfo=dt.timezone.utc)
+
+
+def entry(when, message, boot="a"):
+    """A line of `journalctl -o json`, on 2026-12-30 (UTC)."""
+    at = dt.datetime.fromisoformat("2026-12-30T%s+00:00" % when)
+    return json.dumps({"__REALTIME_TIMESTAMP": str(int(at.timestamp()) * 10**6), "_BOOT_ID": boot * 32,
+                       "MESSAGE": message})
+
+
+def starting(when, boot="a"):
+    return entry(when, "Starting k3s.service - Lightweight Kubernetes...", boot)
+
+
+def exited(when, code, status, boot="a"):
+    return entry(when, "k3s.service: Main process exited, code=%s, status=%s" % (code, status), boot)
+
+
+def failed(when, result, boot="a"):
+    return entry(when, "k3s.service: Failed with result '%s'." % result, boot)
+
+
+def oom(when, cgroup, boot="a"):
+    return entry(when, "oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=secretcpuset,mems_allowed=0,"
+                       "global_oom,task_memcg=%s,task=secretproc,pid=42,uid=0" % cgroup, boot)
+
+
+class K3s(StateDir):
+    def parse(self, *lines, age_minutes=5):
+        path = self.write("k3s.txt", "".join(line + "\n" for line in lines))
+        mtime = (NOW - dt.timedelta(minutes=age_minutes)).timestamp()
+        os.utime(path, (mtime, mtime))
+        return rh.k3s(path, NOW)
+
+    def row(self, out, i):
+        prefix = "k3s_start_%d_" % i
+        return {k.removeprefix(prefix): v for k, v in out.items() if k.startswith(prefix)}
+
+    def test_oom_kill_result(self):
+        out = self.parse(exited("04:02:00", "killed", "9/KILL"), failed("04:02:01", "oom-kill"),
+                         starting("04:03:00"), oom("04:01:59", "/system.slice/k3s.service"))
+        self.assertEqual(out["k3s_collected_at"], "2026-12-30T04:15:00Z")
+        self.assertEqual(self.row(out, 1), {"at": "2026-12-30T04:03:00Z", "prev_result": "oom-kill",
+                                            "prev_signal": 9, "host_booted": "unknown", "oom_before": "k3s"})
+
+    def test_non_zero_exit_and_latest_first(self):
+        out = self.parse(starting("03:00:00"), entry("03:00:30", "Started k3s.service - Lightweight Kubernetes."),
+                         exited("04:00:00", "exited", "1/FAILURE"), failed("04:00:00", "exit-code"),
+                         starting("04:00:05"))
+        self.assertEqual(self.row(out, 1), {"at": "2026-12-30T04:00:05Z", "prev_result": "exit-code",
+                                            "prev_status": 1, "host_booted": "no", "oom_before": "none"})
+        self.assertEqual(self.row(out, 2)["prev_result"], "unknown")
+
+    def test_clean_stop_and_start(self):
+        out = self.parse(starting("03:00:00"), entry("04:00:00", "Stopping k3s.service - Lightweight Kubernetes..."),
+                         starting("04:00:05"))
+        self.assertEqual(self.row(out, 1), {"at": "2026-12-30T04:00:05Z", "prev_result": "success",
+                                            "host_booted": "no", "oom_before": "none"})
+
+    def test_host_reboot_and_oom_of_the_boot_before(self):
+        out = self.parse(starting("03:00:00"), starting("04:00:00", "b"),
+                         oom("03:50:00", "/kubepods.slice/kubepods-burstable.slice/secretpod"))
+        self.assertEqual(self.row(out, 1), {"at": "2026-12-30T04:00:00Z", "prev_result": "unknown",
+                                            "host_booted": "yes", "oom_before": "kubepods"})
+
+    def test_oom_labels_and_window(self):
+        for lines, label in [([oom("03:44:59", "/system.slice/k3s.service")], "none"),
+                             ([oom("04:00:01", "/system.slice/k3s.service")], "none"),
+                             ([oom("03:45:00", "/user.slice/secretunit")], "other"),
+                             ([oom("03:50:00", "/kubepods/burstable/x")], "kubepods"),
+                             ([oom("03:50:00", "/system.slice/k3s.service"),
+                               oom("03:55:00", "/user.slice")], "k3s")]:
+            with self.subTest(label, lines=lines):
+                self.assertEqual(self.parse(starting("04:00:00"), *lines)["k3s_start_1_oom_before"], label)
+
+    def test_result_is_a_fixed_label(self):
+        for result, label in [("signal", "signal"), ("timeout", "timeout"), ("watchdog", "watchdog"),
+                              ("core-dump", "core-dump"), ("start-limit-hit", "other"), ("secret", "other")]:
+            with self.subTest(result):
+                out = self.parse(failed("03:59:00", result), starting("04:00:00"))
+                self.assertEqual(out["k3s_start_1_prev_result"], label)
+
+    def test_at_most_five_starts(self):
+        out = self.parse(*(starting("04:0%d:00" % i) for i in range(8)))
+        self.assertEqual(out["k3s_start_1_at"], "2026-12-30T04:07:00Z")
+        self.assertEqual(out["k3s_start_5_at"], "2026-12-30T04:03:00Z")
+        self.assertNotIn("k3s_start_6_at", out)
+
+    def test_missing_file(self):
+        self.assertEqual(rh.k3s(self.state / "k3s.txt", NOW), {"k3s_data": "missing"})
+
+    def test_stale_file_has_no_rows(self):
+        self.assertEqual(self.parse(starting("03:00:00"), age_minutes=46),
+                         {"k3s_data": "stale", "k3s_collected_at": "2026-12-30T03:34:00Z"})
+
+    def test_garbage_lines(self):
+        garbage = ["secret text", "[" * 5000, "[1]", '"secret"', "{}", '{"MESSAGE": [1, 2]}', "x" * 100000,
+                   '{"MESSAGE": "Starting secret", "__REALTIME_TIMESTAMP": "%s"}' % ("9" * 400),
+                   entry("04:00:00", "secret Starting k3s.service")]
+        out = self.parse(*garbage, starting("04:01:00"))
+        self.assertEqual(out["k3s_start_1_at"], "2026-12-30T04:01:00Z")
+        self.assertNotIn("k3s_start_2_at", out)
+        self.assertNotIn("secret", json.dumps(out))
+
+
+class K3sUnit(StateDir):
+    """The shell script of cluster-observer-k3s.service, with a fake journalctl."""
+
+    def collect(self, journalctl):
+        unit = Path(__file__).with_name("cluster-observer-k3s.service").read_text()
+        script = re.search(r"^ExecStart=/bin/bash -c '(.*)'$", unit, re.M)[1]
+        script = script.replace("$$", "$").replace("/run/", "%s/" % self.state)
+        self.write("journalctl", "#!/bin/sh\n" + journalctl).chmod(0o755)
+        env = {**os.environ, "PATH": "%s:%s" % (self.state, os.environ["PATH"])}
+        return subprocess.run(["bash", "-c", script], env=env).returncode
+
+    def test_keeps_only_the_wanted_lines(self):
+        code = self.collect('case "$*" in\n*_TRANSPORT=kernel*) echo usb; echo "oom-kill:constraint=x" ;;\n'
+                            '*) echo "Starting k3s"; echo "Consumed CPU" ;;\nesac\n')
+        self.assertEqual(code, 0)
+        self.assertEqual((self.state / "cluster-observer-k3s.txt").read_text(),
+                         "Starting k3s\noom-kill:constraint=x\n")
+
+    def test_nothing_found_is_an_empty_file(self):
+        self.assertEqual(self.collect("exit 0\n"), 0)
+        self.assertEqual((self.state / "cluster-observer-k3s.txt").read_text(), "")
+
+    def test_failed_journalctl_keeps_the_old_file(self):
+        for journalctl in ["exit 1\n", 'case "$*" in *_TRANSPORT=kernel*) exit 1 ;; esac\n']:
+            with self.subTest(journalctl):
+                self.write("cluster-observer-k3s.txt", "old")
+                self.assertNotEqual(self.collect(journalctl), 0)
+                self.assertEqual((self.state / "cluster-observer-k3s.txt").read_text(), "old")
 
 
 class CiCost(StateDir):
