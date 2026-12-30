@@ -242,8 +242,9 @@ class State:
 # ------------------------------------------------------------- collectors
 
 class Observer:
-    def __init__(self, kube, cfg, state, now=None):
+    def __init__(self, kube, cfg, state, now=None, host_file=HOST_FILE):
         self.k, self.cfg, self.st = kube, cfg, state
+        self.host_file = host_file
         self.now = now or now_utc()
         self.findings = []
         self.killswitch_hits = []       # (node, volume, pct) at or above disk.killswitch_pct
@@ -1023,6 +1024,31 @@ class Observer:
                                      else " Alert only.")],
                                  "Node `%s` %s is under %s%% used." % (node, kind, c["used_pct"])))
 
+    # -- karnataka /var, from the host data ---------------------------------
+    def c_var(self):
+        """The pod cannot see karnataka's /var, so this reads what the host
+        reports. Raises on missing or stale data: a collector that errored does
+        not count as clear. headroom.log can stop while the ConfigMap stays
+        fresh, so both timestamps are checked."""
+        stale = (self.cfg.get("report") or {}).get("host_stale_minutes", 60)
+        host = load_host(self.host_file, self.now, stale)
+        if not host:
+            raise RuntimeError("no host data")
+        head = host.get("headroom") or {}
+        measured = ts(head.get("measured_at"))
+        if host["stale"] or not measured or self.now - measured > dt.timedelta(minutes=stale):
+            raise RuntimeError("host data is stale")
+        if head.get("var_free_gib") is None:
+            raise RuntimeError("host data has no var_free_gib")
+        free, least = int(head["var_free_gib"]), self.cfg["var"]["min_free_gib"]
+        if free < least:
+            self.add(Finding("var/karnataka", "/var on karnataka has %d GiB free" % free,
+                             self.cfg["github"]["cluster_repo"],
+                             ["Node `karnataka` `/var`: **%d GiB free** (alert below %s GiB), from `headroom.log` at %s. "
+                              "Neither kubelet image GC nor eviction protects this disk (see `docs/control-plane.md`)."
+                              % (free, least, head["measured_at"])],
+                             "`/var` on karnataka has at least %s GiB free." % least))
+
     # -- Nodes: conditions and k3s/kubelet restarts --------------------------
     def c_nodes(self):
         c = self.cfg["nodes"]
@@ -1077,7 +1103,7 @@ class Observer:
                 del starts[k]
 
 
-COLLECTORS = ["pac-queue", "pac-admission", "pac-pending", "node-cpu", "quota", "pac-red", "pods", "flux", "pvc", "disk", "nodes"]
+COLLECTORS = ["pac-queue", "pac-admission", "pac-pending", "node-cpu", "quota", "pac-red", "pods", "flux", "pvc", "disk", "var", "nodes"]
 # fingerprint prefix -> the collector that emits it (a clear streak only
 # advances when that collector ran cleanly)
 FP_COLLECTOR = {"pac-push-red": "pac-red", "pod-stuck": "pods", "oom": "pods", "restarts": "pods",
@@ -1342,7 +1368,7 @@ LABEL_META = {
 # Which findings get an issue first when max_new_issues_per_run is reached:
 # broken checks and stuck workloads before capacity, capacity before trends.
 PRIORITY = ["pac-red", "pac-push-red", "node-condition", "flux", "pod-stuck", "oom", "restarts",
-            "quota", "pac-queue", "pac-admission", "pac-pending", "disk", "pvc", "node-restart", "node-cpu"]
+            "quota", "pac-queue", "pac-admission", "pac-pending", "disk", "var", "pvc", "node-restart", "node-cpu"]
 
 
 def priority(fp):
@@ -1486,7 +1512,7 @@ SECTION_TITLES = {
 # fingerprint prefix -> report section (the anchor an issue links to)
 SECTIONS = {"pac-queue": "pac-queue", "pac-admission": "pac-admission", "pac-pending": "pending-pods", "node-cpu": "nodes", "quota": "quota",
             "pac-red": "pac-runs", "pac-push-red": "pac-runs", "pod-stuck": "pods", "oom": "pods", "restarts": "pods",
-            "flux": "flux", "pvc": "pvcs", "disk": "nodes", "node-restart": "k3s-restarts", "node-condition": "nodes"}
+            "flux": "flux", "pvc": "pvcs", "disk": "nodes", "var": "host", "node-restart": "k3s-restarts", "node-condition": "nodes"}
 SYSTEM_NAMESPACES = {"default", "kube-system", "kube-public", "kube-node-lease"}
 
 
@@ -1930,7 +1956,7 @@ def main(argv=None):
 
     kube = Kube()
     state = State(kube, a.state_file, write=not a.no_state_write)
-    obs = Observer(kube, cfg, state)
+    obs = Observer(kube, cfg, state, host_file=a.host_file)
     found = obs.run()
     public = [f for f in found if obs.public(f.namespace)]
     hidden = len(found) - len(public)
