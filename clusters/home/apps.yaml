@@ -20,3 +20,24 @@ spec:
     provider: sops
     secretRef:
       name: sops-age
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-gufo
+  namespace: flux-system
+spec:
+  suspend: false
+  interval: 10m
+  retryInterval: 2m
+  timeout: 15m
+  path: ./apps/gufo
+  prune: true
+  wait: false
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age

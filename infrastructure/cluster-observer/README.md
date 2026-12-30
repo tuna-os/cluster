@@ -34,6 +34,8 @@ the next run reads them (the ConfigMap is mounted, no rebuild).
 | `flux/<kind>/<ns>/<name>` | a Kustomization, HelmRelease or source not Ready for 15 min (suspended ones skipped) | tuna-os/cluster |
 | `pvc/<ns>/<name>` | a PVC >= 85% full, bytes or inodes (kubelet stats/summary). Bytes are not filed for a volume of the scratch storage class, or one the size of its node's root filesystem: it reports a shared filesystem that `disk/...` watches (while that collector is on with a threshold no higher). Such a volume stays in the report's PVC table | tuna-os/cluster |
 | `disk/<node>/<root\|tuna-ci-scratch>` | the node root filesystem (kubelet `node.fs`) or the tuna-ci-scratch volume >= 80% used (`disk.used_pct`). The scratch figure is the filesystem behind PVCs of storage class `tuna-ci-scratch`, so it is only measured on a node while such a PVC is mounted there. At >= 90% (`disk.killswitch_pct`) on a node in `disk.killswitch_nodes` the kill-switch fires, see below. karnataka's root is the shared scratch disk, where kubelet image GC only starts at 87% (see [`docs/control-plane.md`](../../docs/control-plane.md)), so use in the low 70s is expected; the alert at 80% still comes before image GC and the 90% kill-switch. A local-path PVC on karnataka, such as `default-tenant/konflux-zot-data`, reports the usage of the whole filesystem, so its figure in the PVC table is not the size of that volume | tuna-os/cluster |
+| `var/karnataka` | karnataka's `/var` has less than 100 GiB free (`var.min_free_gib`), from `var_free_gib` in the [host data](#host-data-karnataka). With the ConfigMap or `headroom.log` older than `report.host_stale_minutes` (60), or no figure, the collector errors: nothing is filed and an open issue stays open | tuna-os/cluster |
+| `cache/<name>` | a PaC cache volume on karnataka's `/var` (`tuna-desktop`, `gtk-office-suite`) is more than 10 GiB (`cache.margin_gib`) over its cap (`cache.caps_gib`, the same as `caps-karnataka` of the [pruner](../pac-tuna-os/cache-pruner.yaml); a test checks it), from `cache_*_gib` in the [host data](#host-data-karnataka). With the ConfigMap older than `report.host_stale_minutes`, the `du` measurement older than `cache.du_stale_hours` (13, two `du` intervals) or a size missing, the collector errors: an open issue stays open. A cache whose size is there is still filed | tuna-os/cluster |
 | `node-restart/<node>` | 2+ kubelet `Starting` events (one per k3s start) in 24 h. Starts more than 5 minutes older than the Node object are not counted: a node that left and joined again under the same name, such as the AWS spot machine `aws-utah`, has not restarted | tuna-os/cluster |
 | `node-condition/<node>/<type>` | Ready not True, or Memory/Disk/PID pressure | tuna-os/cluster |
 
@@ -42,9 +44,10 @@ Workloads are named by their owner (`deployment/dex`,
 pod churn.
 
 Not visible from a pod, so not checked: the host journal (why k3s
-restarted), host disk beyond the root filesystem and the scratch volume, containerd's image store.
+restarted), host disk beyond the root filesystem, the scratch volume and the
+free space of karnataka's `/var` and the size of its PaC caches (from the host data), containerd's image store.
 On karnataka `node.fs` is the scratch disk, because `/var/lib/kubelet` is bind-mounted from it: the
-`root` finding and the kill-switch do **not** cover karnataka's `/var`.
+`root` finding and the kill-switch do **not** cover karnataka's `/var`; `var/karnataka` does (alert only).
 
 ## Issues
 
@@ -142,7 +145,7 @@ every issue body links to its section of `reports/latest.md`.
 | Pods (`#pods`) | containers crash-looping or stuck, OOMKilled in 24 h, restarted in the last hour | pods |
 | Flux (`#flux`) | Ready / not Ready / suspended, and the not-Ready ones | Flux objects |
 | k3s restarts (`#k3s-restarts`) | k3s starts per node in 24 h, bad node conditions | kubelet events; kept in state |
-| Host (`#host`) | karnataka memory, swap, PSI, /tmp, /var | host data ConfigMap |
+| Host (`#host`) | karnataka memory (and what holds it), swap, PSI, /tmp, /var | host data ConfigMap |
 | CI cost (`#ci-cost`) | per-repo GitHub-vs-cluster CI cost table | host data ConfigMap |
 
 Where it goes:
@@ -187,15 +190,57 @@ The same table shows what uses karnataka's scratch disk (the "root" and
 throttled when etcd's I/O latency target is missed) and writes
 `/run/cluster-observer-du.txt`. `disk_pool_gib` is the ARC `tuna-ci-scratch`
 runner pool, `/var/lib/tuna-ci-scratch/pool`, as one total (no slot names).
+`disk_gufo_models_gib` is the gufo Deployment's hostPath model cache
+(`apps/gufo/gufo.yaml`).
 `disk_other_gib` is the rest of the disk.
+`cache_tuna_desktop_gib` and `cache_gtk_office_suite_gib` are the PaC cache
+volumes `/var/lib/tuna-ci-cache/{tuna-desktop,gtk-office-suite}`. They are on
+`/var`, not on the scratch disk, so the same unit measures them with a separate
+`du` that follows the symlink, and they are not part of `disk_other_gib`.
 `disk_other_1_gib` to `disk_other_5_gib` are the largest top-level entries of
 the disk that are not in the list (1 GiB or more, not counting what the listed
 directories already cover). The report is public, so it has no names: read them
 on karnataka with `sort -rn /run/cluster-observer-du.txt`.
 `disk_kubelet_gib` leaves out the local volumes and subPaths mounted under
 `/var/lib/kubelet`: they are not kubelet data.
+What holds memory is read live by `report-host.py`: `mem_shmem_gib` (shared
+and tmpfs memory) and, for the fixed top-level cgroups `user`, `system`,
+`machine` and `kubepods`, `cgroup_<name>_gib` (all of it, page cache included),
+`_anon_gib` and `_swap_gib`. A cgroup that does not exist has no rows. The last
+sample with less than 16 GiB available or memory PSI over 10 is kept in
+`~/.local/state/hive-lite/memory-high.json` and shown as `high_mem_*`; check
+`high_mem_measured_at`, as it stays until the next such sample. The script runs
+every 15 minutes, so a shorter spike can be missed.
+
+Why k3s restarted is in the `k3s_*` rows. The root system unit
+`cluster-observer-k3s` runs every 15 minutes and keeps, from the journal of all
+boots, systemd's messages about `k3s.service` (24 h) and the kernel's OOM kills
+in `/run/cluster-observer-k3s.txt`. For the latest 5 starts, `1` the newest:
+
+| Row `k3s_start_<n>_…` | Value |
+|---|---|
+| `at` | when k3s was started |
+| `prev_result` | how the run before ended: `stopped` (a stop was requested: `systemctl stop` or `restart`, or a host shutdown; a failure that systemd logged for that run is shown instead), `success` (k3s ended cleanly with no stop requested: it exited 0 by itself, or for example got SIGTERM from `kill`), `exit-code`, `signal`, `oom-kill`, `timeout`, `watchdog`, `core-dump`, `other` or `unknown` (the journal does not say, for example after a power loss) |
+| `prev_status`, `prev_signal` | its exit status or signal number, when systemd logged one |
+| `prev_stop_requested` | `yes` when systemd logged a stop request since the previous start, also when `prev_result` is a failure (for example k3s hit the stop timeout during `systemctl restart`). No row when none was collected |
+| `host_booted` | `yes`, `no`, or `unknown` (nothing about k3s was collected before this start): the host booted since the previous start |
+| `oom_before` | what the kernel OOM-killed in the 15 minutes before the start, by cgroup: `none`, `k3s`, `kubepods` or `other` |
+
+`k3s_collected_at` is when the unit last ran. `k3s_data` is `missing` or `stale`
+(older than 45 minutes) instead of the start rows: that says nothing about
+restarts or OOM kills. A fresh `k3s_collected_at` with no start rows means no
+start in 24 h. After the host was down for hours, the lines about the run before
+can be older than 24 h while the start is not: `prev_result` and `host_booted`
+are then `unknown`, or partial. A journal that is not persistent does not reach across boots.
+No log text leaves the host; read the same entries on karnataka with:
+
+```sh
+sudo journalctl --since=-24h _PID=1 UNIT=k3s.service
+sudo journalctl --since=-25h _TRANSPORT=kernel | grep -iE 'oom|out of memory'
+```
+
 The rows show up only while `headroom.log` is there. Install or update, as james
-on karnataka. A change to the script or the du unit, such as a new row, shows
+on karnataka. A change to the script or a root unit, such as a new row, shows
 up only after this reinstall:
 
 ```sh
@@ -205,6 +250,9 @@ systemctl --user daemon-reload && systemctl --user enable --now cluster-observer
 sudo install -m 0644 host/cluster-observer-du.{service,timer} /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now cluster-observer-du.timer
 sudo systemctl start cluster-observer-du.service   # first measurement now
+sudo install -m 0644 host/cluster-observer-k3s.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now cluster-observer-k3s.timer
+sudo systemctl start cluster-observer-k3s.service  # first collection now
 python3 host/report-host.py --print     # what would be sent
 ```
 

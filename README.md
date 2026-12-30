@@ -34,6 +34,7 @@ infrastructure/
 docs/control-plane.md     karnataka's k3s server: etcd disk, snapshots, restore runbook, kubelet reservations
 reports/                  cluster report written by cluster-observer (bot PRs, unguarded): read it first when diagnosing
 apps/
+  gufo/                   local LLM server (Qwen4 35B-A3B on the karnataka GPU), tailnet only
   hive-lite-reef/         hive-lite reef spoke: namespace guardrails, RBAC, fast NVMe PVs, daemon
 schemas/                  JSON schemas for kubeconform (core from yannh/kubernetes-json-schema v1.34.12, CRDs generated)
 scripts/validate.sh       the PR check, runnable locally

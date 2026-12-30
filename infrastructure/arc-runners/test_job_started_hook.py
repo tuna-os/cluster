@@ -17,6 +17,7 @@ ISO_BUILDER = "tuna-os/iso-builder"
 TUNAOS = "tuna-os/tunaOS"
 INSTALLER = "tuna-os/installer"
 DESKTOP = "tuna-os/tuna-desktop"
+CORRAL = "tuna-os/corral"
 DISPATCH = "workflow_dispatch"
 DEV = "refs/heads/dev"
 MAIN = "refs/heads/main"
@@ -24,6 +25,8 @@ TOPIC = "refs/heads/topic"
 WORKFLOWS = f"{TUNAOS}/.github/workflows"
 ICEFISH = f"{WORKFLOWS}/build-icefish.yml"
 RUNA = f"{DESKTOP}/.github/workflows/runa-gpu.yml"
+GPU_PROBE = f"{CORRAL}/.github/workflows/gpu-probe.yml"
+SUNSHINE = f"{CORRAL}/.github/workflows/sunshine-gpu.yml"
 RUNA_BRANCH = "refs/heads/claude/upbeat-dirac-m6jn8d"
 
 
@@ -65,6 +68,8 @@ class JobStartedHook(unittest.TestCase):
             (TUNAOS, DISPATCH, TOPIC, f"{ICEFISH}@{TOPIC}"),
             (DESKTOP, DISPATCH, MAIN, f"{RUNA}@{MAIN}"),
             (DESKTOP, DISPATCH, RUNA_BRANCH, f"{RUNA}@{RUNA_BRANCH}"),
+            (CORRAL, DISPATCH, MAIN, f"{GPU_PROBE}@{MAIN}"),
+            (CORRAL, DISPATCH, MAIN, f"{SUNSHINE}@{MAIN}"),
         ):
             with self.subTest(job=job):
                 result = self.run_hook(*job)
@@ -141,6 +146,33 @@ class JobStartedHook(unittest.TestCase):
             self.assert_refused(
                 (DESKTOP, DISPATCH, MAIN, workflow_ref),
                 f"workflow '{workflow_ref or ''}' is not {RUNA}",
+            )
+
+    def test_refuses_other_corral_events(self):
+        for event in ("pull_request", "pull_request_target", "merge_group", "push", "schedule", "", None):
+            self.assert_refused(
+                (CORRAL, event, MAIN, f"{GPU_PROBE}@{MAIN}"),
+                f"event '{event or ''}' of {CORRAL} is not workflow_dispatch",
+            )
+
+    def test_refuses_other_corral_refs(self):
+        for ref in (TOPIC, "refs/pull/1/merge", "refs/heads/main2", "refs/tags/main", "", None):
+            self.assert_refused(
+                (CORRAL, DISPATCH, ref, f"{GPU_PROBE}@{ref or ''}"),
+                f"ref '{ref or ''}' of {CORRAL} is not {MAIN}",
+            )
+
+    def test_refuses_other_corral_workflows(self):
+        for workflow_ref in (
+            f"{CORRAL}/.github/workflows/ci.yml@{MAIN}",
+            f"someone/corral/.github/workflows/gpu-probe.yml@{MAIN}",
+            f"{GPU_PROBE}.yml@{MAIN}",
+            "",
+            None,
+        ):
+            self.assert_refused(
+                (CORRAL, DISPATCH, MAIN, workflow_ref),
+                f"workflow '{workflow_ref or ''}' is not {GPU_PROBE} or {SUNSHINE}",
             )
 
     def test_refuses_installer_off_dev(self):
