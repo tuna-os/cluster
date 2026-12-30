@@ -1,8 +1,10 @@
 """Unit tests for observer.py: python3 -m unittest discover -s src"""
 
+import atexit
 import datetime as dt
 import json
 import os
+import tempfile
 import tracemalloc
 import unittest
 
@@ -307,6 +309,61 @@ class Disk(unittest.TestCase):
         self.assertIn("AttributeError", ob.errors["no-such-collector"])
 
 
+class VarSpace(unittest.TestCase):
+    FP = "var/karnataka"
+
+    def observe(self, free="2", generated="2026-12-19T22:25:00Z", measured="2026-12-19T22:24:00Z", cfg=CFG, host=...):
+        if host is ...:
+            host = {"generated_at": generated, "headroom": {"measured_at": measured, "var_free_gib": free}}
+        cfg = dict(cfg, collectors=["var"])
+        ob = o.Observer(FakeKube(), cfg, FakeState(), NOW, host_file=host_file(self, host))
+        ob.run()
+        return ob
+
+    def test_low_var_fires(self):
+        ob = self.observe("2")
+        self.assertEqual([f.fp for f in ob.findings], [self.FP])
+        f = ob.findings[0]
+        self.assertEqual((f.repo, f.namespace), ("tuna-os/cluster", None))
+        self.assertIn("2 GiB free", f.evidence[0])
+        self.assertIn("100 GiB", f.done_when)
+        self.assertEqual(o.collector_of(self.FP), "var")
+        self.assertIn("section \"Host\"", o.render_body(f, "x", NOW))
+
+    def test_threshold_comes_from_config(self):
+        self.assertEqual(CFG["var"]["min_free_gib"], 100)
+        self.assertIn("var", CFG["collectors"])
+        self.assertEqual(len(self.observe("99").findings), 1)
+        ob = self.observe("100")
+        self.assertEqual((ob.findings, ob.ok), ([], {"var"}))
+        self.assertEqual(self.observe("99", cfg=dict(CFG, var={"min_free_gib": 50})).findings, [])
+
+    def test_stale_or_missing_data_is_not_clear(self):
+        fresh = "2026-12-19T22:25:00Z"
+        cases = {
+            "no file": dict(host=None),
+            "not json": dict(host="{"),
+            "no headroom": dict(host={"generated_at": fresh, "headroom": None}),
+            "no var figure": dict(free=None),
+            "stale ConfigMap": dict(free="345", generated="2026-12-19T21:00:00Z"),
+            "stale headroom.log": dict(free="345", measured="2026-12-19T21:00:00Z"),
+            "no timestamp": dict(free="345", measured=None),
+        }
+        for name, kw in cases.items():
+            with self.subTest(name):
+                ob = self.observe(**kw)
+                self.assertEqual(ob.findings, [])
+                self.assertNotIn("var", ob.ok)
+                self.assertIn("var", ob.errors)
+                # so an open issue stays open
+                gh = FakeGitHub({"tuna-os/cluster": [{"number": 9, "title": "t", "state": "open",
+                                                      "closed_at": None, "body": o.MARKER % self.FP}]})
+                st = FakeState()
+                for _ in range(3):
+                    o.reconcile(gh, [], st, ob.ok, CFG, NOW, dry=False)
+                self.assertEqual(gh.calls, [])
+
+
 class SharedFilesystemPVC(unittest.TestCase):
     """A local-path volume reports the whole filesystem's usage, which the disk signals already watch."""
     GIB = 2**30
@@ -481,9 +538,21 @@ HOST = {"generated_at": "2026-12-19T22:25:00Z",
                     "rows": [{"repo": "tunaOS", "rec": "PaC", "why": "frequent; mail ops@example.org"}]}}
 
 
+def host_file(test_or_none, host):
+    """host.json on disk, as the ConfigMap mount gives it to the observer."""
+    d = tempfile.TemporaryDirectory()
+    (test_or_none.addCleanup if test_or_none else atexit.register)(d.cleanup)
+    path = os.path.join(d.name, "host.json")
+    if host is not None:
+        with open(path, "w") as f:
+            f.write(host if isinstance(host, str) else json.dumps(host))
+    return path
+
+
 def observed():
     st = FakeState()
-    ob = o.Observer(FakeKube(), CFG, st, NOW)
+    healthy = dict(HOST, headroom=dict(HOST["headroom"], var_free_gib="345"))
+    ob = o.Observer(FakeKube(), CFG, st, NOW, host_file=host_file(None, healthy))
     ob.run()
     return ob, st
 

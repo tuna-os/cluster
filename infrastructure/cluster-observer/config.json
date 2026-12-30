@@ -11,6 +11,7 @@
     "flux",
     "pvc",
     "disk",
+    "var",
     "nodes"
   ],
   "github": {
@@ -127,6 +128,9 @@
     ],
     "killswitch_branch": "cluster-observer/disk-killswitch",
     "killswitch_path": "infrastructure/arc-runners/runner-sets.yaml"
+  },
+  "var": {
+    "min_free_gib": 100
   },
   "run_comment": {
     "namespace": "pac-tuna-os",
