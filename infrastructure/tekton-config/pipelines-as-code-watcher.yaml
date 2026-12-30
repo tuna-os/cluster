@@ -1,0 +1,35 @@
+# The watcher belongs to the PaC install (see pipelines-as-code.yaml). Only
+# its resources are ours; ssa: Merge leaves the rest alone, and it is never
+# pruned: deleting this object would delete the watcher. The selector is the
+# install's own (it is immutable and the schema requires it).
+#
+# Requests equal to limits (Guaranteed QoS): upstream sets none, so the pod is
+# BestEffort, among the first OOMKilled when the node runs out of memory
+# (tuna-os/cluster#280). The sizes are estimates, not measurements.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pipelines-as-code-watcher
+  namespace: pipelines-as-code
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: watcher
+      app.kubernetes.io/component: watcher
+      app.kubernetes.io/instance: default
+      app.kubernetes.io/part-of: pipelines-as-code
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: watcher
+        app.kubernetes.io/component: watcher
+        app.kubernetes.io/instance: default
+        app.kubernetes.io/part-of: pipelines-as-code
+    spec:
+      containers:
+        - name: pac-watcher
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits: {cpu: 500m, memory: 512Mi}
