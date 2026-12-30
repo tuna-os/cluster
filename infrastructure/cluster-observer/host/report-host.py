@@ -149,16 +149,20 @@ def k3s(path, now):
             cgroup = m[1] if m else ""
             ooms.append((at, "k3s" if re.match(r"/system\.slice/k3s\.service(/|$)", cgroup) else
                          "kubepods" if re.match(r"/kubepods(\.slice)?/", cgroup) else "other"))
-        elif message.startswith("Starting "):
+            # The kernel's line, not about a k3s run: it may be from the boot of the next start.
+            continue
+        if message.startswith("Starting "):
             booted = "unknown" if boot_before is None else "yes" if boot != boot_before else "no"
             starts.append((at, booted, end))
             boot_before, end = boot, {}
             continue
-        # Any other line is about the run before the next start, in that run's boot.
+        # Any other systemd line is about the run before the next start, in that run's boot.
         boot_before = boot
         if message.startswith("Stopping "):
             # A stop job: systemctl stop or restart, or the host shutting down.
             end.setdefault("result", "stopped")
+            # Kept when a failure replaces the result: the stop was still requested.
+            end["stop_requested"] = "yes"
         elif message.startswith("k3s.service: Deactivated successfully"):
             # Ended cleanly; with no stop job before it, by itself.
             end.setdefault("result", "success")

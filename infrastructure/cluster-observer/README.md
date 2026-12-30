@@ -215,15 +215,18 @@ in `/run/cluster-observer-k3s.txt`. For the latest 5 starts, `1` the newest:
 | Row `k3s_start_<n>_…` | Value |
 |---|---|
 | `at` | when k3s was started |
-| `prev_result` | how the run before ended: `stopped` (a stop was requested: `systemctl stop` or `restart`, or a host shutdown), `success` (k3s ended cleanly with no stop requested: it exited 0 by itself, or for example got SIGTERM from `kill`), `exit-code`, `signal`, `oom-kill`, `timeout`, `watchdog`, `core-dump`, `other` or `unknown` (the journal does not say, for example after a power loss) |
+| `prev_result` | how the run before ended: `stopped` (a stop was requested: `systemctl stop` or `restart`, or a host shutdown; a failure that systemd logged for that run is shown instead), `success` (k3s ended cleanly with no stop requested: it exited 0 by itself, or for example got SIGTERM from `kill`), `exit-code`, `signal`, `oom-kill`, `timeout`, `watchdog`, `core-dump`, `other` or `unknown` (the journal does not say, for example after a power loss) |
 | `prev_status`, `prev_signal` | its exit status or signal number, when systemd logged one |
+| `prev_stop_requested` | `yes` when systemd logged a stop request since the previous start, also when `prev_result` is a failure (for example k3s hit the stop timeout during `systemctl restart`). No row when none was collected |
 | `host_booted` | `yes`, `no`, or `unknown` (nothing about k3s was collected before this start): the host booted since the previous start |
 | `oom_before` | what the kernel OOM-killed in the 15 minutes before the start, by cgroup: `none`, `k3s`, `kubepods` or `other` |
 
 `k3s_collected_at` is when the unit last ran. `k3s_data` is `missing` or `stale`
 (older than 45 minutes) instead of the start rows: that says nothing about
 restarts or OOM kills. A fresh `k3s_collected_at` with no start rows means no
-start in 24 h. A journal that is not persistent does not reach across boots.
+start in 24 h. After the host was down for hours, the lines about the run before
+can be older than 24 h while the start is not: `prev_result` and `host_booted`
+are then `unknown`, or partial. A journal that is not persistent does not reach across boots.
 No log text leaves the host; read the same entries on karnataka with:
 
 ```sh

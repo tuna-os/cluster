@@ -376,6 +376,7 @@ class K3s(StateDir):
             with self.subTest(lines=lines):
                 out = self.parse(starting("03:00:00"), *lines, starting("04:00:05"))
                 self.assertEqual(self.row(out, 1), {"at": "2026-12-30T04:00:05Z", "prev_result": "stopped",
+                                                    "prev_stop_requested": "yes",
                                                     "host_booted": "no", "oom_before": "none"})
 
     def test_clean_exit_without_a_stop_job(self):
@@ -384,8 +385,20 @@ class K3s(StateDir):
                                             "host_booted": "no", "oom_before": "none"})
 
     def test_failed_stop_keeps_the_failure(self):
-        out = self.parse(stopping("03:59:00"), failed("04:00:00", "timeout"), starting("04:00:05"))
-        self.assertEqual(out["k3s_start_1_prev_result"], "timeout")
+        for result, code, status, key in [("timeout", "killed", "9/KILL", "prev_signal"),
+                                          ("exit-code", "exited", "1/FAILURE", "prev_status")]:
+            with self.subTest(result):
+                out = self.parse(starting("03:00:00"), stopping("03:59:00"), exited("04:00:00", code, status),
+                                 failed("04:00:00", result), starting("04:00:05"))
+                self.assertEqual(self.row(out, 1), {"at": "2026-12-30T04:00:05Z", "prev_result": result,
+                                                    key: int(status.split("/")[0]), "prev_stop_requested": "yes",
+                                                    "host_booted": "no", "oom_before": "none"})
+
+    def test_stop_request_belongs_to_one_run(self):
+        out = self.parse(stopping("02:59:00"), starting("03:00:00"), failed("04:00:00", "signal"),
+                         starting("04:00:05"))
+        self.assertNotIn("k3s_start_1_prev_stop_requested", out)
+        self.assertEqual(out["k3s_start_2_prev_stop_requested"], "yes")
 
     def test_host_booted_of_the_oldest_start(self):
         for end in [stopping, deactivated, lambda when, boot: failed(when, "signal", boot),
@@ -400,6 +413,16 @@ class K3s(StateDir):
                          oom("03:50:00", "/kubepods.slice/kubepods-burstable.slice/secretpod"))
         self.assertEqual(self.row(out, 1), {"at": "2026-12-30T04:00:00Z", "prev_result": "unknown",
                                             "host_booted": "yes", "oom_before": "kubepods"})
+
+    def test_oom_kill_in_the_new_boot_before_the_start(self):
+        kill = oom("03:59:00", "/user.slice/x", "b")
+        for before in [[starting("03:00:00")], [stopping("03:50:00"), deactivated("03:50:01")]]:
+            with self.subTest(before=before):
+                out = self.parse(*before, kill, starting("04:00:00", "b"))
+                self.assertEqual(out["k3s_start_1_host_booted"], "yes")
+                self.assertEqual(out["k3s_start_1_oom_before"], "other")
+        # An OOM kill alone says nothing about the boot of the run before.
+        self.assertEqual(self.parse(kill, starting("04:00:00", "b"))["k3s_start_1_host_booted"], "unknown")
 
     def test_oom_labels_and_window(self):
         for lines, label in [([oom("03:44:59", "/system.slice/k3s.service")], "none"),

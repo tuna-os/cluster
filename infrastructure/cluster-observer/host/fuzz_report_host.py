@@ -43,6 +43,7 @@ K3S_ROWS = {r"k3s_data": r"missing|stale", r"k3s_collected_at": STAMP, r"k3s_sta
             r"k3s_start_[1-5]_prev_result":
                 r"success|stopped|exit-code|signal|oom-kill|timeout|watchdog|core-dump|other|unknown",
             r"k3s_start_[1-5]_prev_(status|signal)": r"\d{1,3}",
+            r"k3s_start_[1-5]_prev_stop_requested": r"yes",
             r"k3s_start_[1-5]_host_booted": r"yes|no|unknown",
             r"k3s_start_[1-5]_oom_before": r"none|k3s|kubepods|other"}
 
