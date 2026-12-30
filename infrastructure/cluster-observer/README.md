@@ -346,11 +346,26 @@ mutants that survive change no behavior, such as `split("/", 1)[0]` becoming
 `split("/", )[0]`. In `Observer.run` they change only how a collector failure is
 worded and logged.
 
-The collectors (`c_*`) and their helpers also decide what is filed or closed,
-and mutants that change behavior survive there: several thresholds and time
-windows have no boundary test. Some functions in the baseline have no test at
-all ("without tests" in its third column), among them `main`, `do_report`,
-`publish_report` and `failing_step`.
+Every collector (`c_*`) has tests for its thresholds, counts and time windows
+below, at and above the limit, and for the fingerprint and repo of what it
+files. So do the helpers that decide or route (`pod_request`, `pod_cpu_request`,
+`pending_reason`, `pac_repo`, `repo_label`, `workload`, `_route`, `run_class`,
+`_pac_runs`), and `failing_step` is tested.
+
+Survivors accepted there, and kept in the baseline:
+
+- wording of titles, evidence, done-when text, notes and error messages
+  (including `_quota_line`, `_step_evidence` and the log excerpt `failing_step`
+  returns);
+- report metrics (`self.m`) and the history kept only for them, such as the
+  queue waits and `runs24`;
+- code that behaves the same, such as `get("status", {}) or {}` becoming
+  `get("status") or {}`, or a default that no configured threshold can reach.
+
+No boundary tests, and out of scope: the clients and entry points (`main`,
+`do_report`, `publish_report`, `GitHub`, `Kube`, `State`) and report rendering.
+Some of their functions have no test at all ("without tests" in the baseline's
+third column).
 
 ## Run it by hand
 
