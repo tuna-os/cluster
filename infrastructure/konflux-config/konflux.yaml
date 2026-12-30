@@ -1,10 +1,12 @@
 # The Konflux CR belongs to whoever installed Konflux (not this repository).
-# Only the field below is ours. The operator puts the CR's resources on the
-# container as a whole; ssa: Merge (components/adopt-safe) keeps the CR's
-# other requests and limits. Never pruned: deleting this object would
-# uninstall Konflux.
+# Only build-service's manager CPU and memory requests and limits are ours.
+# The operator puts the CR's resources on the container as a whole; ssa: Merge
+# (components/adopt-safe) keeps what else the CR sets. Never pruned: deleting
+# this object would uninstall Konflux.
 #
-# build-controller-manager was OOMKilled at 512Mi (#270).
+# Requests equal to limits (Guaranteed QoS): the manager was OOMKilled on
+# 2026-12-30 along with ten other containers, probably because karnataka ran
+# short of memory (inferred, see docs/control-plane.md). Its limit was 512Mi.
 apiVersion: konflux.konflux-ci.dev/v1alpha1
 kind: Konflux
 metadata:
@@ -17,5 +19,9 @@ spec:
       buildControllerManager:
         manager:
           resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
             limits:
+              cpu: 500m
               memory: 1Gi

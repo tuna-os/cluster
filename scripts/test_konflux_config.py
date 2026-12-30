@@ -1,6 +1,11 @@
-"""The limit this repository sets on the operator-owned Konflux CR."""
+"""What this repository sets on the operator-owned Konflux CR (issue #270).
+
+The build-service controller must run with Guaranteed QoS: when the node runs
+out of memory, a higher limit alone does not protect its pod.
+"""
 
 import re
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -8,13 +13,29 @@ ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "infrastructure/konflux-config/konflux.yaml"
 
 
-class BuildServiceMemory(unittest.TestCase):
-    def test_manager_limit_is_above_the_limit_it_was_oomkilled_at(self):
-        text = MANIFEST.read_text()
-        path = r"buildService:\s+spec:\s+buildControllerManager:\s+manager:\s+resources:\s+limits:\s+memory: (\d+)Gi\n"
-        found = re.search(path, text)
-        self.assertIsNotNone(found)
-        self.assertGreaterEqual(int(found.group(1)) * 1024, 1024)
+def manager_resources():
+    """build-service's manager `resources`, as {"requests": {...}, "limits": {...}}."""
+    path = r"buildService:\s+spec:\s+buildControllerManager:\s+manager:\s+"
+    match = re.search(path + r"resources:\n((?:(?P<i> +).*\n)(?:(?P=i).*\n)*)", MANIFEST.read_text())
+    found = {}
+    section = None
+    for line in textwrap.dedent(match.group(1) if match else "").splitlines():
+        key, _, value = line.strip().partition(":")
+        if not line.startswith(" "):
+            section = found.setdefault(key, {})
+        else:
+            section[key] = value.strip().strip('"')
+    return found
+
+
+class BuildServiceResources(unittest.TestCase):
+    def test_guaranteed_qos(self):
+        found = manager_resources()
+        self.assertEqual(sorted(found.get("requests", {})), ["cpu", "memory"])
+        self.assertEqual(found.get("limits"), found.get("requests"))
+
+    def test_memory_limit_is_at_least_the_upstream_default(self):
+        self.assertEqual(manager_resources().get("limits", {}).get("memory"), "1Gi")
 
     def test_cr_is_never_pruned(self):
         # Deleting the Konflux CR uninstalls Konflux.

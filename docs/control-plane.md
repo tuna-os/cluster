@@ -32,8 +32,13 @@ Host settings since then, none of them managed by Flux:
 
 The Konflux CR (`konflux`, also outside this repository) gives the
 integration-service controller 512Mi: at 128Mi it and build-service's each re-read
-their binary from disk at about 36 MB/s. build-service's limit is 1Gi, set by
-`infrastructure/konflux-config`: it was OOMKilled at 512Mi.
+their binary from disk at about 36 MB/s. `infrastructure/konflux-config` sets
+build-service's requests and limits, both to 500m CPU and 1Gi (Guaranteed QoS).
+
+2026-12-30, 13:38Z to 13:45Z: eleven containers in seven namespaces were
+OOMKilled, build-service's controller (limit then 512Mi) among them. At 14:00Z
+karnataka's swap was full (8191 of 8191 MiB). That the node ran short of memory
+is inferred from this; no kernel log was read.
 
 2026-12-22, 03:30Z: k3s lost its leader lease again after slow etcd writes and
 was back about a minute later. hive-lite's Rust builds had just been allowed
