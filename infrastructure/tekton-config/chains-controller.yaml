@@ -1,0 +1,31 @@
+# Tekton Chains belongs to the Tekton install that came with Konflux. Only the
+# controller's resources are ours (tuna-os/cluster#282): the install sets
+# none, so the pod was BestEffort and was OOMKilled with no limit of its own.
+# Requests equal to limits make it Guaranteed. The selector, labels and
+# container name are upstream's (tektoncd/chains release.yaml), there so that
+# the manifest is a valid Deployment; ssa: Merge (components/adopt-safe)
+# leaves the image and everything else alone. Never pruned: deleting this
+# object would delete the install's Deployment.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tekton-chains-controller
+  namespace: tekton-chains
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  selector:
+    matchLabels: &selector
+      app.kubernetes.io/name: controller
+      app.kubernetes.io/component: controller
+      app.kubernetes.io/instance: default
+      app.kubernetes.io/part-of: tekton-chains
+  template:
+    metadata:
+      labels: *selector
+    spec:
+      containers:
+        - name: tekton-chains-controller
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {cpu: 500m, memory: 1Gi}
