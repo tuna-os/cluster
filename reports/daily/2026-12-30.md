@@ -1,36 +1,39 @@
 # Cluster report
 
-Generated 2026-12-30T04:07:03Z by [cluster-observer](https://github.com/tuna-os/cluster/tree/main/infrastructure/cluster-observer). Read this first when diagnosing the cluster: current findings, then the numbers behind them. Same data: [`latest.json`](latest.json). One per day: [`daily/`](daily/). Scope: tuna-os infrastructure namespaces only.
+Generated 2026-12-30T04:37:05Z by [cluster-observer](https://github.com/tuna-os/cluster/tree/main/infrastructure/cluster-observer). Read this first when diagnosing the cluster: current findings, then the numbers behind them. Same data: [`latest.json`](latest.json). One per day: [`daily/`](daily/). Scope: tuna-os infrastructure namespaces only.
+
+Collectors that failed this run (their sections may be missing): `var` (AttributeError: 'Observer' object has no attribute 'c_var')
 
 ## Open findings
 
 | finding | issue | section |
 |---|---|---|
-| k3s on karnataka restarted 2 times in 24h | [tuna-os/cluster#254](https://github.com/tuna-os/cluster/issues/254) | [k3s restarts](#k3s-restarts) |
+| OOMKilled: tekton-chains/deployment/tekton-chains-controller container tekton-chains-controller | [tuna-os/cluster#259](https://github.com/tuna-os/cluster/issues/259) | [Pods](#pods) |
+| k3s on karnataka restarted 3 times in 24h | [tuna-os/cluster#254](https://github.com/tuna-os/cluster/issues/254) | [k3s restarts](#k3s-restarts) |
 
 ## PaC queue
 
 TaskRun queue time: creation to first step, minutes. TaskRuns still waiting count with their wait so far.
 
-`pac-tuna-os`: 1 waiting now; history since 2026-12-29T04:13:00Z.
+`pac-tuna-os`: 0 waiting now; history since 2026-12-29T04:38:00Z.
 
 | window | n | p50 | p90 | max |
 |---|---|---|---|---|
-| last 1 h | 26 | 0.1 | 0.1 | 0.7 |
-| last 24 h | 376 | 0.1 | 0.1 | 2.8 |
+| last 1 h | 23 | 0.1 | 0.1 | 1.3 |
+| last 24 h | 377 | 0.1 | 0.1 | 2.8 |
 
 ## PaC admission
 
 PipelineRun admission wait: creation to start, minutes. Pending runs count with their age so far; runs that finished without starting are left out.
 
-`pac-tuna-os`; history since 2026-12-29T04:13:00Z:
+`pac-tuna-os`; history since 2026-12-29T04:37:00Z:
 
 | repo | pending now | 1 h n | 1 h p50/p90/max | 24 h n | 24 h p50/p90/max |
 |---|---|---|---|---|---|
-| tuna-os/cluster | 0 | 0 | - | 23 | 0.0/0.0/0.1 |
-| tuna-os/gtk-office-suite | 0 | 6 | 0.0/0.0/0.0 | 121 | 0.0/0.0/0.8 |
-| tuna-os/installer | 0 | 8 | 0.0/0.0/0.0 | 40 | 0.0/0.0/0.8 |
-| tuna-os/tunaOS | 0 | 5 | 0.0/0.0/0.0 | 83 | 0.0/0.0/0.2 |
+| tuna-os/cluster | 0 | 4 | 0.0/0.0/0.0 | 27 | 0.0/0.0/0.1 |
+| tuna-os/gtk-office-suite | 0 | 4 | 0.0/0.0/0.0 | 117 | 0.0/0.0/0.8 |
+| tuna-os/installer | 0 | 8 | 0.0/0.0/0.0 | 45 | 0.0/0.0/0.8 |
+| tuna-os/tunaOS | 0 | 2 | 0.0/0.0/0.0 | 80 | 0.0/0.0/0.2 |
 | tuna-os/tunaos-packages | 0 | 1 | 0.0/0.0/0.0 | 25 | 0.0/0.0/0.4 |
 
 ## PaC runs
@@ -39,26 +42,24 @@ Completed PaC PipelineRuns, last 24 h, with queue time per repo. Rates are of no
 
 | repo | runs | ok % | failed % | timeout % | cancelled | queue p50/p90 min |
 |---|---|---|---|---|---|---|
-| tuna-os/gtk-office-suite | 119 | 95 | 5 | 0 | 2 | 0.1/0.1 |
-| tuna-os/tunaOS | 82 | 98 | 2 | 0 | 0 | 0.1/0.1 |
-| tuna-os/installer | 40 | 100 | 0 | 0 | 0 | 0.1/0.1 |
+| tuna-os/gtk-office-suite | 117 | 95 | 5 | 0 | 0 | 0.1/0.1 |
+| tuna-os/tunaOS | 79 | 97 | 3 | 0 | 0 | 0.1/0.1 |
+| tuna-os/installer | 45 | 100 | 0 | 0 | 0 | 0.1/0.1 |
+| tuna-os/cluster | 27 | 100 | 0 | 0 | 0 | 0.1/0.1 |
 | tuna-os/tunaos-packages | 25 | 100 | 0 | 0 | 0 | 0.1/0.1 |
-| tuna-os/cluster | 23 | 100 | 0 | 0 | 0 | 0.1/1.0 |
 
 ## Pending pods
 
-| namespace | reason | pods | oldest min |
-|---|---|---|---|
-| pac-tuna-os | scheduled, starting | 1 | 1 |
+None.
 
 ## Nodes
 
 | node | CPU alloc | CPU req | CPU used now | CPU used mean | mem alloc GiB | mem req | mem used |
 |---|---|---|---|---|---|---|---|
-| bihar | 24.0 | 4.9 (20%) | 23% | 20% (90 min) | 62.6 | 12.0 (19%) | 6.7 (11%) |
-| karnataka | 28.0 | 7.2 (26%) | 101% | 100% (90 min) | 111.0 | 30.7 (28%) | 82.9 (75%) |
+| bihar | 24.0 | 2.8 (12%) | 22% | 19% (90 min) | 62.6 | 7.8 (13%) | 5.4 (9%) |
+| karnataka | 28.0 | 3.1 (11%) | 27% | 72% (90 min) | 111.0 | 14.5 (13%) | 60.4 (54%) |
 
-CPU requests by namespace (cores): bihar: `hive-lite` 2.8, `pac-tuna-os` 1.1, `(other namespaces)` 0.6, `registry-cache` 0.3, `build-cache` 0.1; karnataka: `tuna-ci` 4.0, `(other namespaces)` 1.5, `flux-system` 0.4, `default-tenant` 0.3, `tekton-pipelines` 0.2, `arc-systems` 0.2
+CPU requests by namespace (cores): bihar: `hive-lite` 1.8, `(other namespaces)` 0.6, `registry-cache` 0.3, `build-cache` 0.1; karnataka: `(other namespaces)` 1.5, `flux-system` 0.4, `default-tenant` 0.3, `arc-systems` 0.2, `konflux-operator` 0.1, `namespace-lister` 0.1
 
 ## Quota
 
@@ -67,15 +68,15 @@ requests.cpu, requests.memory and pods, plus any resource at 80% or more; all of
 | quota | resource | used | hard | % |
 |---|---|---|---|---|
 | flux-system/critical-pods-flux-system | pods | 3 | 1k | 0 |
-| hive-lite/hive-lite | pods | 6 | 24 | 25 |
-| hive-lite/hive-lite | requests.cpu | 2750m | 8 | 34 |
-| hive-lite/hive-lite | requests.memory | 5.2 GiB | 16.0 GiB | 33 |
-| pac-tuna-os/pac-tuna-os | pods | 2 | 60 | 3 |
-| pac-tuna-os/pac-tuna-os | requests.cpu | 1100m | 44 | 3 |
-| pac-tuna-os/pac-tuna-os | requests.memory | 2.2 GiB | 96.0 GiB | 2 |
-| tuna-ci/runner-ceiling | pods | 1 | 14 | 7 |
-| tuna-ci/runner-ceiling | requests.cpu | 4 | 28 | 14 |
-| tuna-ci/runner-ceiling | requests.memory | 16.0 GiB | 82.0 GiB | 20 |
+| hive-lite/hive-lite | pods | 4 | 24 | 17 |
+| hive-lite/hive-lite | requests.cpu | 1750m | 8 | 22 |
+| hive-lite/hive-lite | requests.memory | 3.2 GiB | 16.0 GiB | 20 |
+| pac-tuna-os/pac-tuna-os | pods | 0 | 60 | 0 |
+| pac-tuna-os/pac-tuna-os | requests.cpu | 0 | 44 | 0 |
+| pac-tuna-os/pac-tuna-os | requests.memory | 0.0 GiB | 96.0 GiB | 0 |
+| tuna-ci/runner-ceiling | pods | 0 | 14 | 0 |
+| tuna-ci/runner-ceiling | requests.cpu | 0 | 28 | 0 |
+| tuna-ci/runner-ceiling | requests.memory | 0.0 GiB | 82.0 GiB | 0 |
 
 ## PVCs
 
@@ -83,15 +84,12 @@ Highest use first.
 
 | PVC | node | used GiB | size GiB | % | inodes % |
 |---|---|---|---|---|---|
-| tuna-ci/tuna-iso-gpu-runner-swbxd-containers-root | karnataka | 710.1 | 915.8 | 78 | 19 |
-| tuna-ci/tuna-iso-gpu-runner-swbxd-containers-runner | karnataka | 710.1 | 915.8 | 78 | 19 |
-| tuna-ci/tuna-iso-gpu-runner-swbxd-work | karnataka | 710.1 | 915.8 | 78 | 19 |
-| default-tenant/konflux-zot-data | karnataka | 704.2 | 915.8 | 77 | 19 |
-| build-cache/sccache | bihar | 923.2 | 1903.7 | 48 | 0 |
-| registry-cache/zot-build-cache | bihar | 923.2 | 1903.7 | 48 | 0 |
-| registry-cache/zot-data | bihar | 923.2 | 1903.7 | 48 | 0 |
-| hive-lite/hive-lite-cache-bihar | bihar | 450.4 | 1861.9 | 24 | 1 |
-| hive-lite/reef-data-bihar | bihar | 450.4 | 1861.9 | 24 | 1 |
+| default-tenant/konflux-zot-data | karnataka | 642.6 | 915.8 | 70 | 18 |
+| build-cache/sccache | bihar | 924.4 | 1903.7 | 49 | 0 |
+| registry-cache/zot-build-cache | bihar | 924.8 | 1903.7 | 49 | 0 |
+| registry-cache/zot-data | bihar | 924.4 | 1903.7 | 49 | 0 |
+| hive-lite/hive-lite-cache-bihar | bihar | 460.3 | 1861.9 | 25 | 1 |
+| hive-lite/reef-data-bihar | bihar | 460.3 | 1861.9 | 25 | 1 |
 
 ## Pods
 
@@ -99,15 +97,16 @@ Containers waiting in a bad state now, OOMKilled in the last 24 h, or restarted 
 
 | namespace | workload | container | pods | waiting | restarts 1 h | restarts total | last OOMKill |
 |---|---|---|---|---|---|---|---|
-| cert-manager | deployment/cert-manager | cert-manager-controller | 1 | - | 1 | 2 | - |
-| cert-manager | deployment/cert-manager-cainjector | cert-manager-cainjector | 1 | - | 1 | 2 | - |
-| flux-system | deployment/helm-controller | manager | 1 | - | 1 | 20 | - |
-| flux-system | deployment/kustomize-controller | manager | 1 | - | 1 | 21 | - |
-| flux-system | deployment/notification-controller | manager | 1 | - | 1 | 2 | - |
-| flux-system | deployment/source-controller | manager | 1 | - | 1 | 20 | - |
-| integration-service | deployment/integration-service-controller-manager | manager | 1 | - | 1 | 2 | - |
-| konflux-operator | deployment/konflux-operator-controller-manager | manager | 1 | - | 1 | 3 | - |
-| tekton-kueue | deployment/tekton-kueue-controller-manager | manager | 1 | - | 1 | 3 | - |
+| tekton-chains | deployment/tekton-chains-controller | tekton-chains-controller | 1 | - | 0 | 2 | 2026-12-30T04:13:44Z |
+| cert-manager | deployment/cert-manager | cert-manager-controller | 1 | - | 2 | 3 | - |
+| cert-manager | deployment/cert-manager-cainjector | cert-manager-cainjector | 1 | - | 2 | 3 | - |
+| flux-system | deployment/helm-controller | manager | 1 | - | 2 | 21 | - |
+| flux-system | deployment/kustomize-controller | manager | 1 | - | 2 | 22 | - |
+| flux-system | deployment/notification-controller | manager | 1 | - | 2 | 3 | - |
+| flux-system | deployment/source-controller | manager | 1 | - | 2 | 21 | - |
+| integration-service | deployment/integration-service-controller-manager | manager | 1 | - | 2 | 3 | - |
+| konflux-operator | deployment/konflux-operator-controller-manager | manager | 1 | - | 2 | 4 | - |
+| tekton-kueue | deployment/tekton-kueue-controller-manager | manager | 1 | - | 2 | 4 | - |
 
 ## Flux
 
@@ -120,11 +119,11 @@ k3s starts per node (kubelet `Starting` events, kept in observer state). Why it 
 | node | starts 24 h | last start | bad conditions |
 |---|---|---|---|
 | bihar | 0 | - | - |
-| karnataka | 2 | 2026-12-30T04:03:00Z | - |
+| karnataka | 3 | 2026-12-30T04:13:00Z | - |
 
 ## Host
 
-karnataka, from `headroom.log` at 2026-12-30T03:42:52Z.
+karnataka, from `headroom.log` at 2026-12-30T04:28:11Z.
 
 | metric | value |
 |---|---|
@@ -142,16 +141,16 @@ karnataka, from `headroom.log` at 2026-12-30T03:42:52Z.
 | disk_other_gib | 556.2 |
 | disk_pool_gib | 61.9 |
 | disk_used_gib | 707.4 |
-| mem_available_gib | 35.1 |
-| node_bihar | cpu 14%, mem 19% |
-| node_karnataka | cpu 57%, mem 65% |
-| psi_io_some_avg10 | 14.06 |
-| psi_mem_some_avg10 | 0.05 |
+| mem_available_gib | 42.9 |
+| node_bihar | cpu 27%, mem 11% |
+| node_karnataka | cpu 53%, mem 60% |
+| psi_io_some_avg10 | 0.10 |
+| psi_mem_some_avg10 | 0.00 |
 | swap_total_mib | 8191 |
 | swap_used_mib | 8191 |
-| tmp_used_pct | 74 |
-| var_free_gib | 2 |
-| warnings | swap>=80%, /tmp>=60%, /var<80G |
+| tmp_used_pct | 59 |
+| var_free_gib | 3 |
+| warnings | swap>=80%, /var<80G |
 
 ## CI cost
 

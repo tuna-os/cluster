@@ -1,6 +1,8 @@
 {
  "collectors": {
-  "failed": {},
+  "failed": {
+   "var": "AttributeError: 'Observer' object has no attribute 'c_var'"
+  },
   "ok": [
    "disk",
    "flux",
@@ -17,11 +19,18 @@
  },
  "findings": [
   {
+   "fp": "oom/tekton-chains/deployment/tekton-chains-controller/tekton-chains-controller",
+   "issue": "https://github.com/tuna-os/cluster/issues/259",
+   "repo": "tuna-os/cluster",
+   "section": "pods",
+   "title": "OOMKilled: tekton-chains/deployment/tekton-chains-controller container tekton-chains-controller"
+  },
+  {
    "fp": "node-restart/karnataka",
    "issue": "https://github.com/tuna-os/cluster/issues/254",
    "repo": "tuna-os/cluster",
    "section": "k3s-restarts",
-   "title": "k3s on karnataka restarted 2 times in 24h"
+   "title": "k3s on karnataka restarted 3 times in 24h"
   }
  ],
  "flux": {
@@ -30,7 +39,7 @@
   "ready": 13,
   "suspended": 1
  },
- "generated_at": "2026-12-30T04:07:03Z",
+ "generated_at": "2026-12-30T04:37:05Z",
  "host": {
   "ci_cost": {
    "columns": [
@@ -817,7 +826,7 @@
    ],
    "rows_total": 48
   },
-  "generated_at": "2026-12-30T03:47:00Z",
+  "generated_at": "2026-12-30T04:32:00Z",
   "headroom": {
    "disk_containerd_gib": 62.3,
    "disk_du_measured_at": "2026-12-30T00:28:18Z",
@@ -833,19 +842,18 @@
    "disk_other_gib": 556.2,
    "disk_pool_gib": 61.9,
    "disk_used_gib": 707.4,
-   "measured_at": "2026-12-30T03:42:52Z",
-   "mem_available_gib": 35.1,
-   "node_bihar": "cpu 14%, mem 19%",
-   "node_karnataka": "cpu 57%, mem 65%",
-   "psi_io_some_avg10": "14.06",
-   "psi_mem_some_avg10": "0.05",
+   "measured_at": "2026-12-30T04:28:11Z",
+   "mem_available_gib": 42.9,
+   "node_bihar": "cpu 27%, mem 11%",
+   "node_karnataka": "cpu 53%, mem 60%",
+   "psi_io_some_avg10": "0.10",
+   "psi_mem_some_avg10": "0.00",
    "swap_total_mib": "8191",
    "swap_used_mib": "8191",
-   "tmp_used_pct": "74",
-   "var_free_gib": "2",
+   "tmp_used_pct": "59",
+   "var_free_gib": "3",
    "warnings": [
     "swap>=80%",
-    "/tmp>=60%",
     "/var<80G"
    ]
   },
@@ -859,51 +867,50 @@
   },
   "karnataka": {
    "conditions_bad": [],
-   "last_start_at": "2026-12-30T04:03:00Z",
-   "starts_24h": 2
+   "last_start_at": "2026-12-30T04:13:00Z",
+   "starts_24h": 3
   }
  },
  "nodes": {
   "bihar": {
    "cpu_alloc_cores": 24.0,
-   "cpu_requested_cores": 4.9,
-   "cpu_requested_pct": 20,
+   "cpu_requested_cores": 2.8,
+   "cpu_requested_pct": 12,
    "cpu_requests_by_namespace": {
     "(other namespaces)": 0.6,
     "build-cache": 0.1,
-    "hive-lite": 2.8,
-    "pac-tuna-os": 1.1,
+    "hive-lite": 1.8,
     "registry-cache": 0.3
    },
-   "cpu_used_mean_pct": 20,
-   "cpu_used_pct": 23,
+   "cpu_used_mean_pct": 19,
+   "cpu_used_pct": 22,
    "cpu_used_window_min": 90,
    "mem_alloc_gib": 62.6,
-   "mem_requested_gib": 12.0,
-   "mem_requested_pct": 19,
-   "mem_used_gib": 6.7,
-   "mem_used_pct": 11
+   "mem_requested_gib": 7.8,
+   "mem_requested_pct": 13,
+   "mem_used_gib": 5.4,
+   "mem_used_pct": 9
   },
   "karnataka": {
    "cpu_alloc_cores": 28.0,
-   "cpu_requested_cores": 7.2,
-   "cpu_requested_pct": 26,
+   "cpu_requested_cores": 3.1,
+   "cpu_requested_pct": 11,
    "cpu_requests_by_namespace": {
     "(other namespaces)": 1.5,
     "arc-systems": 0.2,
     "default-tenant": 0.3,
     "flux-system": 0.4,
-    "tekton-pipelines": 0.2,
-    "tuna-ci": 4.0
+    "konflux-operator": 0.1,
+    "namespace-lister": 0.1
    },
-   "cpu_used_mean_pct": 100,
-   "cpu_used_pct": 101,
+   "cpu_used_mean_pct": 72,
+   "cpu_used_pct": 27,
    "cpu_used_window_min": 90,
    "mem_alloc_gib": 111.0,
-   "mem_requested_gib": 30.7,
-   "mem_requested_pct": 28,
-   "mem_used_gib": 82.9,
-   "mem_used_pct": 75
+   "mem_requested_gib": 14.5,
+   "mem_requested_pct": 13,
+   "mem_used_gib": 60.4,
+   "mem_used_pct": 54
   }
  },
  "notes": [],
@@ -913,13 +920,13 @@
     "tuna-os/cluster": {
      "last_1h": {
       "max": 0.0,
-      "n": 0,
+      "n": 4,
       "p50": 0.0,
       "p90": 0.0
      },
      "last_24h": {
       "max": 0.1,
-      "n": 23,
+      "n": 27,
       "p50": 0.0,
       "p90": 0.0
      },
@@ -929,13 +936,13 @@
     "tuna-os/gtk-office-suite": {
      "last_1h": {
       "max": 0.0,
-      "n": 6,
+      "n": 4,
       "p50": 0.0,
       "p90": 0.0
      },
      "last_24h": {
       "max": 0.8,
-      "n": 121,
+      "n": 117,
       "p50": 0.0,
       "p90": 0.0
      },
@@ -951,7 +958,7 @@
      },
      "last_24h": {
       "max": 0.8,
-      "n": 40,
+      "n": 45,
       "p50": 0.0,
       "p90": 0.0
      },
@@ -961,13 +968,13 @@
     "tuna-os/tunaOS": {
      "last_1h": {
       "max": 0.0,
-      "n": 5,
+      "n": 2,
       "p50": 0.0,
       "p90": 0.0
      },
      "last_24h": {
       "max": 0.2,
-      "n": 83,
+      "n": 80,
       "p50": 0.0,
       "p90": 0.0
      },
@@ -991,7 +998,7 @@
      "pending_now": 0
     }
    },
-   "history_from_at": "2026-12-29T04:13:00Z"
+   "history_from_at": "2026-12-29T04:37:00Z"
   }
  },
  "pac_queue": {
@@ -999,25 +1006,25 @@
    "by_repo_24h": {
     "tuna-os/cluster": {
      "max": 2.8,
-     "n": 23,
+     "n": 27,
      "p50": 0.1,
-     "p90": 1.0
+     "p90": 0.1
     },
     "tuna-os/gtk-office-suite": {
-     "max": 1.7,
-     "n": 181,
+     "max": 1.6,
+     "n": 176,
      "p50": 0.1,
      "p90": 0.1
     },
     "tuna-os/installer": {
      "max": 0.1,
-     "n": 40,
+     "n": 45,
      "p50": 0.1,
      "p90": 0.1
     },
     "tuna-os/tunaOS": {
      "max": 0.2,
-     "n": 82,
+     "n": 79,
      "p50": 0.1,
      "p90": 0.1
     },
@@ -1028,20 +1035,20 @@
      "p90": 0.1
     }
    },
-   "history_from_at": "2026-12-29T04:13:00Z",
+   "history_from_at": "2026-12-29T04:38:00Z",
    "last_1h": {
-    "max": 0.7,
-    "n": 26,
+    "max": 1.3,
+    "n": 23,
     "p50": 0.1,
     "p90": 0.1
    },
    "last_24h": {
     "max": 2.8,
-    "n": 376,
+    "n": 377,
     "p50": 0.1,
     "p90": 0.1
    },
-   "waiting_now": 1
+   "waiting_now": 0
   }
  },
  "pac_runs_24h": {
@@ -1049,19 +1056,19 @@
    "cancelled": 0,
    "failed": 0,
    "failed_pct": 0,
-   "ok": 23,
+   "ok": 27,
    "ok_pct": 100,
-   "runs": 23,
+   "runs": 27,
    "timeout": 0,
    "timeout_pct": 0
   },
   "tuna-os/gtk-office-suite": {
-   "cancelled": 2,
+   "cancelled": 0,
    "failed": 6,
    "failed_pct": 5,
    "ok": 111,
    "ok_pct": 95,
-   "runs": 119,
+   "runs": 117,
    "timeout": 0,
    "timeout_pct": 0
   },
@@ -1069,19 +1076,19 @@
    "cancelled": 0,
    "failed": 0,
    "failed_pct": 0,
-   "ok": 40,
+   "ok": 45,
    "ok_pct": 100,
-   "runs": 40,
+   "runs": 45,
    "timeout": 0,
    "timeout_pct": 0
   },
   "tuna-os/tunaOS": {
    "cancelled": 0,
    "failed": 2,
-   "failed_pct": 2,
-   "ok": 80,
-   "ok_pct": 98,
-   "runs": 82,
+   "failed_pct": 3,
+   "ok": 77,
+   "ok_pct": 97,
+   "runs": 79,
    "timeout": 0,
    "timeout_pct": 0
   },
@@ -1096,22 +1103,25 @@
    "timeout_pct": 0
   }
  },
- "pending": {
-  "pac-tuna-os": {
-   "scheduled, starting": {
-    "oldest_min": 1,
-    "pods": 1
-   }
-  }
- },
+ "pending": {},
  "pods": [
+  {
+   "container": "tekton-chains-controller",
+   "namespace": "tekton-chains",
+   "oom_last_at": "2026-12-30T04:13:44Z",
+   "pods": 1,
+   "restarts_1h": 0,
+   "restarts_total": 2,
+   "waiting": [],
+   "workload": "deployment/tekton-chains-controller"
+  },
   {
    "container": "cert-manager-controller",
    "namespace": "cert-manager",
    "oom_last_at": null,
    "pods": 1,
-   "restarts_1h": 1,
-   "restarts_total": 2,
+   "restarts_1h": 2,
+   "restarts_total": 3,
    "waiting": [],
    "workload": "deployment/cert-manager"
   },
@@ -1120,8 +1130,8 @@
    "namespace": "cert-manager",
    "oom_last_at": null,
    "pods": 1,
-   "restarts_1h": 1,
-   "restarts_total": 2,
+   "restarts_1h": 2,
+   "restarts_total": 3,
    "waiting": [],
    "workload": "deployment/cert-manager-cainjector"
   },
@@ -1130,8 +1140,8 @@
    "namespace": "flux-system",
    "oom_last_at": null,
    "pods": 1,
-   "restarts_1h": 1,
-   "restarts_total": 20,
+   "restarts_1h": 2,
+   "restarts_total": 21,
    "waiting": [],
    "workload": "deployment/helm-controller"
   },
@@ -1140,8 +1150,8 @@
    "namespace": "flux-system",
    "oom_last_at": null,
    "pods": 1,
-   "restarts_1h": 1,
-   "restarts_total": 21,
+   "restarts_1h": 2,
+   "restarts_total": 22,
    "waiting": [],
    "workload": "deployment/kustomize-controller"
   },
@@ -1150,8 +1160,8 @@
    "namespace": "flux-system",
    "oom_last_at": null,
    "pods": 1,
-   "restarts_1h": 1,
-   "restarts_total": 2,
+   "restarts_1h": 2,
+   "restarts_total": 3,
    "waiting": [],
    "workload": "deployment/notification-controller"
   },
@@ -1160,8 +1170,8 @@
    "namespace": "flux-system",
    "oom_last_at": null,
    "pods": 1,
-   "restarts_1h": 1,
-   "restarts_total": 20,
+   "restarts_1h": 2,
+   "restarts_total": 21,
    "waiting": [],
    "workload": "deployment/source-controller"
   },
@@ -1170,8 +1180,8 @@
    "namespace": "integration-service",
    "oom_last_at": null,
    "pods": 1,
-   "restarts_1h": 1,
-   "restarts_total": 2,
+   "restarts_1h": 2,
+   "restarts_total": 3,
    "waiting": [],
    "workload": "deployment/integration-service-controller-manager"
   },
@@ -1180,8 +1190,8 @@
    "namespace": "konflux-operator",
    "oom_last_at": null,
    "pods": 1,
-   "restarts_1h": 1,
-   "restarts_total": 3,
+   "restarts_1h": 2,
+   "restarts_total": 4,
    "waiting": [],
    "workload": "deployment/konflux-operator-controller-manager"
   },
@@ -1190,8 +1200,8 @@
    "namespace": "tekton-kueue",
    "oom_last_at": null,
    "pods": 1,
-   "restarts_1h": 1,
-   "restarts_total": 3,
+   "restarts_1h": 2,
+   "restarts_total": 4,
    "waiting": [],
    "workload": "deployment/tekton-kueue-controller-manager"
   }
@@ -1199,39 +1209,12 @@
  "pvc": [
   {
    "capacity_gib": 915.8,
-   "inodes_pct": 19,
-   "name": "tuna-iso-gpu-runner-swbxd-containers-root",
-   "namespace": "tuna-ci",
-   "node": "karnataka",
-   "used_gib": 710.1,
-   "used_pct": 78
-  },
-  {
-   "capacity_gib": 915.8,
-   "inodes_pct": 19,
-   "name": "tuna-iso-gpu-runner-swbxd-containers-runner",
-   "namespace": "tuna-ci",
-   "node": "karnataka",
-   "used_gib": 710.1,
-   "used_pct": 78
-  },
-  {
-   "capacity_gib": 915.8,
-   "inodes_pct": 19,
-   "name": "tuna-iso-gpu-runner-swbxd-work",
-   "namespace": "tuna-ci",
-   "node": "karnataka",
-   "used_gib": 710.1,
-   "used_pct": 78
-  },
-  {
-   "capacity_gib": 915.8,
-   "inodes_pct": 19,
+   "inodes_pct": 18,
    "name": "konflux-zot-data",
    "namespace": "default-tenant",
    "node": "karnataka",
-   "used_gib": 704.2,
-   "used_pct": 77
+   "used_gib": 642.6,
+   "used_pct": 70
   },
   {
    "capacity_gib": 1903.7,
@@ -1239,8 +1222,8 @@
    "name": "sccache",
    "namespace": "build-cache",
    "node": "bihar",
-   "used_gib": 923.2,
-   "used_pct": 48
+   "used_gib": 924.4,
+   "used_pct": 49
   },
   {
    "capacity_gib": 1903.7,
@@ -1248,8 +1231,8 @@
    "name": "zot-build-cache",
    "namespace": "registry-cache",
    "node": "bihar",
-   "used_gib": 923.2,
-   "used_pct": 48
+   "used_gib": 924.8,
+   "used_pct": 49
   },
   {
    "capacity_gib": 1903.7,
@@ -1257,8 +1240,8 @@
    "name": "zot-data",
    "namespace": "registry-cache",
    "node": "bihar",
-   "used_gib": 923.2,
-   "used_pct": 48
+   "used_gib": 924.4,
+   "used_pct": 49
   },
   {
    "capacity_gib": 1861.9,
@@ -1266,8 +1249,8 @@
    "name": "hive-lite-cache-bihar",
    "namespace": "hive-lite",
    "node": "bihar",
-   "used_gib": 450.4,
-   "used_pct": 24
+   "used_gib": 460.3,
+   "used_pct": 25
   },
   {
    "capacity_gib": 1861.9,
@@ -1275,8 +1258,8 @@
    "name": "reef-data-bihar",
    "namespace": "hive-lite",
    "node": "bihar",
-   "used_gib": 450.4,
-   "used_pct": 24
+   "used_gib": 460.3,
+   "used_pct": 25
   }
  ],
  "quota": [
@@ -1297,13 +1280,13 @@
    "resources": {
     "limits.cpu": {
      "hard": "48",
-     "pct": 25,
-     "used": "12"
+     "pct": 17,
+     "used": "8"
     },
     "limits.memory": {
      "hard": "256Gi",
-     "pct": 25,
-     "used": "64Gi"
+     "pct": 16,
+     "used": "40Gi"
     },
     "persistentvolumeclaims": {
      "hard": "6",
@@ -1312,18 +1295,18 @@
     },
     "pods": {
      "hard": "24",
-     "pct": 25,
-     "used": "6"
+     "pct": 17,
+     "used": "4"
     },
     "requests.cpu": {
      "hard": "8",
-     "pct": 34,
-     "used": "2750m"
+     "pct": 22,
+     "used": "1750m"
     },
     "requests.memory": {
      "hard": "16Gi",
-     "pct": 33,
-     "used": "5376Mi"
+     "pct": 20,
+     "used": "3328Mi"
     }
    }
   },
@@ -1333,18 +1316,18 @@
    "resources": {
     "count/pipelineruns.tekton.dev": {
      "hard": "500",
-     "pct": 9,
-     "used": "44"
+     "pct": 8,
+     "used": "42"
     },
     "limits.cpu": {
      "hard": "400",
-     "pct": 2,
-     "used": "9"
+     "pct": 0,
+     "used": "0"
     },
     "limits.memory": {
      "hard": "640Gi",
-     "pct": 2,
-     "used": "15Gi"
+     "pct": 0,
+     "used": "0"
     },
     "persistentvolumeclaims": {
      "hard": "100",
@@ -1353,18 +1336,18 @@
     },
     "pods": {
      "hard": "60",
-     "pct": 3,
-     "used": "2"
+     "pct": 0,
+     "used": "0"
     },
     "requests.cpu": {
      "hard": "44",
-     "pct": 3,
-     "used": "1100m"
+     "pct": 0,
+     "used": "0"
     },
     "requests.memory": {
      "hard": "96Gi",
-     "pct": 2,
-     "used": "2304Mi"
+     "pct": 0,
+     "used": "0"
     }
    }
   },
@@ -1374,38 +1357,38 @@
    "resources": {
     "limits.cpu": {
      "hard": "56",
-     "pct": 14,
-     "used": "8"
+     "pct": 0,
+     "used": "0"
     },
     "limits.ephemeral-storage": {
      "hard": "630Gi",
-     "pct": 10,
-     "used": "60Gi"
+     "pct": 0,
+     "used": "0"
     },
     "limits.memory": {
      "hard": "340Gi",
-     "pct": 8,
-     "used": "28Gi"
+     "pct": 0,
+     "used": "0"
     },
     "pods": {
      "hard": "14",
-     "pct": 7,
-     "used": "1"
+     "pct": 0,
+     "used": "0"
     },
     "requests.cpu": {
      "hard": "28",
-     "pct": 14,
-     "used": "4"
+     "pct": 0,
+     "used": "0"
     },
     "requests.ephemeral-storage": {
      "hard": "280Gi",
-     "pct": 7,
-     "used": "20Gi"
+     "pct": 0,
+     "used": "0"
     },
     "requests.memory": {
      "hard": "82Gi",
-     "pct": 20,
-     "used": "16Gi"
+     "pct": 0,
+     "used": "0"
     }
    }
   }
