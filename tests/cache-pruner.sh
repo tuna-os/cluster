@@ -166,7 +166,7 @@ gtk_hp="hostPath: {path: /var/lib/tuna-ci-cache/gtk-office-suite, type: Director
 check "both jobs mount the gtk hostPath" '[ "$(grep -Fc "$gtk_hp" "$yaml")" -eq 2 ]'
 check "no job mounts the legacy gtk PVC" '! grep -Fq "claimName: gtk-office-suite-cache" "$yaml"'
 check "both caps lists cap gtk by its hostPath" \
-  '[ "$(grep -c "^    gtk-office-suite-cache 40 /var/lib/tuna-ci-cache/gtk-office-suite\$" "$yaml")" -eq 2 ]'
+  '[ "$(grep -Ec "^    gtk-office-suite-cache [0-9]+ /var/lib/tuna-ci-cache/gtk-office-suite\$" "$yaml")" -eq 2 ]'
 check "tuna-desktop PVC not mounted by the pruner" '! grep -Fq "claimName: tuna-desktop-cache" "$yaml"'
 
 # The slot markers are how find_slots discovers a slot: pruning them would drop

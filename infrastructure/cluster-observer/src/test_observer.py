@@ -451,17 +451,17 @@ class CacheSize(unittest.TestCase):
         return ob
 
     def test_one_finding_per_cache_over_cap_and_margin(self):
-        ob = self.observe(desktop=59.0, gtk=50.1)
+        ob = self.observe(desktop=59.0, gtk=30.1)
         self.assertEqual([f.fp for f in ob.findings], ["cache/tuna-desktop", "cache/gtk-office-suite"])
         f = ob.findings[0]
         self.assertEqual((f.repo, f.namespace, f.collector), ("tuna-os/cluster", None, "cache"))
         self.assertIn("59.0 GiB", f.evidence[0])
-        self.assertIn("40 GiB", f.evidence[0])
+        self.assertIn("20 GiB", f.evidence[0])
         self.assertIn("section \"Host\"", o.render_body(f, "x", NOW))
         self.assertEqual(ob.ok, {"cache"})
 
     def test_under_and_within_margin_are_clear(self):
-        for size in (0.0, 39.0, 40.0, 45.0, 50.0):
+        for size in (0.0, 19.0, 20.0, 25.0, 30.0):
             with self.subTest(size):
                 ob = self.observe(desktop=size, gtk=size)
                 self.assertEqual((ob.findings, ob.ok), ([], {"cache"}))
@@ -2645,7 +2645,7 @@ class HostDataBounds(Collect):
     CACHE = [("cache/tuna-desktop", CLUSTER, None)]
 
     def test_cache_size_threshold(self):
-        for size, want in ((49.9, []), (50, []), (50.1, self.CACHE)):
+        for size, want in ((29.9, []), (30, []), (30.1, self.CACHE)):
             with self.subTest(size):
                 self.assertEqual(self.cache(size), want)
 

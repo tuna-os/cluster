@@ -135,8 +135,8 @@
   },
   "cache": {
     "caps_gib": {
-      "tuna-desktop": 40,
-      "gtk-office-suite": 40
+      "tuna-desktop": 20,
+      "gtk-office-suite": 20
     },
     "margin_gib": 10,
     "du_stale_hours": 13

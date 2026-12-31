@@ -67,15 +67,17 @@ kind: ConfigMap
 metadata: {name: pac-cache-caps, namespace: pac-tuna-os}
 data:
   max-age-days: "7"
+  # karnataka's caps were lowered (from 40 GiB each) because of
+  # tuna-os/cluster#313: its /var was short of space.
   # hive-lite-cache is the copy reef left on karnataka as the way back
   # (apps/hive-lite-reef/reef.yaml); only cargo build output is deleted from
   # it, all of which can be rebuilt. The pruner does not see pods in the
   # hive-lite namespace, so REMOVE THAT LINE (and its mount) BEFORE REEF MOVES
   # BACK TO KARNATAKA.
   caps-karnataka: |
-    tuna-desktop-cache 40 /var/lib/tuna-ci-cache/tuna-desktop /var/lib/k3s-fast/pac-tuna-desktop-cache
-    gtk-office-suite-cache 40 /var/lib/tuna-ci-cache/gtk-office-suite
-    hive-lite-cache 40 /var/lib/k3s-fast/hive-lite-cache
+    tuna-desktop-cache 20 /var/lib/tuna-ci-cache/tuna-desktop /var/lib/k3s-fast/pac-tuna-desktop-cache
+    gtk-office-suite-cache 20 /var/lib/tuna-ci-cache/gtk-office-suite
+    hive-lite-cache 15 /var/lib/k3s-fast/hive-lite-cache
   caps-bihar: |
     gtk-office-suite-cache 40 /var/lib/tuna-ci-cache/gtk-office-suite
 ---
