@@ -74,6 +74,10 @@ setup() {
 # shellcheck disable=SC2034
 run() { env PATH="$T/bin:$PATH" POD_NAME=me NODE_NAME=node1 FAKE_DIR="$T" REAL_RM="$REAL_RM" "$@" timeout 120 sh "$prune_script" >"$T/out" 2>&1; rc=$?; }
 r=$T/caches/vol
+# Hold a lock across run calls until release, however slow the machine is. A
+# holder with a fixed sleep can expire before the pruner reaches the lock.
+hold_lock() { exec 7< "$1"; flock -n 7 || { echo "FAIL cannot lock $1"; fail=1; }; }
+release_lock() { exec 7<&-; }
 
 if grep -Eq '^[[:space:]]+runAsUser: 0$' "$yaml"; then
   echo "ok   manifest runs pruner as root"
@@ -223,9 +227,10 @@ setup
 rm -rf "$r"; mkdir -p "$r/ws/target/debug"
 echo sig > "$r/ws/target/CACHEDIR.TAG"
 dd if=/dev/zero of="$r/ws/target/debug/recent" bs=1024 count=1024 2>/dev/null
-echo "vol 2" > "$T/config/caps"; prune_script=$T/prune-smallcap.sh; run FAKE_PODS=; prune_script=$T/prune.sh
+# 32 KiB: on ext4 the four directories and CACHEDIR.TAG that stay take 20 KiB.
+echo "vol 4" > "$T/config/caps"; prune_script=$T/prune-smallcap.sh; run FAKE_PODS=; prune_script=$T/prune.sh
 check "cap prune meets cap when deletable files suffice" \
-  '[ "$rc" -eq 0 ] && [ "$(du -sk "$r" | cut -f1)" -le 16 ] && ! grep -q "remains over cap" "$T/out"'
+  '[ "$rc" -eq 0 ] && [ "$(du -sk "$r" | cut -f1)" -le 32 ] && ! grep -q "remains over cap" "$T/out"'
 
 # The cap pass orders candidates across the whole volume, not slot by slot.
 setup
@@ -268,22 +273,19 @@ echo "vol 1" > "$T/config/caps"
 setup
 echo > "$r/ws/target.lock"
 echo "vol 0" > "$T/config/caps"
-flock -n "$r/ws/target.lock" -c 'sleep 3' & holder=$!
-sleep 1
+hold_lock "$r/ws/target.lock"
 run FAKE_PODS=
 check "locked over-cap slot is reported as successful skip" \
   '[ "$rc" -eq 0 ] && grep -q "remains over cap.*locked" "$T/out"'
-wait "$holder"
+release_lock
 echo "vol 1" > "$T/config/caps"
 
 # The CI's flock on the slot: held lock skips the slot, a free one is pruned.
 setup; echo > "$r/ws/target.lock"
-# -c is the portable form: old busybox flock requires it, util-linux accepts it.
-flock -n "$r/ws/target.lock" -c 'sleep 3' & holder=$!
-sleep 1
+hold_lock "$r/ws/target.lock"
 run FAKE_PODS=
 check "held lock: slot skipped" '[ -e $r/ws/target/debug/old ] && grep -q "locked by a run" $T/out && [ $rc -eq 0 ]'
-wait "$holder"
+release_lock
 run FAKE_PODS=
 check "free lock: slot pruned" '[ ! -e $r/ws/target/debug/old ] && [ -e $r/ws/target.lock ]'
 
@@ -297,12 +299,11 @@ echo sig > "$slot/workspace/target/CACHEDIR.TAG"
 echo data > "$slot/workspace/target/debug/old"
 old "$slot/workspace/target/debug/old"
 echo > "$r/ws/target/cache-key/slot1.lock"
-flock -n "$r/ws/target/cache-key/slot1.lock" -c 'sleep 3' & holder=$!
-sleep 1
+hold_lock "$r/ws/target/cache-key/slot1.lock"
 run FAKE_PODS=
 check "nested CI slot lock: slot skipped" \
   '[ -e "$slot/workspace/target/debug/old" ] && grep -q "locked by a run" "$T/out" && [ "$rc" -eq 0 ]'
-wait "$holder"
+release_lock
 run FAKE_PODS=
 check "nested CI slot lock: free slot pruned" \
   '[ ! -e "$slot/workspace/target/debug/old" ] && [ -e "$r/ws/target/cache-key/slot1.lock" ]'
@@ -339,26 +340,25 @@ nested_lock() { # $1: lock file, $2: inner target dir (both below the outer slot
   echo sig > "$inner/CACHEDIR.TAG"; echo data > "$inner/debug/small"
   old "$outer/debug/big" "$inner/debug/small"
   lockf=$r/ws/target/tests/$1; echo > "$lockf"
-  flock -n "$lockf" -c 'sleep 3' & holder=$!
-  sleep 1
+  hold_lock "$lockf"
   run FAKE_PODS=
 }
 nested_lock x/target.lock x/target
 check "nested slot lock held: outer slot skipped" \
   '[ -e "$outer/debug/big" ] && [ -e "$inner/debug/small" ] && grep -q "locked by a run" "$T/out" && [ "$rc" -eq 0 ]'
-wait "$holder"; run FAKE_PODS=
+release_lock; run FAKE_PODS=
 check "nested slot lock free: outer slot pruned" '[ ! -e "$outer/debug/big" ] && [ ! -e "$inner/debug/small" ] && [ -e "$lockf" ]'
 nested_lock slot1.lock slot1/work/target
 check "lock beside an ancestor of the nested slot held: outer slot skipped" \
   '[ -e "$outer/debug/big" ] && [ -e "$inner/debug/small" ] && grep -q "locked by a run" "$T/out" && [ "$rc" -eq 0 ]'
-wait "$holder"; run FAKE_PODS=
+release_lock; run FAKE_PODS=
 check "lock beside an ancestor of the nested slot free: outer slot pruned" '[ ! -e "$outer/debug/big" ] && [ ! -e "$inner/debug/small" ]'
 # The cap pass takes the nested locks too.
 nested_lock x/target.lock x/target
 echo "vol 0" > "$T/config/caps"; run FAKE_PODS=
 check "nested slot lock held, cap pass: outer slot skipped" \
   '[ -e "$outer/debug/big" ] && [ -e "$inner/debug/small" ] && grep -q "locked by a run" "$T/out" && [ "$rc" -eq 0 ]'
-wait "$holder"
+release_lock
 echo "vol 1" > "$T/config/caps"
 
 # The outermost slot holds everything below it, but never the deny-listed

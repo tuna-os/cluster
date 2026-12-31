@@ -4,6 +4,7 @@ resources:
   - pac-tuna-os.yaml
   - janitor.yaml
   - cache-pruner.yaml
+  - delete-tunaos-image-cache.yaml
   - repo-cluster.yaml
   - repo-gtk-office-suite.yaml
   - repo-installer.yaml

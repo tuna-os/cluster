@@ -1,0 +1,95 @@
+# One-off (tuna-os/cluster#215): delete the retired tunaos-image-cache PVC.
+# Its manifest is gone, but adopt-safe keeps Flux from pruning PVCs and the
+# janitor skips its retain label. The cache is disposable. Remove this file
+# once an operator has confirmed that the PVC and its directory on bihar are
+# gone. A failed Job is not retried by Flux: delete the Job to run it again.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: delete-tunaos-image-cache, namespace: pac-tuna-os}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: delete-tunaos-image-cache, namespace: pac-tuna-os}
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    resourceNames: [tunaos-image-cache]
+    verbs: [get, delete]
+  - apiGroups: [tekton.dev]
+    resources: [pipelineruns, taskruns]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: delete-tunaos-image-cache, namespace: pac-tuna-os}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: delete-tunaos-image-cache}
+subjects:
+  - {kind: ServiceAccount, name: delete-tunaos-image-cache, namespace: pac-tuna-os}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: delete-tunaos-image-cache, namespace: pac-tuna-os}
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+  template:
+    spec:
+      serviceAccountName: delete-tunaos-image-cache
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: delete
+          # alpine/k8s 1.36.5: kubectl, jq and busybox sh.
+          image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              pvc=tunaos-image-cache
+              # Empty output means NotFound; any other error fails the Job.
+              lookup() { kubectl get pvc "$pvc" -n pac-tuna-os --ignore-not-found -o name; }
+              found=$(lookup)
+              if [ -z "$found" ]; then
+                echo "PVC $pvc is already gone"
+                exit 0
+              fi
+              for kind in pipelineruns taskruns; do
+                runs=$(kubectl get "$kind.tekton.dev" -n pac-tuna-os -o json)
+                active=$(printf '%s' "$runs" | jq -r --arg pvc "$pvc" '
+                  if (.items | type) != "array" then error("no items list") else . end
+                  | [.items[]
+                     | select(.status.completionTime == null)
+                     | select(tostring | contains($pvc))
+                     | .metadata.name]
+                  | "\(length) \(join(" "))"')
+                if [ "${active%% *}" != 0 ]; then
+                  echo "not deleting: unfinished $kind mention $pvc: ${active#* }" >&2
+                  exit 1
+                fi
+              done
+              # Not --wait=true: kubectl waits by listing and watching the
+              # claim, which the Role does not grant. Poll with get instead.
+              kubectl delete pvc "$pvc" -n pac-tuna-os --wait=false
+              tries=0
+              while [ "$tries" -lt 60 ]; do
+                found=$(lookup)
+                if [ -z "$found" ]; then
+                  echo "deleted PVC $pvc"
+                  exit 0
+                fi
+                tries=$((tries + 1))
+                sleep 5
+              done
+              echo "PVC $pvc still exists after deletion was requested" >&2
+              exit 1
