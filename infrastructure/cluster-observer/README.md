@@ -352,18 +352,26 @@ files. So do the helpers that decide or route (`pod_request`, `pod_cpu_request`,
 `pending_reason`, `pac_repo`, `repo_label`, `workload`, `_route`, `run_class`,
 `_pac_runs`), and `failing_step` is tested.
 
+The tests also pin what a finding publishes: private namespaces stay unnamed,
+messages taken from pods, Flux and step logs are redacted, and the failing step
+log reaches a `pac-red` issue. `qty`, which reads every quantity the quota and
+CPU decisions use, is tested for each suffix.
+
 Survivors accepted there, and kept in the baseline:
 
-- wording of titles, evidence, done-when text, notes and error messages
-  (including `_quota_line`, `_step_evidence` and the log excerpt `failing_step`
-  returns);
+- text in an issue that does not change whether it is filed, its fingerprint or
+  its repo: titles, done-when text, notes, error messages, and in the evidence
+  the wording, the order of rows and the figures quoted (such as p50, the oldest
+  age or a container's memory limit);
 - report metrics (`self.m`) and the history kept only for them, such as the
-  queue waits and `runs24`;
-- code that behaves the same, such as `get("status", {}) or {}` becoming
-  `get("status") or {}`, or a default that no configured threshold can reach.
+  queue waits and `runs24`. Which namespaces they name is tested;
+- code that behaves the same on the data the cluster returns, such as
+  `get("status", {}) or {}` becoming `get("status") or {}`, a default for a
+  field that is always set, or a default that no configured threshold can reach.
 
 No boundary tests, and out of scope: the clients and entry points (`main`,
-`do_report`, `publish_report`, `GitHub`, `Kube`, `State`) and report rendering.
+`do_report`, `publish_report`, `GitHub`, `Kube`, `State`), report rendering
+and publishing, the run-log comment and the disk kill switch.
 Some of their functions have no test at all ("without tests" in the baseline's
 third column).
 

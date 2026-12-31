@@ -58,6 +58,14 @@ class Helpers(unittest.TestCase):
         self.assertAlmostEqual(o.qty("7542123456n"), 7.542123456)
         self.assertEqual(o.qty("2"), 2.0)
 
+    def test_qty_every_suffix(self):
+        for text, want in (("3Ki", 3 * 2**10), ("3Mi", 3 * 2**20), ("3Gi", 3 * 2**30), ("3Ti", 3 * 2**40),
+                           ("3Pi", 3 * 2**50), ("3Ei", 3 * 2**60), ("3n", 3 * 1e-9), ("3u", 3 * 1e-6), ("3m", 3 * 1e-3),
+                           ("3k", 3e3), ("3M", 3e6), ("3G", 3e9), ("3T", 3e12), ("3P", 3e15), ("3E", 3e18),
+                           ("1.5", 1.5), (7, 7.0), (0, 0.0), ("", 0.0), (None, 0.0)):
+            with self.subTest(text):
+                self.assertEqual(o.qty(text), float(want))
+
     def test_redact(self):
         self.assertNotIn("ghp_", o.redact("token ghp_abcdefghijklmnopqrstuvwxyz0123"))
         self.assertNotIn("someone@example.org", o.redact("Author: someone@example.org"))
@@ -1591,13 +1599,17 @@ class PathKube:
     incluster = False
 
     def __init__(self, paths):
-        self.paths, self.asked = paths, []
+        self.paths, self.asked, self.raw = paths, [], []
 
     def get(self, path, raw=False):
         self.asked.append(path)
         v = self.paths.get(path, self.paths.get(path.split("?")[0], RuntimeError("404 not found")))
         if isinstance(v, Exception):
             raise v
+        if raw:
+            self.raw.append(path)
+        elif isinstance(v, str):
+            return json.loads(v)  # as Kube does: a log is not JSON
         return v
 
     def items(self, path):
@@ -1658,6 +1670,11 @@ class PacQueueBounds(Collect):
             with self.subTest(age):
                 self.assertEqual(self.queue([self.tr(age)] * 5), want)
 
+    def test_p90_threshold_of_waiting_runs(self):
+        for age, want in ((594, []), (600, []), (606, [self.FP])):
+            with self.subTest(age):
+                self.assertEqual(self.queue([self.tr(age)] * 5), want)
+
     def test_a_finished_run_without_steps_is_not_waiting(self):
         for status in ("True", "False"):
             self.assertEqual(self.queue([self.tr(1800, status=status)] * 5), [])
@@ -1695,6 +1712,33 @@ class PacAdmissionBounds(Collect):
         runs = [self.pr(1800, 60, name="q%d" % i) for i in range(19)] + [self.pr(1800, 1200)]
         self.assertEqual(self.admission(runs), [])
 
+    def test_the_wait_is_rounded_to_a_tenth_of_a_minute(self):
+        # 15.04 min counts as 15.0, at the limit; 15.06 as 15.1, over it
+        self.assertEqual(self.admission([self.pr(1800, 902.4)]), [])
+        self.assertEqual(self.admission([self.pr(1800, 903.6)]), [self.FP])
+
+    def test_history_outlives_pruning_and_a_restart_of_the_observer(self):
+        st = FakeState()
+        cfg = _cfg_with("pac", namespaces=[NS])
+        path = TEKTON % NS + "pipelineruns"
+        self.collect("c_pac_admission", {path: [self.pr(1800, 1200)]}, cfg, st)
+        self.assertEqual(list(st.data["admission"]), [NS])
+        st.data = json.loads(json.dumps(st.data))  # as State saves and loads it
+        ob = self.collect("c_pac_admission", {path: []}, cfg, st)
+        self.assertEqual(self.found(ob), [self.FP])
+
+    def test_runs_are_told_apart_by_uid_not_by_name_prefix(self):
+        runs = []
+        for i, wait in enumerate([1200] * 5 + [60]):  # the quick one last: it must not replace the others
+            r = self.pr(1800, wait)
+            r["metadata"].update(name="gtk-office-suite-test-%d" % i, uid="%d-uid-000000000" % i)
+            runs.append(r)
+        self.assertEqual(self.admission(runs), [self.FP])
+        for r in runs:  # without a uid the name has to do
+            del r["metadata"]["uid"]
+            r["metadata"]["name"] = r["metadata"]["name"][::-1]
+        self.assertEqual(self.admission(runs), [self.FP])
+
     def test_history_is_kept_per_namespace(self):
         paths = {TEKTON % "slow" + "pipelineruns": [self.pr(1800, 1200)],
                  TEKTON % "fine" + "pipelineruns": [self.pr(1800, 60)]}
@@ -1714,6 +1758,12 @@ class PacAdmissionBounds(Collect):
         for since_start, want in ((3540, [self.FP]), (3600, [self.FP]), (3660, [])):
             with self.subTest(since_start):
                 self.assertEqual(self.admission([self.pr(since_start + 1200, 1200)]), want)
+
+    def test_the_window_opens_on_a_whole_minute(self):
+        # half a minute past: a run started in the window's first minute still counts
+        ob = self.collect("c_pac_admission", {TEKTON % NS + "pipelineruns": [self.pr(4800, 1200)]},
+                          now=NOW + dt.timedelta(seconds=30))
+        self.assertEqual(self.found(ob), [self.FP])
 
     def test_cancelled_while_pending_is_left_out(self):
         cancelled = self.pr(1800, 1200, "False", "Cancelled", children=False)
@@ -1804,6 +1854,9 @@ class NodeCpuBounds(Collect):
     FP = ("node-cpu/big", CLUSTER, None)
 
     def node_cpu(self, requested="95", used="10", pods=None, samples=(), alloc="100", nodes=("big",), metrics=True):
+        return self.found(self.node_cpu_run(requested, used, pods, samples, alloc, nodes, metrics))
+
+    def node_cpu_run(self, requested="95", used="10", pods=None, samples=(), alloc="100", nodes=("big",), metrics=True):
         paths = {"/api/v1/nodes": [{"metadata": {"name": n}, "status": {"allocatable": {"cpu": alloc}}} for n in nodes],
                  "/api/v1/pods": pods if pods is not None else [_pod(NS, "p", node="big", cpu=requested)]}
         if metrics:
@@ -1811,7 +1864,18 @@ class NodeCpuBounds(Collect):
                 "items": [{"metadata": {"name": "big"}, "usage": {"cpu": used}}]}
         st = FakeState()
         st.data["node_usage"]["big"] = [list(s) for s in samples]
-        return self.found(self.collect("c_node_cpu", paths, state=st))
+        return self.collect("c_node_cpu", paths, state=st)
+
+    def test_private_namespaces_are_not_named_in_the_evidence(self):
+        # the finding has no namespace, so it is filed publicly with its evidence as it is
+        ob = self.node_cpu_run(pods=[_pod(NS, "p", node="big", cpu="50"), _pod("life", "l", node="big", cpu="30"),
+                                     _pod("identity", "i", node="big", cpu="15")])
+        body = o.render_body(ob.findings[0], "2026-12-19T22:00:00Z", NOW)
+        self.assertIn("`%s` 50.0" % NS, body)
+        self.assertIn("`(other namespaces)` 45.0", body)
+        for private in ("life", "identity"):
+            self.assertNotIn("`%s`" % private, body)
+            self.assertNotIn(private, json.dumps(ob.m))
 
     def test_reserved_threshold(self):
         for requested, want in (("89900m", []), ("90", []), ("90100m", [self.FP])):
@@ -2056,6 +2120,91 @@ class PacRedBounds(Collect):
                              ["pull_request-%d" % i for i in range(5, 25)])
 
 
+class EvidenceSources(Collect):
+    """What the cluster said reaches the issue, with secrets redacted."""
+    SECRET = "pull failed: token=hunter2hunter2"
+    SHOWN = "pull failed: [redacted]"
+
+    def evidence(self, collector, paths, **kw):
+        ob = self.collect(collector, paths, **kw)
+        self.assertEqual(len(ob.findings), 1)
+        text = "\n".join(ob.findings[0].evidence)
+        self.assertNotIn("hunter2", text)
+        return text
+
+    def test_pod_waiting_message(self):
+        cs = {"name": "c", "state": {"waiting": {"reason": "ErrImagePull", "message": self.SECRET}}}
+        self.assertIn(self.SHOWN, self.evidence("c_pods", {"/api/v1/pods": [_pod(NS, "p", statuses=[cs])]}))
+
+    def test_flux_condition_message(self):
+        obj = _flux("flux-system", "k", "False")
+        obj["status"]["conditions"][0]["message"] = self.SECRET
+        text = self.evidence("c_flux", {FluxBounds.PATH: [obj]})
+        self.assertIn(self.SHOWN, text)
+        self.assertIn("reason **Failed**", text)
+
+    def test_scheduler_and_node_condition_messages(self):
+        self.assertIn("2 Insufficient cpu", self.evidence("c_pac_pending", {"/api/v1/pods": [_pending(900, "2 Insufficient cpu")]}))
+        node = {"metadata": {"name": "n"}, "status": {"conditions": [
+            {"type": "Ready", "status": "False", "message": "kubelet stopped posting"}]}}
+        self.assertIn("kubelet stopped posting", self.evidence("c_nodes", {"/api/v1/nodes": [node]}))
+
+    def red_evidence(self, event, live):
+        """c_pac_red with five failed runs; `live` maps run number -> did a step of it fail."""
+        case = PacRedBounds()
+        runs = [case.pr(i, event=event) for i in range(5)]
+        paths = {TEKTON % NS + "pipelineruns": runs}
+        for i, failed in live.items():
+            runs[i]["status"]["childReferences"] = [{"kind": "TaskRun", "name": "t%d" % i, "pipelineTaskName": "unit"}]
+            paths[TEKTON % NS + "taskruns/t%d" % i] = {"status": {
+                "conditions": [{"type": "Succeeded", "status": "False" if failed else "True", "message": "run %d" % i}],
+                "podName": "pod-%d" % i, "steps": [{"name": "build", "terminated": {"exitCode": 1}}]}}
+            paths["/api/v1/namespaces/%s/pods/pod-%d/log" % (NS, i)] = "error: in run %d" % i
+        return paths, runs
+
+    def test_the_newest_failing_step_log_is_in_a_red_issue(self):
+        for event in ("pull_request", "push"):
+            with self.subTest(event):
+                text = self.evidence("c_pac_red", self.red_evidence(event, {3: True, 4: True})[0])
+                self.assertIn("error: in run 4", text)
+                self.assertIn("\nLatest failure, `%s-4`: task `unit`, step `build`, exit code 1." % event, text)
+                self.assertIn("| `%s-4` |" % event, text)  # the table is kept beside the log
+                # a newest run with nothing to show does not hide an older one
+                text = self.evidence("c_pac_red", self.red_evidence(event, {3: True, 4: False})[0])
+                self.assertIn("error: in run 3", text)
+
+    def test_a_pruned_newest_run_does_not_hide_an_older_log(self):
+        for event in ("pull_request", "push"):
+            with self.subTest(event):
+                paths, runs = self.red_evidence(event, {3: True})
+                st = FakeState()
+                self.collect("c_pac_red", paths, state=st)
+                paths[TEKTON % NS + "pipelineruns"] = runs[:4]  # run 4 is only in the history now
+                self.assertIn("error: in run 3", self.evidence("c_pac_red", paths, state=st))
+
+    def test_quota_counts_the_taskruns_it_blocks(self):
+        def tr(status="Unknown", reason="ExceededResourceQuota", kind="Succeeded"):
+            return {"status": {"conditions": [{"type": kind, "status": status, "reason": reason}]}}
+
+        q = {"metadata": {"namespace": NS, "name": "q"}, "status": {"hard": {"pods": "1"}, "used": {"pods": "1"}}}
+        runs = [tr(), tr(), tr(), tr("False"), tr(reason="Running"), tr(kind="Other"), {}]
+        text = self.evidence("c_quota", {"/api/v1/resourcequotas": [q], TEKTON % NS + "taskruns": runs})
+        self.assertIn("no pod created yet): **3**", text)
+
+
+class PrivateNamespaces(Collect):
+    def test_no_report_metric_names_one(self):
+        waiting = _pod(PRIVATE, "secret-pod", phase="Pending", conds=UNSCHED, statuses=_crashing())
+        quota = {"metadata": {"namespace": PRIVATE, "name": "secret-quota"}, "status": {"hard": {"pods": "1"}}}
+        for collector, paths in (("c_pac_pending", {"/api/v1/pods": [waiting]}),
+                                 ("c_pods", {"/api/v1/pods": [waiting]}),
+                                 ("c_quota", {"/api/v1/resourcequotas": [quota]})):
+            with self.subTest(collector):
+                ob = self.collect(collector, paths)
+                self.assertNotIn(PRIVATE, json.dumps(ob.m))
+                self.assertNotIn("secret-", json.dumps(ob.m))
+
+
 class RunClass(unittest.TestCase):
     def test_every_reason(self):
         for reason, want in (("Succeeded", "ok"), ("Completed", "ok"), ("Cancelled", "cancelled"),
@@ -2088,6 +2237,7 @@ class FailingStep(Collect):
         got = self.step({"a": self.taskrun("True"), "b": self.taskrun()})
         self.assertEqual(got, ("task-b", "build", 2, "step failed", ["error: nope"]))
         self.assertEqual(self.kube.asked[-1], self.LOG)
+        self.assertEqual(self.kube.raw, [self.LOG])  # the log is text, not JSON
 
     def test_refs_that_are_not_readable_failed_taskruns_are_skipped(self):
         refs = [{"kind": "Run", "name": "x"}, {"kind": "TaskRun", "name": "gone"},
@@ -2453,6 +2603,8 @@ class HostDataBounds(Collect):
             self.assertEqual(self.cache(cfg=cfg, generated_s=3600), self.CACHE)
             with self.assertRaises(RuntimeError):
                 self.cache(cfg=cfg, generated_s=3601)
+        longer = _cfg_with("report", host_stale_minutes=120)
+        self.assertEqual(self.cache(cfg=longer, generated_s=3601), self.CACHE)
 
 
 class NodeBounds(Collect):
