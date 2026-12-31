@@ -45,7 +45,7 @@ pod churn.
 
 Not visible from a pod, so not checked: the host journal (why k3s
 restarted), host disk beyond the root filesystem, the scratch volume and the
-free space of karnataka's `/var` and the size of its PaC caches (from the host data), containerd's image store.
+free space of karnataka's `/var` and the sizes of its directories (from the host data), containerd's image store.
 On karnataka `node.fs` is the scratch disk, because `/var/lib/kubelet` is bind-mounted from it: the
 `root` finding and the kill-switch do **not** cover karnataka's `/var`; `var/karnataka` does (alert only).
 
@@ -186,7 +186,8 @@ the latest of each into the ConfigMap `cluster-observer/cluster-observer-host`
 without it the report says so). The observer gets no RBAC for it and no
 hostPath.
 
-The same table shows what uses karnataka's scratch disk (the "root" and
+The same table shows what uses karnataka's `/var` (the `var/karnataka` signal,
+`var_*_gib` and `cache_*_gib`, below) and its scratch disk (the "root" and
 `tuna-ci-scratch` disk signals): the `disk_*_gib` rows. The root system unit
 `cluster-observer-du` runs `du` every 6 h over a fixed list of directories
 (`DU_DIRS` in `report-host.py`; read-only, in `user.slice` so that it is
@@ -200,6 +201,16 @@ runner pool, `/var/lib/tuna-ci-scratch/pool`, as one total (no slot names).
 volumes `/var/lib/tuna-ci-cache/{tuna-desktop,gtk-office-suite}`. They are on
 `/var`, not on the scratch disk, so the same unit measures them with a separate
 `du` that follows the symlink, and they are not part of `disk_other_gib`.
+`var_tunaos_ci_cache_gib`, `var_hive_lite_reef_data_gib` and
+`var_hive_lite_cache_gib` are the volumes this repository declares under
+`/var/lib/k3s-fast` (the tunaos CI cache, and hive-lite's karnataka volumes kept
+for rollback). `var_other_1_gib` to `var_other_5_gib` are the largest other
+entries of `/var` (1 GiB or more, size only): each directory in `/var`,
+`/var/lib` and `/var/lib/k3s-fast`, and the files directly in each of those three
+as one more. They do not include the rows above or the PaC caches. The unit finds
+them with one more walk, `du -x -d3 /var`, which skips other filesystems, the
+scratch disk and the kubelet. Read the names on karnataka with
+`sort -rn /run/cluster-observer-du.txt` (those sizes include what is under them).
 `disk_other_1_gib` to `disk_other_5_gib` are the largest top-level entries of
 the disk that are not in the list (1 GiB or more, not counting what the listed
 directories already cover). The report is public, so it has no names: read them

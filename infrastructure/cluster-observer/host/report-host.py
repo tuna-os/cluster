@@ -4,7 +4,7 @@
 The observer runs in a pod and cannot see the host: memory, swap, PSI and
 /var come from `headroom.log`, per-repo CI cost from `ci-cost.md` (both in
 ~/.local/state/hive-lite, written by other hive-lite timers), and what uses the
-scratch disk from the root unit cluster-observer-du, and why k3s restarted from
+scratch disk and /var from the root unit cluster-observer-du, and why k3s restarted from
 the journal lines the root unit cluster-observer-k3s keeps. This packs the latest
 of each, with a live memory reading (/proc and cgroup v2), into ConfigMap
 cluster-observer/cluster-observer-host (key host.json), which the observer
@@ -14,8 +14,8 @@ CronJob mounts read-only.
     report-host.py --print    print host.json only
 
 Only timestamps, numbers and the tuna-os ci-cost table leave the host: no paths,
-only fixed k3s result and OOM labels, the fixed directory and cgroup labels below (other entries of the scratch disk are
-numbered by size, never named; no process, unit or user names), no
+only fixed k3s result and OOM labels, the fixed directory and cgroup labels below (other entries of the scratch disk and
+of /var are numbered by size, never named; no process, unit or user names), no
 environment, nothing else from the logs.
 """
 import argparse
@@ -29,7 +29,7 @@ import sys
 STATE = os.path.expanduser("~/.local/state/hive-lite")
 NAME, NS = "cluster-observer-host", "cluster-observer"
 MAX_ROWS = 40
-# Unlisted entries of the scratch disk that get a size-only row.
+# Unlisted entries of the scratch disk, and of /var, that get a size-only row.
 MAX_OTHER = 5
 DU_FILE = "/run/cluster-observer-du.txt"
 SCRATCH = "/var/lib/tuna-ci-scratch"
@@ -42,6 +42,16 @@ DU_DIRS = {SCRATCH + "/local-path": "local_path", SCRATCH + "/konflux-scratch": 
 # PaC cache volume on /var -> report label, not part of the scratch disk.
 CACHE_DIRS = {"/var/lib/tuna-ci-cache/tuna-desktop": "tuna_desktop",
               "/var/lib/tuna-ci-cache/gtk-office-suite": "gtk_office_suite"}
+# Volumes on /var that this repository declares -> report label.
+VAR_DIRS = {"/var/lib/k3s-fast/pac-tunaos-ci-cache": "tunaos_ci_cache",
+            "/var/lib/k3s-fast/hive-lite-reef-data": "hive_lite_reef_data",
+            "/var/lib/k3s-fast/hive-lite-cache": "hive_lite_cache"}
+# Directories of /var that are reported by what is in them, not as one entry.
+VAR_PARENTS = ("/var", "/var/lib", "/var/lib/k3s-fast")
+# What already has a row, so it is not counted in another one: VAR_DIRS, and the
+# PaC caches (tuna-desktop's is a symlink, its data is in k3s-fast).
+VAR_ROWED = [*VAR_DIRS, "/var/lib/k3s-fast/pac-tuna-desktop-cache",
+             "/var/lib/tuna-ci-cache/gtk-office-suite"]
 K3S_FILE = "/run/cluster-observer-k3s.txt"
 # The collector runs every 15 minutes; after three missed runs its file is stale.
 K3S_STALE = dt.timedelta(minutes=45)
@@ -84,11 +94,31 @@ def headroom(path):
     return out
 
 
+def var_others(sizes):
+    """Sizes of the entries of /var that have no row of their own, from the du
+    walk (each size includes what is under it). For a VAR_PARENTS directory,
+    that is each directory in it, and the files directly in it as one more."""
+    if "/var" not in sizes:
+        return []
+    # Not on /var: the scratch disk's own du (and df) lines.
+    seen = {p: n for p, n in sizes.items() if p not in DU_DIRS and p != SCRATCH}
+    entries = []
+    for parent in VAR_PARENTS:
+        if parent not in seen:
+            continue
+        children = {p: n for p, n in seen.items() if os.path.dirname(p) == parent}
+        entries.append(seen[parent] - sum(children.values()))
+        entries.extend(n - sum(seen.get(r, 0) for r in VAR_ROWED if r.startswith(p + "/"))
+                       for p, n in children.items() if p not in VAR_PARENTS and p not in VAR_ROWED)
+    return entries
+
+
 def du(path):
-    """cluster-observer-du.service's output (du -sB1 lines, then df's used and
+    """cluster-observer-du.service's output (du -B1 lines, then df's used and
     target) -> GiB per known directory; "other" is the rest of the disk. Its
     largest top-level entries are numbered by size: their names stay on the host.
-    The PaC caches (CACHE_DIRS) are on another disk and only get their own rows."""
+    The PaC caches (CACHE_DIRS) and VAR_DIRS are on /var, another disk, and only
+    get their own rows; /var's other entries are numbered the same way."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             text = f.read()
@@ -98,20 +128,24 @@ def du(path):
     sizes = {p: int(n) for n, p in re.findall(r"^ *(\d{1,18})[ \t]+(/.+)$", text, re.M)}
     dirs = {label: sizes[p] for p, label in DU_DIRS.items() if p in sizes}
     caches = {label: sizes[p] for p, label in CACHE_DIRS.items() if p in sizes}
-    if not dirs and not caches:
+    var = {label: sizes[p] for p, label in VAR_DIRS.items() if p in sizes}
+    var_other = var_others(sizes)
+    if not (dirs or caches or var or var_other):
         return None
     gib = lambda n: round(n / 2**30, 1)
+    largest = lambda ns: enumerate(sorted((n for n in ns if n >= 2**30), reverse=True)[:MAX_OTHER], 1)
     out = {"disk_du_measured_at": dt.datetime.fromtimestamp(mtime, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     out.update(("cache_%s_gib" % label, gib(n)) for label, n in caches.items())
+    out.update(("var_%s_gib" % label, gib(n)) for label, n in var.items())
+    out.update(("var_other_%d_gib" % i, gib(n)) for i, n in largest(var_other))
     if not dirs:
         return out
     if SCRATCH in sizes:
         out["disk_used_gib"] = gib(sizes[SCRATCH])
         out["disk_other_gib"] = gib(max(0, sizes[SCRATCH] - sum(dirs.values())))
     out.update(("disk_%s_gib" % label, gib(n)) for label, n in dirs.items())
-    other = sorted((n for p, n in sizes.items()
-                    if os.path.dirname(p) == SCRATCH and p not in DU_DIRS and n >= 2**30), reverse=True)
-    out.update(("disk_other_%d_gib" % i, gib(n)) for i, n in enumerate(other[:MAX_OTHER], 1))
+    out.update(("disk_other_%d_gib" % i, gib(n)) for i, n in largest(
+        n for p, n in sizes.items() if os.path.dirname(p) == SCRATCH and p not in DU_DIRS))
     return out
 
 
