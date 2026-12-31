@@ -492,6 +492,9 @@ class CacheSize(unittest.TestCase):
         with open(path) as f:
             block = re.search(r"^  caps-karnataka: \|\n((?:    .*\n)+)", f.read(), re.M)[1]
         pruned = {name.removesuffix("-cache"): int(cap) for name, cap, *_ in map(str.split, block.splitlines())}
+        # Pruned but not observed: karnataka sends no host data for this
+        # rollback copy, so a cap in config.json would make the collector error.
+        del pruned["hive-lite"]
         self.assertEqual(CFG["cache"]["caps_gib"], pruned)
         self.assertEqual(CFG["cache"]["margin_gib"], 10)
         self.assertIn("cache", CFG["collectors"])

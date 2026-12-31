@@ -14,6 +14,9 @@
 #     directly. The legacy gtk-office-suite-cache PVC (a local PV on bihar) is
 #     no longer mounted by those jobs and is not capped. bihar has the
 #     slow-link taint, so its job tolerates it.
+#   karnataka: the rollback copy of hive-lite's cache, as the hostPath
+#     /var/lib/k3s-fast/hive-lite-cache (the live daemon uses the claim on
+#     bihar). See the note at caps-karnataka.
 # The caps are in pac-cache-caps, one list per node: "<volume> <GiB>
 # [hostPath ...]". The script (pac-cache-pruner-script) is shared. Once an
 # hour, per volume, it:
@@ -64,9 +67,15 @@ kind: ConfigMap
 metadata: {name: pac-cache-caps, namespace: pac-tuna-os}
 data:
   max-age-days: "7"
+  # hive-lite-cache is the copy reef left on karnataka as the way back
+  # (apps/hive-lite-reef/reef.yaml); only cargo build output is deleted from
+  # it, all of which can be rebuilt. The pruner does not see pods in the
+  # hive-lite namespace, so REMOVE THAT LINE (and its mount) BEFORE REEF MOVES
+  # BACK TO KARNATAKA.
   caps-karnataka: |
     tuna-desktop-cache 40 /var/lib/tuna-ci-cache/tuna-desktop /var/lib/k3s-fast/pac-tuna-desktop-cache
     gtk-office-suite-cache 40 /var/lib/tuna-ci-cache/gtk-office-suite
+    hive-lite-cache 40 /var/lib/k3s-fast/hive-lite-cache
   caps-bihar: |
     gtk-office-suite-cache 40 /var/lib/tuna-ci-cache/gtk-office-suite
 ---
@@ -134,6 +143,7 @@ spec:
                 - {name: tmp, mountPath: /tmp}
                 - {name: tuna-desktop-cache, mountPath: /caches/tuna-desktop-cache}
                 - {name: gtk-office-suite-cache, mountPath: /caches/gtk-office-suite-cache}
+                - {name: hive-lite-cache, mountPath: /caches/hive-lite-cache}
               command: [/bin/sh, /script/prune.sh]
           volumes:
             - name: caps
@@ -147,6 +157,8 @@ spec:
               hostPath: {path: /var/lib/tuna-ci-cache/tuna-desktop, type: Directory}
             - name: gtk-office-suite-cache
               hostPath: {path: /var/lib/tuna-ci-cache/gtk-office-suite, type: Directory}
+            - name: hive-lite-cache
+              hostPath: {path: /var/lib/k3s-fast/hive-lite-cache, type: Directory}
 ---
 apiVersion: batch/v1
 kind: CronJob
