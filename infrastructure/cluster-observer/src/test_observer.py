@@ -273,9 +273,10 @@ FIXTURE = {
 class Disk(unittest.TestCase):
     GIB = 2**30
 
-    def run_disk(self, root_used, scratch_used=None, cfg=CFG):
+    def run_disk(self, root_used, scratch_used=None, cfg=CFG, scratch_cap=100):
         fx = dict(FIXTURE)
-        vols = [_vol("tuna-ci", "runner-0", (scratch_used or 0) * self.GIB)] if scratch_used is not None else []
+        vols = [_vol("tuna-ci", "runner-0", (scratch_used or 0) * self.GIB, scratch_cap * self.GIB)] \
+            if scratch_used is not None else []
         fx["/api/v1/nodes/karnataka/proxy/stats/summary"] = {
             "node": {"fs": {"capacityBytes": 100 * self.GIB, "usedBytes": root_used * self.GIB}},
             "pods": [{"volume": vols}]}
@@ -283,15 +284,26 @@ class Disk(unittest.TestCase):
             {"metadata": {"namespace": "tuna-ci", "name": "runner-0"}, "spec": {"storageClassName": "tuna-ci-scratch"}}]
         ob = o.Observer(FakeKube(fx), cfg, FakeState(), NOW)
         ob.c_disk()
+        self.ob = ob
         return {f.fp: f for f in ob.findings}
 
     def test_below_threshold_is_quiet(self):
         self.assertEqual(self.run_disk(79, 79), {})
 
+    def test_shared_filesystem_is_filed_once_as_root(self):
+        fs = self.run_disk(91, 91)
+        self.assertEqual(set(fs), {"disk/karnataka/root"})
+        self.assertIn(" The tuna-ci-scratch volume is on the same filesystem and is covered by this finding.",
+                      fs["disk/karnataka/root"].evidence[0])
+        self.assertIn("Kill-switch fired", fs["disk/karnataka/root"].evidence[0])
+        self.assertEqual([r["volume"] for r in self.ob.m["disk"]], ["root", "tuna-ci-scratch"])
+        self.assertEqual(self.ob.killswitch_hits, [("karnataka", "root", 91), ("karnataka", "tuna-ci-scratch", 91)])
+
     def test_root_and_scratch_fire_at_80(self):
-        fs = self.run_disk(80, 95)
+        fs = self.run_disk(80, 190, scratch_cap=200)
         self.assertEqual(set(fs), {"disk/karnataka/root", "disk/karnataka/tuna-ci-scratch"})
         self.assertEqual(o.collector_of("disk/karnataka/root"), "disk")
+        self.assertNotIn("same filesystem", fs["disk/karnataka/root"].evidence[0])
 
     def test_only_scratch(self):
         self.assertEqual(set(self.run_disk(10, 85)), {"disk/karnataka/tuna-ci-scratch"})

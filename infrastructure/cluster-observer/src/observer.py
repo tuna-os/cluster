@@ -1004,6 +1004,11 @@ class Observer:
                 usage["root"] = fs
             if vols:
                 usage["tuna-ci-scratch"] = max(vols, key=lambda v: v.get("usedBytes", 0) / v["capacityBytes"])
+            # A scratch volume the size of the root filesystem is that filesystem:
+            # when root is filed, do not file the same disk a second time.
+            covered = ("root" in usage and "tuna-ci-scratch" in usage
+                       and 100 * fs.get("usedBytes", 0) / fs["capacityBytes"] >= c["used_pct"]
+                       and usage["tuna-ci-scratch"]["capacityBytes"] == fs["capacityBytes"])
             for kind, v in sorted(usage.items()):
                 pct = 100 * v.get("usedBytes", 0) / v["capacityBytes"]
                 rep.append({"node": node, "volume": kind, "used_gib": round(v.get("usedBytes", 0) / 2**30, 1),
@@ -1011,17 +1016,19 @@ class Observer:
                 ks = killswitch_on(c) and node in c.get("killswitch_nodes", []) and pct >= c["killswitch_pct"]
                 if ks:
                     self.killswitch_hits.append((node, kind, round(pct)))
-                if pct < c["used_pct"]:
+                if pct < c["used_pct"] or (covered and kind == "tuna-ci-scratch"):
                     continue
                 self.add(Finding("disk/%s/%s" % (node, kind), "Disk %s on %s %.0f%% full" % (kind, node, pct),
                                  self.cfg["github"]["cluster_repo"],
                                  ["Node `%s` %s: %.1f GiB used of %.1f GiB (**%.0f%%**, alert threshold %s%%). Measured by the "
-                                  "kubelet (stats/summary).%s"
+                                  "kubelet (stats/summary).%s%s"
                                   % (node, "root filesystem" if kind == "root" else "tuna-ci-scratch volume",
                                      v.get("usedBytes", 0) / 2**30, v["capacityBytes"] / 2**30, pct, c["used_pct"],
                                      KILLSWITCH_NOTE % (c["killswitch_pct"], c["killswitch_branch"]) if ks else
                                      " Alert only below %s%%." % c["killswitch_pct"] if killswitch_on(c) and node in c.get("killswitch_nodes", [])
-                                     else " Alert only.")],
+                                     else " Alert only.",
+                                     " The tuna-ci-scratch volume is on the same filesystem and is covered by this finding."
+                                     if covered and kind == "root" else "")],
                                  "Node `%s` %s is under %s%% used." % (node, kind, c["used_pct"])))
 
     # -- karnataka /var, from the host data ---------------------------------
