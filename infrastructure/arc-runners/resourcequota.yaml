@@ -8,7 +8,7 @@
 # 4c/16Gi per iso-gpu runner and 50m/64Mi per listener. With bihar (2c/8Gi
 # each) and the heavy lane running at once this exceeds 26c, so the quota is
 # the effective ceiling: the owner must confirm it before maxRunners rises.
-# To apply it, add this file to kustomization.yaml.
+# To apply it, add this file to kustomization.yaml and update test_adoption.py.
 apiVersion: v1
 kind: ResourceQuota
 metadata:

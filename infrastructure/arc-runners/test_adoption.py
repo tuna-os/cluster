@@ -1,7 +1,8 @@
 """Flux manages the `arc` release only (issue #279).
 
 The runner sets stay suspended and the tuna-ci quota stays out until someone
-adopts them on purpose.
+adopts them on purpose. A change that does so, or that suspends `arc` to undo
+the adoption (README.md "ARC runner sets"), updates this test with it.
 
 python3 infrastructure/arc-runners/test_adoption.py
 """

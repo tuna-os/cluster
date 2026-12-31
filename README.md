@@ -146,9 +146,24 @@ No plaintext Secret ever enters git; the check fails on one.
 `tuna-iso-gpu` (tuna-ci), chart 0.15.1, with today's values.
 
 Flux manages `arc`, the controller: the Kustomization `infra-arc-runners` and
-that HelmRelease are active. A failed upgrade is rolled back. To undo the
-adoption, run `helm rollback arc -n arc-systems` and revert the change;
-reverting alone does not roll the release back.
+that HelmRelease are active. A failed upgrade is rolled back.
+
+To undo the adoption, keep this order. A `helm rollback` of a release that Flux
+still manages is upgraded again at the next reconcile, and reverting the
+adoption in one change may suspend the Kustomization before the HelmRelease's
+`suspend: true` reaches the cluster. Reverting alone never rolls the release
+back.
+
+1. Merge a change that sets `suspend: true` on the `arc` HelmRelease only,
+   leaving the Kustomization active.
+2. Confirm it is live: this prints `true`.
+   `kubectl -n arc-systems get helmrelease arc -o jsonpath='{.spec.suspend}'`
+3. In `helm history arc -n arc-systems`, find the revision that ran before the
+   adoption, and check that no revision is still `pending-*`. Then run
+   `helm rollback arc <revision> -n arc-systems`. Without a revision, Helm goes
+   back only one, which is not enough after more than one upgrade. Flux keeps
+   5 revisions by default, so note that revision's number before adopting.
+4. Only then suspend the Kustomization, if wanted.
 
 Flux does not manage the runner sets or the `tuna-ci` ResourceQuota:
 
@@ -159,6 +174,10 @@ Flux does not manage the runner sets or the `tuna-ci` ResourceQuota:
   adopts them one release at a time: unsuspend one HelmRelease and watch the
   listener and runner pods.
 - `resourcequota.yaml` is not in `kustomization.yaml`, so no quota is applied.
+
+`infrastructure/arc-runners/test_adoption.py` pins what is active. A change that
+adopts, suspends or applies one of these updates it too, or the required check
+fails.
 
 ## Bootstrap / recovery
 
