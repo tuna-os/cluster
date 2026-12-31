@@ -2811,5 +2811,35 @@ class DeclaredQuotaHeadroom(unittest.TestCase):
                         "%d PVCs declared, quota %d" % (declared, hard))
 
 
+class Rollout(unittest.TestCase):
+    """The CronJob runs observer.py from git on a public base image: no image to build or import (#256)."""
+
+    @staticmethod
+    def manifest(name):
+        with open(os.path.join(os.path.dirname(__file__), "..", name)) as f:
+            return "".join(line for line in f if not line.lstrip().startswith("#"))
+
+    def test_kustomization_ships_the_script(self):
+        entry = self.manifest("kustomization.yaml").split("- name: cluster-observer-code\n")
+        self.assertEqual(len(entry), 2)
+        entry = entry[1].split("\ncomponents:")[0]
+        self.assertIn("namespace: cluster-observer\n", entry)
+        self.assertIn("- src/observer.py\n", entry)
+        self.assertIn("disableNameSuffixHash: true", entry)
+        self.assertNotIn("IfNotPresent", entry)  # updates must apply
+
+    def test_cronjob_runs_the_mounted_script(self):
+        job = self.manifest("cronjob.yaml")
+        self.assertIn('command: ["python3", "/app/observer.py"]', job)
+        self.assertIn("- {name: code, mountPath: /app, readOnly: true}", job)
+        self.assertRegex(job, r"- name: code\n +configMap: \{name: cluster-observer-code\}")
+
+    def test_image_is_public_and_pinned_by_digest(self):
+        images = re.findall(r"^ +image: (\S+)$", self.manifest("cronjob.yaml"), re.M)
+        self.assertEqual(len(images), 1)
+        self.assertRegex(images[0], r"@sha256:[0-9a-f]{64}$")
+        self.assertFalse(images[0].startswith("localhost/"), images[0])
+
+
 if __name__ == "__main__":
     unittest.main()

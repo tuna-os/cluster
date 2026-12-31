@@ -17,7 +17,7 @@ the same findings. Agents only do the fixing.
 ## What it checks
 
 Thresholds live in [`config.json`](config.json). Change them by pull request;
-the next run reads them (the ConfigMap is mounted, no rebuild).
+the next run reads them (the ConfigMap is mounted).
 
 | Signal (fingerprint prefix) | Fires when | Issue goes to |
 |---|---|---|
@@ -312,21 +312,14 @@ observer checks itself, and merges only when the check run
 concluded `success` on the PR's head commit and every changed file is under
 `reports/`.
 
-## Build and roll out
+## Roll out
 
-The image holds only `src/observer.py` (standard library) on python:3.12-slim.
-It is tagged with the script's hash and lives only in karnataka's containerd:
+Merge to `main`. Flux updates the ConfigMap `cluster-observer-code`, which
+holds `src/observer.py` (standard library only), and the next run uses it:
+there is no image to build or import. The CronJob runs it on the public
+`python:3.12-slim` image, pinned by digest in `cronjob.yaml`.
 
-```sh
-cd infrastructure/cluster-observer/src
-python3 -m unittest discover -s .           # tests
-TAG=$(sha256sum observer.py | cut -c1-12)
-podman build -t localhost/cluster-observer:$TAG -f Containerfile .
-podman save localhost/cluster-observer:$TAG | sudo k3s ctr -n k8s.io images import --label io.cri-containerd.pinned=pinned -   # on karnataka; pinned so image GC keeps it
-```
-
-Then set the tag in `cronjob.yaml` in the same PR as the code change. A
-change to `config.json` alone needs no rebuild.
+Run the tests first: `python3 -m unittest discover -s src`.
 
 ## Mutation testing
 
@@ -334,8 +327,8 @@ change to `config.json` alone needs no rebuild.
 (`pip install 'mutmut==3.10.0'`) against `src/observer.py` with the unit tests
 and takes about ten minutes. It is not part of `scripts/validate.sh` or the
 required check, which stay standard library only. Configuration is in
-`src/pyproject.toml` (`also_copy` brings in `config.json` and `apps/`, which
-`test_hive_lite_pvcs_leave_quota_headroom` reads). The script fails when a
+`src/pyproject.toml` (`also_copy` brings in the files the tests read, such as
+`config.json`, `cronjob.yaml` and `apps/`). The script fails when a
 function has more surviving mutants than its line in
 `mutation-baseline.txt` (in this directory). After adding tests,
 `sh infrastructure/cluster-observer/mutation.sh --update` lowers the baseline.

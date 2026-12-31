@@ -5,8 +5,9 @@
 # (README.md); without it the run is a dry run that only logs and writes the
 # report ConfigMap (kubectl -n cluster-observer logs job/<job>).
 #
-# The image is built from src/ and imported into karnataka's containerd
-# (README.md "Build and roll out"): change the tag only after the import.
+# It runs src/observer.py (standard library only) from the ConfigMap
+# cluster-observer-code (kustomization.yaml) on a public python image pinned
+# by digest (README.md "Roll out").
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -37,8 +38,12 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           containers:
             - name: observer
-              image: localhost/cluster-observer:93ec04fb94f8
-              imagePullPolicy: Never
+              image: mirror.gcr.io/library/python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+              imagePullPolicy: IfNotPresent
+              command: ["python3", "/app/observer.py"]
+              env:
+                - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+                - {name: PYTHONUNBUFFERED, value: "1"}
               resources:
                 requests: {cpu: 50m, memory: 96Mi}
                 limits: {cpu: 500m, memory: 256Mi}
@@ -47,10 +52,13 @@ spec:
                 readOnlyRootFilesystem: true
                 capabilities: {drop: [ALL]}
               volumeMounts:
+                - {name: code, mountPath: /app, readOnly: true}
                 - {name: config, mountPath: /etc/cluster-observer, readOnly: true}
                 - {name: github, mountPath: /var/run/secrets/github, readOnly: true}
                 - {name: host, mountPath: /etc/cluster-observer-host, readOnly: true}
           volumes:
+            - name: code
+              configMap: {name: cluster-observer-code}
             - name: config
               configMap: {name: cluster-observer-config}
             - name: github

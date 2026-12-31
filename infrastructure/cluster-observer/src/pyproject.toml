@@ -6,4 +6,4 @@ source_paths = ["observer.py"]
 # their own file, so the mutants directory mirrors the repository layout and
 # those files are copied to the matching place beside it.
 mutants_dir = "../../../.mutants/infrastructure/cluster-observer/src"
-also_copy = ["fuzz_observer.py", "../mutation.sh", "../config.json", "../../../apps/hive-lite-reef", "../../pac-tuna-os"]
+also_copy = ["fuzz_observer.py", "../mutation.sh", "../config.json", "../kustomization.yaml", "../cronjob.yaml", "../../../apps/hive-lite-reef", "../../pac-tuna-os"]
