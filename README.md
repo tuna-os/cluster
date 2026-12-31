@@ -29,7 +29,7 @@ infrastructure/
   tekton-kueue/           hands PipelineRuns to Kueue: queues, per-repository caps, priorities
   utah-packages-placement/ node placement, scratch volumes and cleanup for the utah-packages Konflux builds
   monitoring-crds/        the ServiceMonitor CRD only: the Konflux operator needs it
-  arc-runners/            ARC controller and tuna-ci runner sets as HelmReleases (not adopted yet)
+  arc-runners/            ARC HelmReleases: Flux manages the controller, not yet the runner sets or quota
   cluster-observer/       read-only health checks every 30 min that file, refresh and close GitHub issues for hive-lite
 docs/control-plane.md     karnataka's k3s server: etcd disk, snapshots, restore runbook, kubelet reservations
 reports/                  cluster report written by cluster-observer (bot PRs, unguarded): read it first when diagnosing
@@ -143,14 +143,22 @@ No plaintext Secret ever enters git; the check fails on one.
 
 `infrastructure/arc-runners/` describes the Helm releases `arc`
 (arc-systems) and `tuna-ci-24-04`, `tuna-ci-26-04`, `tuna-ci-bihar`,
-`tuna-iso-gpu` (tuna-ci), chart 0.15.1, with today's values. Both the Flux
-Kustomization `infra-arc-runners` and each HelmRelease are suspended: taking
-a helm-CLI release over runs a `helm upgrade`, `tuna-ci-24-04`'s last
-upgrades failed (conflict with `kubectl patch` on min/maxRunners), and the
-live min/max differ from the releases' stored values. The HelmReleases carry
-the live min/max. A person adopts them one release at a time: unsuspend the
-Kustomization (guarded, `clusters/`), then one HelmRelease, and watch the
-listener and runner pods.
+`tuna-iso-gpu` (tuna-ci), chart 0.15.1, with today's values.
+
+Flux manages `arc`, the controller: the Kustomization `infra-arc-runners` and
+that HelmRelease are active. A failed upgrade is rolled back. To undo the
+adoption, run `helm rollback arc -n arc-systems` and revert the change;
+reverting alone does not roll the release back.
+
+Flux does not manage the runner sets or the `tuna-ci` ResourceQuota:
+
+- The four runner-set HelmReleases are suspended. Taking a helm-CLI release
+  over runs a `helm upgrade`, `tuna-ci-24-04`'s last upgrades failed (conflict
+  with `kubectl patch` on min/maxRunners), and the live min/max differ from the
+  releases' stored values. The HelmReleases carry the live min/max. A person
+  adopts them one release at a time: unsuspend one HelmRelease and watch the
+  listener and runner pods.
+- `resourcequota.yaml` is not in `kustomization.yaml`, so no quota is applied.
 
 ## Bootstrap / recovery
 
