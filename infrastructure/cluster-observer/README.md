@@ -149,6 +149,7 @@ every issue body links to its section of `reports/latest.md`.
 | Flux (`#flux`) | Ready / not Ready / suspended, and the not-Ready ones | Flux objects |
 | k3s restarts (`#k3s-restarts`) | k3s starts per node in 24 h, bad node conditions | kubelet events; kept in state |
 | Host (`#host`) | karnataka memory (and what holds it), swap, PSI, /tmp, /var | host data ConfigMap |
+| PaC cache pruner (`#cache-pruner`) | each node's newest pruner pod and the summary lines of its log (see [below](#pac-cache-pruner)) | pods, pod logs |
 | CI cost (`#ci-cost`) | per-repo GitHub-vs-cluster CI cost table | host data ConfigMap |
 
 Where it goes:
@@ -176,6 +177,24 @@ appears. If the namespace list cannot be read, nothing is published.
 
 Settings are under `"report"` in `config.json` (`min_hours`,
 `daily_keep_days`, `merge_wait_seconds`, the check name and app id).
+
+### PaC cache pruner
+
+The `cache-pruner` collector adds the section **PaC cache pruner**
+(`cache_pruner` in `latest.json`). It files no finding and no issue. For
+karnataka and bihar it takes the newest pod in `pac-tuna-os` owned by a
+`pac-cache-pruner-<node>-...` Job of the
+[pruner](../pac-tuna-os/cache-pruner.yaml) and shows its creation time, phase
+and each container's waiting or terminated reason, so a pod stuck in
+`ContainerCreating` (a missing hostPath) shows. A node without such a pod is
+listed as having none.
+
+From the pod's log it copies only the per-volume summaries (`KiB used, cap`,
+`KiB after age prune`, `KiB after cap prune`, `remains over cap`, `in use by`,
+`in use, stopped`, `slots-locked`, `cannot list pods, nothing deleted`,
+`not mounted`) and the two `total` lines, at most 40 per node. Slots `locked by
+a run` become a count per volume. No file path is copied. A log that cannot be
+read is noted in that node's row.
 
 ### Host data (karnataka)
 

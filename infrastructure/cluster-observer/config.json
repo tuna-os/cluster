@@ -13,6 +13,7 @@
     "disk",
     "var",
     "cache",
+    "cache-pruner",
     "nodes"
   ],
   "github": {
