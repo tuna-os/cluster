@@ -145,6 +145,40 @@ class Du(StateDir):
         self.assertEqual(out.pop("cache_tuna_desktop_gib"), 1.0)
         self.assertEqual(list(out), ["disk_du_measured_at"])
 
+    # du -d3 /var: every size includes what is under it.
+    VAR = "".join("%d\t%s\n" % (gib * 2**30, path) for gib, path in [
+        (4, "/var/lib/k3s-fast/pac-tunaos-ci-cache"), (3, "/var/lib/k3s-fast/hive-lite-reef-data"),
+        (2, "/var/lib/k3s-fast/hive-lite-cache"), (40, "/var/lib/k3s-fast/pac-tuna-desktop-cache"),
+        (6, "/var/lib/k3s-fast/someones-volume"), (56, "/var/lib/k3s-fast"),
+        (30, "/var/lib/tuna-ci-cache/gtk-office-suite"), (31, "/var/lib/tuna-ci-cache"),
+        (8, "/var/lib/containers/storage"), (8, "/var/lib/containers"),
+        # 56 + 31 + 8 and 9 GiB of files directly in /var/lib.
+        (104, "/var/lib"), (20, "/var/home/someone"), (20, "/var/home"), (7, "/var/log"), (131, "/var")])
+
+    def test_declared_var_directories_have_their_own_rows(self):
+        out = self.parse(self.VAR)
+        self.assertEqual({k: v for k, v in out.items() if k.startswith("var_") and "_other_" not in k},
+                         {"var_tunaos_ci_cache_gib": 4.0, "var_hive_lite_reef_data_gib": 3.0,
+                          "var_hive_lite_cache_gib": 2.0})
+
+    def test_largest_other_var_entries_get_anonymous_rows_without_overlap(self):
+        out = self.parse(self.VAR + self.TEXT)
+        # /var/home, the files in /var/lib, containers, log, someones-volume.
+        # The declared caches are not counted again in their parents.
+        self.assertEqual({k: v for k, v in out.items() if k.startswith("var_other_")},
+                         {"var_other_1_gib": 20.0, "var_other_2_gib": 9.0, "var_other_3_gib": 8.0,
+                          "var_other_4_gib": 7.0, "var_other_5_gib": 6.0})
+        for name in ["someone", "containers", "home"]:
+            self.assertNotIn(name, json.dumps(out))
+        # The scratch disk rows stay as they were.
+        self.assertEqual({k: v for k, v in out.items() if k.startswith("disk_") and not k.endswith("_at")},
+                         {k: v for k, v in self.parse(self.TEXT).items() if not k.endswith("_at")})
+
+    def test_without_a_var_walk_there_are_no_other_var_rows(self):
+        # The unit before the walk: the kubelet is not an entry of /var.
+        out = self.parse("8589934592\t/var/lib/kubelet\n" + self.TEXT)
+        self.assertFalse([k for k in out if k.startswith("var_")])
+
     def test_missing_or_empty_file(self):
         self.assertIsNone(rh.du(self.state / "du.txt"))
         self.assertIsNone(self.parse(""))
@@ -153,18 +187,44 @@ class Du(StateDir):
         unit = Path(__file__).with_name("cluster-observer-du.service").read_text()
         for path in [*rh.DU_DIRS, *rh.CACHE_DIRS]:
             self.assertIn(" %s " % path, unit.replace(";", " ;"))
+        # The /var directories are found by the walk of /var, three levels deep.
+        self.assertIn(" du -xB1 -d3 ", unit)
+        for path in rh.VAR_DIRS:
+            self.assertEqual(path.count("/"), 4)
 
 
 class DuUnit(StateDir):
     UNIT = Path(__file__).with_name("cluster-observer-du.service").read_text()
 
+    def command(self):
+        """The unit's shell command, on a temporary root instead of /."""
+        command = re.search(r"^ExecStart=/bin/sh -c '(.*)'$", self.UNIT, re.M)[1]
+        command = command.replace("/run/", "@run@/")
+        command = re.sub(r"/var(?=[/ ;])", lambda m: str(self.state) + "/var", command)
+        return command.replace("@run@", str(self.state))
+
+    def test_var_is_walked_without_the_scratch_disk_and_the_kubelet(self):
+        for name in ["lib/k3s-fast/hive-lite-cache", "lib/tuna-ci-scratch/local-path", "lib/kubelet/pods",
+                     "log/journal"]:
+            self.write_blob("var/%s/blob" % name)
+        subprocess.run(["/bin/sh", "-c", self.command()], check=False, capture_output=True)
+        # rh knows the real paths, not the temporary root's.
+        text = (self.state / "cluster-observer-du.txt").read_text().replace(str(self.state), "")
+        paths = re.findall(r"^\d+\t(\S+)$", text, re.M)
+        for path in ["/var", "/var/lib", "/var/lib/k3s-fast/hive-lite-cache", "/var/log"]:
+            self.assertIn(path, paths)
+        # Each only from the scratch disk's du.
+        self.assertEqual(paths.count("/var/lib/kubelet"), 1)
+        self.assertEqual(paths.count("/var/lib/tuna-ci-scratch/local-path"), 1)
+        out = rh.du(self.write("parsed.txt", text))
+        self.assertEqual(out["var_hive_lite_cache_gib"], 0.0)
+
     def test_mounted_volumes_are_not_counted_as_kubelet(self):
         # The kubelet bind-mounts local volumes and subPaths under its own
         # directory, on the same device, so du -x walks into them. Run the
         # unit's command on a copy of the layout under a temporary root.
-        command = re.search(r"^ExecStart=/bin/sh -c '(.*)'$", self.UNIT, re.M)[1]
         root = str(self.state)
-        command = command.replace("/var/lib", root + "/var/lib").replace("/run/", root + "/")
+        command = self.command()
         pod = "var/lib/kubelet/pods/uid/"
         mounted = [pod + "volumes/kubernetes.io~local-volume/pv", pod + "volume-subpaths/pv/build/0"]
         own = [pod + "volumes/kubernetes.io~empty-dir/tmp",
@@ -181,9 +241,8 @@ class DuUnit(StateDir):
         self.assertEqual(sizes["/var/lib/tuna-ci-scratch/local-path"] // mib, 1)
 
     def test_unlisted_entries_are_measured_without_counting_twice(self):
-        command = re.search(r"^ExecStart=/bin/sh -c '(.*)'$", self.UNIT, re.M)[1]
         root = str(self.state)
-        command = command.replace("/var/lib", root + "/var/lib").replace("/run/", root + "/")
+        command = self.command()
         scratch = "var/lib/tuna-ci-scratch/"
         # "images" holds containerd's tree, as a bind mount's source does; a
         # symlink stands in for the mount here, followed by the trailing "/.".
@@ -206,9 +265,8 @@ class DuUnit(StateDir):
         self.assertEqual(sum(p == scratch + "local-path" for p in sizes), 1)
 
     def test_cache_directories_are_measured_through_a_symlink_and_a_missing_one_loses_nothing(self):
-        command = re.search(r"^ExecStart=/bin/sh -c '(.*)'$", self.UNIT, re.M)[1]
         root = str(self.state)
-        command = command.replace("/var/lib", root + "/var/lib").replace("/run/", root + "/")
+        command = self.command()
         self.write_blob("var/lib/k3s-fast/pac-tuna-desktop-cache/blob")
         self.write_blob("var/lib/tuna-ci-scratch/local-path/blob")
         link = self.state / "var/lib/tuna-ci-cache/tuna-desktop"
