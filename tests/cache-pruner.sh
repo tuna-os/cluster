@@ -227,9 +227,10 @@ setup
 rm -rf "$r"; mkdir -p "$r/ws/target/debug"
 echo sig > "$r/ws/target/CACHEDIR.TAG"
 dd if=/dev/zero of="$r/ws/target/debug/recent" bs=1024 count=1024 2>/dev/null
-echo "vol 2" > "$T/config/caps"; prune_script=$T/prune-smallcap.sh; run FAKE_PODS=; prune_script=$T/prune.sh
+# 32 KiB: on ext4 the four directories and CACHEDIR.TAG that stay take 20 KiB.
+echo "vol 4" > "$T/config/caps"; prune_script=$T/prune-smallcap.sh; run FAKE_PODS=; prune_script=$T/prune.sh
 check "cap prune meets cap when deletable files suffice" \
-  '[ "$rc" -eq 0 ] && [ "$(du -sk "$r" | cut -f1)" -le 16 ] && ! grep -q "remains over cap" "$T/out"'
+  '[ "$rc" -eq 0 ] && [ "$(du -sk "$r" | cut -f1)" -le 32 ] && ! grep -q "remains over cap" "$T/out"'
 
 # The cap pass orders candidates across the whole volume, not slot by slot.
 setup
