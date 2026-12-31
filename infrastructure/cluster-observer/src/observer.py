@@ -5,7 +5,9 @@ Reads the cluster (read-only), turns hard signals into findings with stable
 fingerprints, and keeps exactly one GitHub issue open per fingerprint. An
 issue is labelled for hive-lite (stage/010-actionable, hive-lite/actionable)
 so its agents fix the cause by pull request; once the signal has been clear
-for `close_after_clear_runs` runs the observer closes the issue itself.
+for `close_after_clear_runs` runs the observer closes the issue itself. An
+issue whose signal another finding covers is closed as a duplicate of that
+finding's issue, never as clear.
 
 No AI here: detection is code and thresholds (config.json, tuned by PR).
 Python 3 standard library only.
@@ -248,6 +250,7 @@ class Observer:
         self.now = now or now_utc()
         self.findings = []
         self.killswitch_hits = []       # (node, volume, pct) at or above disk.killswitch_pct
+        self.covered = {}        # fingerprint still firing but not filed -> the finding that covers it
         self.ok = set()          # collectors that ran to completion this run
         self.errors = {}
         self.notes = []          # what we could not see, printed in the summary
@@ -1016,7 +1019,10 @@ class Observer:
                 ks = killswitch_on(c) and node in c.get("killswitch_nodes", []) and pct >= c["killswitch_pct"]
                 if ks:
                     self.killswitch_hits.append((node, kind, round(pct)))
-                if pct < c["used_pct"] or (covered and kind == "tuna-ci-scratch"):
+                if pct < c["used_pct"]:
+                    continue
+                if covered and kind == "tuna-ci-scratch":
+                    self.covered["disk/%s/%s" % (node, kind)] = "disk/%s/root" % node
                     continue
                 self.add(Finding("disk/%s/%s" % (node, kind), "Disk %s on %s %.0f%% full" % (kind, node, pct),
                                  self.cfg["github"]["cluster_repo"],
@@ -1443,11 +1449,24 @@ def render_body(f, first_seen, now, previous=None):
     return "\n".join(lines)
 
 
-def reconcile(gh, findings, state, ok_collectors, cfg, now, dry, links=None):
+def _close(gh, state, repo, i, fp, msg, reason, actions, dry):
+    """Comment on and close the issue of `fp`, and forget its state."""
+    actions.append(("close", repo, "#%d %s" % (i["number"], i["title"])))
+    if not dry:
+        gh.comment(repo, i["number"], msg)
+        gh.edit(repo, i["number"], state="closed", state_reason=reason)
+        for k in ("clear", "first_seen", "digest"):
+            state.data.get(k, {}).pop(fp, None)
+
+
+def reconcile(gh, findings, state, ok_collectors, cfg, now, dry, links=None, covered=None):
     """One open issue per fingerprint: create, refresh, or close after the
     signal has been clear for close_after_clear_runs runs. `links` collects
-    fingerprint -> (repo, issue number) for the report."""
+    fingerprint -> (repo, issue number) for the report. `covered` maps a
+    fingerprint that still fires to the finding that covers it: its open issue
+    is closed as a duplicate once that finding has an issue, never as clear."""
     links = {} if links is None else links
+    covered = covered or {}
     g = cfg["github"]
     label = "cluster-observer"
     labels = [label] + g["labels"]
@@ -1514,6 +1533,17 @@ def reconcile(gh, findings, state, ok_collectors, cfg, now, dry, links=None):
     for fp, (repo, i) in sorted(open_issues.items()):
         if fp in by_fp:
             continue
+        if fp in covered:
+            state.data["clear"].pop(fp, None)  # still firing: any clear streak ends
+            by = covered[fp]
+            if by not in links:
+                actions.append(("hold", repo, "#%d: covered by `%s`, which has no issue yet" % (i["number"], by)))
+                continue
+            msg = ("cluster-observer: `%s` is covered by `%s` (#%d): same filesystem, still over the threshold "
+                   "(as of %s). The signal has not cleared; closing this issue as a duplicate."
+                   % (fp, by, links[by][1], iso(now)))
+            _close(gh, state, repo, i, fp, msg, "not_planned", actions, dry)
+            continue
         if collector_of(fp) not in ok_collectors:
             actions.append(("hold", repo, "#%d: collector did not run cleanly, clear streak not advanced" % i["number"]))
             continue
@@ -1524,13 +1554,7 @@ def reconcile(gh, findings, state, ok_collectors, cfg, now, dry, links=None):
             continue
         msg = ("cluster-observer: the signal `%s` has been clear for %d consecutive runs (as of %s). Closing. "
                "If it comes back, a new issue will link here." % (fp, streak, iso(now)))
-        actions.append(("close", repo, "#%d %s" % (i["number"], i["title"])))
-        if not dry:
-            gh.comment(repo, i["number"], msg)
-            gh.edit(repo, i["number"], state="closed", state_reason="completed")
-            state.data["clear"].pop(fp, None)
-            state.data["first_seen"].pop(fp, None)
-            state.data.get("digest", {}).pop(fp, None)
+        _close(gh, state, repo, i, fp, msg, "completed", actions, dry)
     # forget clear streaks / first_seen for fingerprints with no open issue and no finding
     for k in ("clear", "first_seen", "digest"):
         for fp in list(state.data.get(k, {})):
@@ -2013,7 +2037,7 @@ def main(argv=None):
     gh = GitHub(token or None)
     if not a.no_github:
         try:
-            actions = reconcile(gh, public, state, obs.ok, cfg, obs.now, dry, links)
+            actions = reconcile(gh, public, state, obs.ok, cfg, obs.now, dry, links, obs.covered)
         except Exception as e:
             print("github: %s: %s" % (type(e).__name__, e), file=sys.stderr)
     for act in actions:
