@@ -1099,7 +1099,7 @@ class Observer:
         nothing: it is how the report shows a pod that does not start and how
         full each capped volume is."""
         ns = "pac-tuna-os"
-        rows = self.m["cache_pruner"] = []
+        rows = []
         for node in ("karnataka", "bihar"):
             prefix = "pac-cache-pruner-%s-" % node
             mine = [p for p in self.pods() if p["metadata"].get("namespace") == ns and any(
@@ -1124,6 +1124,7 @@ class Observer:
                 lines = ["(log not available: %s)" % short(redact(str(e)), 120)]
             rows.append({"node": node, "created_at": pod["metadata"].get("creationTimestamp"),
                          "phase": st.get("phase"), "reasons": reasons, "log": lines})
+        self.m["cache_pruner"] = rows  # unset if the pods cannot be listed
 
     # -- Nodes: conditions and k3s/kubelet restarts --------------------------
     def c_nodes(self):
@@ -1187,7 +1188,8 @@ PRUNER_RE = re.compile(
     r"|[0-9]{1,15} KiB after (?:age|cap) prune"
     r"|remains over cap \([0-9]{1,15} KiB\)(?:, stopped because volume became busy|, locked slots skipped)?"
     r"|in use by (?:[a-z0-9.-]{1,253} )+, (?:skipped|stopped)"
-    r"|not mounted, skipped)"
+    r"|not mounted, skipped"
+    r"|in use, stopped|slots-locked|cannot list pods, nothing deleted)"
     r"|total (?:delete failures|unmet caps): [0-9]{1,9}" % {"v": _VOL})
 # This one carries a slot path: only the volume and a count are reported.
 PRUNER_LOCKED_RE = re.compile(r"(%s): (/.*) locked by a run, skipped" % _VOL)

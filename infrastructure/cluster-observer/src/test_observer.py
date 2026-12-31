@@ -805,6 +805,25 @@ class CachePruner(unittest.TestCase):
         self.assertIn("`bihar`: no pruner pod.", md)
         self.assertEqual(kube.paths, [])
 
+    def test_every_status_line_without_a_path_is_reported(self):
+        # Each line prune.sh can print about a volume that holds no file path.
+        lines = ["v: in use, stopped",
+                 "v: slots-locked",
+                 "v: cannot list pods, nothing deleted",
+                 "v: in use by a-pod b-pod , stopped",
+                 "v: remains over cap (9 KiB), stopped because volume became busy",
+                 "v: remains over cap (9 KiB)"]
+        pod = _pruner_pod("bihar", "1", "2026-12-19T21:47:00Z", "Failed")
+        r, _, _ = self.collect([pod], {pod["metadata"]["name"]: "".join(x + "\n" for x in lines)})
+        self.assertEqual(r["cache_pruner"][1]["log"], [x.replace(" , ", ", ") for x in lines])
+
+    def test_unlisted_pods_are_not_reported_as_collected(self):
+        ob = o.Observer(FakeKube({}), dict(CFG, collectors=["cache-pruner"]), FakeState(), NOW)
+        ob.run()
+        self.assertIn("cache-pruner", ob.errors)
+        r = o.build_report(ob, [], {}, None, [], NOW)
+        self.assertIsNone(r["cache_pruner"])
+
     def test_lines_are_bounded(self):
         pod = _pruner_pod("bihar", "1", "2026-12-19T21:47:00Z")
         log = "".join("v%d: %d KiB after age prune\n" % (i, i) for i in range(500)) + "total unmet caps: 0\n"
