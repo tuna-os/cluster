@@ -117,6 +117,48 @@ class RedStreak(unittest.TestCase):
         self.assertIsNone(o.Observer.red_streak(runs, 5, 3))
 
 
+class Covered(unittest.TestCase):
+    """An open issue whose finding another one covers is not "clear"."""
+    ROOT, SCRATCH = "disk/karnataka/root", "disk/karnataka/tuna-ci-scratch"
+
+    def run_covered(self, gh, st, findings=None, dry=False, cfg=CFG):
+        findings = [o.Finding(self.ROOT, "title", CLUSTER, ["ev"], "done")] if findings is None else findings
+        return o.reconcile(gh, findings, st, {"disk"}, cfg, NOW, dry, covered={self.SCRATCH: self.ROOT})
+
+    def test_closed_as_duplicate_of_the_open_root_issue(self):
+        gh, st = RecGitHub({CLUSTER: [_issue(5, self.ROOT), _issue(6, self.SCRATCH)]}), FakeState()
+        st.data["clear"][self.SCRATCH] = 1
+        acts = self.run_covered(gh, st)
+        comments = [c for c in gh.calls if c[0] == "comment"]
+        self.assertEqual(comments, [("comment", CLUSTER, 6,
+                                     "cluster-observer: `%s` is covered by `%s` (#5): same filesystem, still over the "
+                                     "threshold (as of %s). The signal has not cleared; closing this issue as a duplicate."
+                                     % (self.SCRATCH, self.ROOT, o.iso(NOW)))])
+        self.assertIn(("edit", CLUSTER, 6, {"state": "closed", "state_reason": "not_planned"}), gh.calls)
+        self.assertIn(("close", CLUSTER, "#6 t"), [a[:3] for a in acts])
+        for k in ("clear", "first_seen", "digest"):
+            self.assertNotIn(self.SCRATCH, st.data.get(k, {}))
+
+    def test_root_issue_created_in_the_same_run_is_named(self):
+        gh = RecGitHub({CLUSTER: [_issue(6, self.SCRATCH)]})
+        self.run_covered(gh, FakeState())
+        created = [c for c in gh.calls if c[0] == "create"]
+        self.assertEqual(len(created), 1)
+        self.assertIn("(#101)", [c for c in gh.calls if c[0] == "comment"][0][3])
+
+    def test_stays_open_while_root_has_no_issue(self):
+        cfg = json.loads(json.dumps(CFG))
+        cfg["github"]["max_new_issues_per_run"] = 0
+        for kw in ({"cfg": cfg}, {"dry": True}):
+            gh, st = RecGitHub({CLUSTER: [_issue(6, self.SCRATCH)]}), FakeState()
+            st.data["clear"][self.SCRATCH] = 1
+            for _ in range(3):
+                acts = self.run_covered(gh, st, **kw)
+            self.assertEqual([c for c in gh.calls if c[0] in ("comment", "edit")], [])
+            self.assertIn(("hold", CLUSTER, "#6: covered by `%s`, which has no issue yet" % self.ROOT), acts)
+            self.assertNotIn(self.SCRATCH, st.data["clear"])
+
+
 class Reconcile(unittest.TestCase):
     def finding(self, fp="pac-queue/pac-tuna-os", repo="tuna-os/cluster"):
         return o.Finding(fp, "title", repo, ["ev"], "done")
@@ -273,9 +315,10 @@ FIXTURE = {
 class Disk(unittest.TestCase):
     GIB = 2**30
 
-    def run_disk(self, root_used, scratch_used=None, cfg=CFG):
+    def run_disk(self, root_used, scratch_used=None, cfg=CFG, scratch_cap=100):
         fx = dict(FIXTURE)
-        vols = [_vol("tuna-ci", "runner-0", (scratch_used or 0) * self.GIB)] if scratch_used is not None else []
+        vols = [_vol("tuna-ci", "runner-0", (scratch_used or 0) * self.GIB, scratch_cap * self.GIB)] \
+            if scratch_used is not None else []
         fx["/api/v1/nodes/karnataka/proxy/stats/summary"] = {
             "node": {"fs": {"capacityBytes": 100 * self.GIB, "usedBytes": root_used * self.GIB}},
             "pods": [{"volume": vols}]}
@@ -283,15 +326,32 @@ class Disk(unittest.TestCase):
             {"metadata": {"namespace": "tuna-ci", "name": "runner-0"}, "spec": {"storageClassName": "tuna-ci-scratch"}}]
         ob = o.Observer(FakeKube(fx), cfg, FakeState(), NOW)
         ob.c_disk()
+        self.ob = ob
         return {f.fp: f for f in ob.findings}
 
     def test_below_threshold_is_quiet(self):
         self.assertEqual(self.run_disk(79, 79), {})
 
+    def test_shared_filesystem_is_filed_once_as_root(self):
+        fs = self.run_disk(91, 91)
+        self.assertEqual(set(fs), {"disk/karnataka/root"})
+        self.assertIn(" The tuna-ci-scratch volume is on the same filesystem and is covered by this finding.",
+                      fs["disk/karnataka/root"].evidence[0])
+        self.assertIn("Kill-switch fired", fs["disk/karnataka/root"].evidence[0])
+        self.assertEqual([r["volume"] for r in self.ob.m["disk"]], ["root", "tuna-ci-scratch"])
+        self.assertEqual(self.ob.killswitch_hits, [("karnataka", "root", 91), ("karnataka", "tuna-ci-scratch", 91)])
+        self.assertEqual(self.ob.covered, {"disk/karnataka/tuna-ci-scratch": "disk/karnataka/root"})
+
+    def test_nothing_is_covered_when_both_are_filed_or_quiet(self):
+        for args, kw in (((80, 190), {"scratch_cap": 200}), ((79, 79), {}), ((10, 85), {})):
+            self.run_disk(*args, **kw)
+            self.assertEqual(self.ob.covered, {})
+
     def test_root_and_scratch_fire_at_80(self):
-        fs = self.run_disk(80, 95)
+        fs = self.run_disk(80, 190, scratch_cap=200)
         self.assertEqual(set(fs), {"disk/karnataka/root", "disk/karnataka/tuna-ci-scratch"})
         self.assertEqual(o.collector_of("disk/karnataka/root"), "disk")
+        self.assertNotIn("same filesystem", fs["disk/karnataka/root"].evidence[0])
 
     def test_only_scratch(self):
         self.assertEqual(set(self.run_disk(10, 85)), {"disk/karnataka/tuna-ci-scratch"})
