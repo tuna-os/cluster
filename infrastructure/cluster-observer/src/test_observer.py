@@ -702,6 +702,164 @@ def build(ob, links=None, host=HOST):
     return r, o.render_report_md(r, CFG), json.dumps(r)
 
 
+class PrunerKube(FakeKube):
+    def __init__(self, pods, logs):
+        super().__init__({"/api/v1/pods": pods})
+        self.logs, self.paths = logs, []
+
+    def get(self, path, raw=False):
+        self.paths.append(path)
+        self.raw = raw
+        name = path.split("/pods/")[1].split("/log")[0]
+        if name not in self.logs:
+            raise RuntimeError("400 container is waiting to start")
+        return self.logs[name]
+
+
+def _pruner_pod(node, suffix, created, phase="Succeeded", state=None, ns="pac-tuna-os"):
+    job = "pac-cache-pruner-%s-%s" % (node, suffix)
+    return {"metadata": {"name": job + "-abcde", "namespace": ns, "creationTimestamp": created,
+                         "ownerReferences": [{"kind": "Job", "name": job}]},
+            "status": {"phase": phase, "containerStatuses": [
+                {"name": "pruner", "state": state or {"terminated": {"reason": "Completed", "exitCode": 0}}}]}}
+
+
+PRUNER_LOG = """gtk-office-suite-cache: 61865984 KiB used, cap 20 GiB, max age 7 d
+gtk-office-suite-cache: /caches/gtk-office-suite-cache/a b/target locked by a run, skipped
+gtk-office-suite-cache: /caches/gtk-office-suite-cache/c/target locked by a run, skipped
+gtk-office-suite-cache: 50000000 KiB after age prune
+gtk-office-suite-cache: /caches/gtk-office-suite-cache/a b/target locked by a run, skipped
+gtk-office-suite-cache: cannot delete /caches/gtk-office-suite-cache/target/secret-file
+/caches/gtk-office-suite-cache: /caches/gtk-office-suite-cache/x is a protected directory, skipped
+gtk-office-suite-cache: 30000000 KiB after cap prune
+gtk-office-suite-cache: remains over cap (30000000 KiB), locked slots skipped
+tuna-desktop-cache: in use by build-a-pod build-b-pod , skipped
+hive-lite-cache: not mounted, skipped
+total delete failures: 1
+total unmet caps: 0
+"""
+
+
+class CachePruner(unittest.TestCase):
+    def collect(self, pods, logs):
+        kube = PrunerKube(pods, logs)
+        ob = o.Observer(kube, dict(CFG, collectors=["cache-pruner"]), FakeState(), NOW)
+        ob.run()
+        self.assertEqual(ob.errors, {})
+        self.assertEqual(ob.findings, [])
+        r = o.build_report(ob, [], {}, None, [], NOW)
+        return r, o.render_report_md(r, CFG), kube
+
+    def test_normal_log(self):
+        old = _pruner_pod("karnataka", "1", "2026-12-19T20:17:00Z")
+        new = _pruner_pod("karnataka", "2", "2026-12-19T21:17:00Z")
+        r, md, kube = self.collect([old, new], {old["metadata"]["name"]: "total unmet caps: 9\n",
+                                                new["metadata"]["name"]: PRUNER_LOG})
+        row = r["cache_pruner"][0]
+        self.assertEqual((row["node"], row["created_at"], row["phase"], row["reasons"]),
+                         ("karnataka", "2026-12-19T21:17:00Z", "Succeeded", ["pruner: Completed"]))
+        self.assertEqual(row["log"], [
+            "gtk-office-suite-cache: 61865984 KiB used, cap 20 GiB, max age 7 d",
+            "gtk-office-suite-cache: 50000000 KiB after age prune",
+            "gtk-office-suite-cache: 30000000 KiB after cap prune",
+            "gtk-office-suite-cache: remains over cap (30000000 KiB), locked slots skipped",
+            "tuna-desktop-cache: in use by build-a-pod build-b-pod, skipped",
+            "hive-lite-cache: not mounted, skipped",
+            "total delete failures: 1",
+            "total unmet caps: 0",
+            "gtk-office-suite-cache: 2 slots locked by a run, skipped"])
+        self.assertEqual(kube.paths, ["/api/v1/namespaces/pac-tuna-os/pods/%s/log?container=pruner&limitBytes=%d"
+                                      % (new["metadata"]["name"], o.RUN_LOG_BYTES)])
+        self.assertIs(kube.raw, True)
+        self.assertIn("## PaC cache pruner", md)
+        for line in row["log"]:
+            self.assertIn(line, md)
+
+    def test_paths_are_filtered_out(self):
+        pod = _pruner_pod("karnataka", "1", "2026-12-19T21:17:00Z")
+        forged = ("v: cannot delete /caches/v/locked by a run, skipped\n"
+                  "v: cannot delete /caches/v/x: 1 KiB after age prune\n"
+                  "v: in use by /etc/passwd , skipped\n"
+                  "v: 1 KiB after age prune /caches/v/x\n")
+        r, md, _ = self.collect([pod], {pod["metadata"]["name"]: PRUNER_LOG + forged})
+        out = json.dumps(r["cache_pruner"]) + md.split("## PaC cache pruner")[1].split("\n## ")[0]
+        for bad in ("/caches", "cannot delete", "secret-file", "passwd", "protected", "v: "):
+            self.assertNotIn(bad, out)
+
+    def test_stuck_pod_without_log_does_not_fail_the_other_node(self):
+        stuck = _pruner_pod("karnataka", "1", "2026-12-19T21:17:00Z", "Pending",
+                            {"waiting": {"reason": "ContainerCreating"}})
+        ok = _pruner_pod("bihar", "1", "2026-12-19T21:47:00Z")
+        r, md, _ = self.collect([stuck, ok], {ok["metadata"]["name"]: "total unmet caps: 0\n"})
+        k, b = r["cache_pruner"]
+        self.assertEqual((k["phase"], k["reasons"]), ("Pending", ["pruner: ContainerCreating"]))
+        self.assertEqual(k["log"], ["(log not available: 400 container is waiting to start)"])
+        self.assertEqual(b["log"], ["total unmet caps: 0"])
+        self.assertIn("ContainerCreating", md)
+
+    def test_no_pod(self):
+        other_ns = _pruner_pod("karnataka", "1", "2026-12-19T21:17:00Z", ns="default")
+        r, md, kube = self.collect([other_ns], {})
+        self.assertEqual(r["cache_pruner"], [{"node": n, "created_at": None, "phase": None, "reasons": [], "log": []}
+                                             for n in ("karnataka", "bihar")])
+        self.assertIn("`bihar`: no pruner pod.", md)
+        self.assertEqual(kube.paths, [])
+
+    def test_lines_are_bounded(self):
+        pod = _pruner_pod("bihar", "1", "2026-12-19T21:47:00Z")
+        log = "".join("v%d: %d KiB after age prune\n" % (i, i) for i in range(500)) + "total unmet caps: 0\n"
+        r, _, _ = self.collect([pod], {pod["metadata"]["name"]: log})
+        lines = r["cache_pruner"][1]["log"]
+        self.assertEqual(len(lines), o.PRUNER_LINES + 1)
+        self.assertEqual((lines[0], lines[-1]), ("(earlier lines not shown)", "total unmet caps: 0"))
+        full = "total unmet caps: 0\n" * o.PRUNER_LINES
+        r, _, _ = self.collect([pod], {pod["metadata"]["name"]: full})
+        self.assertEqual(r["cache_pruner"][1]["log"], ["total unmet caps: 0"] * o.PRUNER_LINES)
+
+    def test_long_text_is_shortened(self):
+        pod = _pruner_pod("bihar", "1", "2026-12-19T21:47:00Z", "Pending", {"waiting": {"reason": "R" * 500}})
+        busy = "v: in use by %s, skipped\n" % ("a-pod " * 100)
+        r, _, _ = self.collect([pod], {pod["metadata"]["name"]: busy})
+        row = r["cache_pruner"][1]
+        self.assertEqual((len(row["reasons"][0]), len(row["log"][0])), (100, 200))
+
+        class Failing(PrunerKube):
+            def get(self, path, raw=False):
+                raise RuntimeError("E" * 500)
+
+        ob = o.Observer(Failing([pod], {}), dict(CFG, collectors=["cache-pruner"]), FakeState(), NOW)
+        ob.run()
+        self.assertEqual(ob.m["cache_pruner"][1]["log"], ["(log not available: %s…)" % ("E" * 119)])
+
+    def test_truncated_log_is_marked(self):
+        pod = _pruner_pod("bihar", "1", "2026-12-19T21:47:00Z")
+        r, _, _ = self.collect([pod], {pod["metadata"]["name"]: "x" * o.RUN_LOG_BYTES})
+        self.assertEqual(r["cache_pruner"][1]["log"], ["(log cut off: its end is not shown)"])
+
+    def test_section_text(self):
+        def section(r):
+            return o.render_report_md(r, CFG).split("\n## PaC cache pruner\n")[1].split("\n## CI cost\n")[0]
+
+        pod = _pruner_pod("karnataka", "1", "2026-12-19T21:17:00Z", "Failed",
+                          {"terminated": {"reason": "Error", "exitCode": 1}})
+        pod["status"]["containerStatuses"].append({"name": "other", "state": {"waiting": {"reason": "Wait"}}})
+        r, _, _ = self.collect([pod], {pod["metadata"]["name"]: "total unmet caps: 1\ntotal unmet caps: 2\n"})
+        intro = "\nEach node's newest `pac-cache-pruner` pod and the summary lines of its log.\n"
+        self.assertEqual(section(r), intro +
+                         "\n`karnataka`: pod created 2026-12-19T21:17:00Z, phase Failed, pruner: Error, other: Wait.\n"
+                         "\n```text\ntotal unmet caps: 1\ntotal unmet caps: 2\n```\n"
+                         "\n`bihar`: no pruner pod.\n")
+        r["cache_pruner"][0]["log"] = []
+        self.assertEqual(section(r), intro +
+                         "\n`karnataka`: pod created 2026-12-19T21:17:00Z, phase Failed, pruner: Error, other: Wait.\n"
+                         "\n`bihar`: no pruner pod.\n")
+        r["cache_pruner"] = None
+        self.assertEqual(section(r), "\nNot collected this run.\n")
+
+    def test_enabled(self):
+        self.assertIn("cache-pruner", CFG["collectors"])
+
+
 class Report(unittest.TestCase):
     def test_collectors_all_ran(self):
         ob, _ = observed()
