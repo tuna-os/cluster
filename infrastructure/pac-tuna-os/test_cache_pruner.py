@@ -1,3 +1,4 @@
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -24,6 +25,22 @@ class CachePruner(unittest.TestCase):
             f"tests/cache-pruner.sh failed\n--- stdout ---\n{result.stdout}\n"
             f"--- stderr ---\n{result.stderr}",
         )
+
+    def test_karnataka_job_mounts_every_capped_volume(self):
+        # prune.sh only warns "not mounted, skipped" for a missing mount.
+        text = (REPO / "infrastructure/pac-tuna-os/cache-pruner.yaml").read_text()
+        block = re.search(r"^  caps-karnataka: \|\n((?:    .*\n)+)", text, re.M)[1]
+        caps = {line.split()[0]: line.split()[2:] for line in block.splitlines()}
+        job = next(d for d in text.split("\n---\n")
+                   if "name: pac-cache-pruner-karnataka," in d)
+        mounts = dict(re.findall(r"\{name: ([\w-]+), mountPath: /caches/([\w-]+)\}", job))
+        volumes = dict(re.findall(
+            r"- name: ([\w-]+)\n +hostPath: \{path: ([^,]+), type: Directory\}", job))
+
+        self.assertIn("hive-lite-cache", caps)
+        self.assertEqual({name: name for name in caps}, mounts)
+        for name, paths in caps.items():
+            self.assertIn(volumes.get(name), paths, name)
 
 
 if __name__ == "__main__":
