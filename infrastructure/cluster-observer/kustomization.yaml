@@ -6,11 +6,19 @@ resources:
   - cronjob.yaml
 configMapGenerator:
   # Thresholds and scope. Tune them here, by pull request: the next run
-  # (every 30 min) reads the new values; no image rebuild.
+  # (every 30 min) reads the new values.
   - name: cluster-observer-config
     namespace: cluster-observer
     files:
       - config.json
+    options:
+      disableNameSuffixHash: true
+  # The observer itself, mounted at /app by the CronJob: a merged change runs
+  # from the next job, with no image to build.
+  - name: cluster-observer-code
+    namespace: cluster-observer
+    files:
+      - src/observer.py
     options:
       disableNameSuffixHash: true
 components:
