@@ -42,6 +42,14 @@ class CachePruner(unittest.TestCase):
         for name, paths in caps.items():
             self.assertIn(volumes.get(name), paths, name)
 
+    def test_karnataka_caps_are_lowered(self):
+        # tuna-os/cluster#313: karnataka's /var is short of space.
+        text = (REPO / "infrastructure/pac-tuna-os/cache-pruner.yaml").read_text()
+        block = re.search(r"^  caps-karnataka: \|\n((?:    .*\n)+)", text, re.M)[1]
+        caps = {line.split()[0]: int(line.split()[1]) for line in block.splitlines()}
+        self.assertEqual(caps, {"tuna-desktop-cache": 20, "gtk-office-suite-cache": 20,
+                                "hive-lite-cache": 15})
+
 
 if __name__ == "__main__":
     unittest.main()
