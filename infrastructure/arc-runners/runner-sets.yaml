@@ -33,7 +33,7 @@ spec:
               requests:
                 cpu: 50m
                 memory: 64Mi
-    maxRunners: 2
+    maxRunners: 4
     minRunners: 0
     runnerGroup: tuna-desktop-karnataka
     runnerScaleSetName: tuna-ci-24.04
