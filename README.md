@@ -24,7 +24,7 @@ infrastructure/
   pac-tuna-os/            Pipelines-as-Code namespace, quota, LimitRange, Repository CRs, CI cache PVCs
   registry-cache/         zot pull-through image cache on bihar (node-mirror.yaml: the NodePort, guarded)
   build-cache/            sccache over rclone WebDAV on bihar, plus nightly eviction
-  tekton-config/          the one key we own in Tekton's config-defaults (guarded)
+  tekton-config/          the few keys we own in Tekton's and PaC's installs (guarded)
   kueue/                  Kueue, the admission queue for PipelineRuns
   tekton-kueue/           hands PipelineRuns to Kueue: queues, per-repository caps, priorities
   utah-packages-placement/ node placement, scratch volumes and cleanup for the utah-packages Konflux builds
