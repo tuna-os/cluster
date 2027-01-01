@@ -1,0 +1,31 @@
+# The PaC controller belongs to the PaC install, like its ConfigMap
+# (pipelines-as-code.yaml). Only the memory request is ours: upstream sets
+# none, which makes the pod BestEffort, the first one the kernel kills when
+# memory runs short (tuna-os/cluster#273). No limit: its peak use is not
+# measured. The selector and labels only identify the live object.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pipelines-as-code-controller
+  namespace: pipelines-as-code
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: controller
+      app.kubernetes.io/component: controller
+      app.kubernetes.io/instance: default
+      app.kubernetes.io/part-of: pipelines-as-code
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: controller
+        app.kubernetes.io/component: controller
+        app.kubernetes.io/instance: default
+        app.kubernetes.io/part-of: pipelines-as-code
+    spec:
+      containers:
+        - name: pac-controller
+          resources:
+            requests: {memory: 256Mi}
