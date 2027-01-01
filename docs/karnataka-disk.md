@@ -47,3 +47,19 @@ The kubelet's image GC and eviction thresholds are in karnataka's k3s
 
 Named podman volumes that no container uses (agent home directories among
 them) and source checkouts are left for a person to decide.
+
+## Session copies and screen captures
+
+Added 2027-01-01, in the daily tier of `disk-keeper`:
+
+- `session-copies` removes a copy under
+  `llmman-migration/session-roots` once no process is in it and nothing changed
+  for 7 days. It first saves unpushed commits, stashes, uncommitted and
+  untracked files (ignored ones too) and loose files to
+  `~/repo-backups/session-<name>-<date>/`. If a save fails, the copy stays.
+  Files over 100 MB and build folders are not saved. Backups are never removed
+  automatically.
+- `*.ppm` captures older than 14 days are deleted from
+  `~/dev/tuna-os/{.gotmp,.mokart,runs}`.
+
+A copy with an open tmux session is kept: close the session to release it.

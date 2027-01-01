@@ -5,8 +5,10 @@
 #   daily:     unused volumes and images, stale caches
 #   low space (/var under LOW_GB free): the daily tier now, and every unused
 #              image older than 48h, locally built ones too
+# Also daily: session-copies, and *.ppm captures older than 14 days in
+# ~/dev/tuna-os/{.gotmp,.mokart,runs} (James approved both, 2027-01-01).
 # Never touches: running containers, named volumes other than dangling cargo
-# *-target ones, VM disks, ISOs, source trees.  DRY_RUN=1 changes nothing.
+# *-target ones, VM disks, ISOs, source trees outside finished session copies.  DRY_RUN=1 changes nothing.
 set -u
 LOW_GB=${LOW_GB:-100}
 ALERT_PCT=${ALERT_PCT:-88}
@@ -44,6 +46,12 @@ daily() {
     fi
   done
   echo "removed $n unused volumes"
+  # Finished session copies (backs up what only they hold, then removes).
+  if [ "$DRY_RUN" = 1 ]; then "$HOME/bin/session-copies" --dry-run; else "$HOME/bin/session-copies"; fi
+  # Old uncompressed screen captures from UI test runs.
+  for v in .gotmp .mokart runs; do
+    [ -d "$HOME/dev/tuna-os/$v" ] && run find "$HOME/dev/tuna-os/$v" -xdev -type f -name '*.ppm' -mtime +14 -delete
+  done
   # localhost/ images are built here and cannot be pulled again: keep a week.
   prune_images 48h '|localhost[:/].*|localhost/.*' sudo -n podman
   prune_images 48h '|localhost[:/].*|localhost/.*' podman
