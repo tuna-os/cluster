@@ -153,6 +153,48 @@ class Scan(unittest.TestCase):
             "link": "symlink, not followed", ".": "files outside any checkout"})
         self.assertGreaterEqual(rows["."]["bytes"], 1 << 20)
 
+    def with_scandir_error(self, name, error):
+        real = os.scandir
+
+        def scandir(path):
+            if os.path.basename(path) == name:
+                raise error
+            return real(path)
+
+        with mock.patch.object(os, "scandir", scandir):
+            return self.skips()
+
+    def test_an_unlistable_directory_does_not_hide_its_siblings(self):
+        # mmm is at the depth limit, zz further up: both ways of listing one.
+        self.checkout("org/grp/aab")
+        self.checkout("org/grp/zzy")
+        (self.root / "org" / "grp" / "mmm").mkdir()
+        (self.root / "org" / "mm").mkdir()
+        self.checkout("org/zz")
+        for name in ["mmm", "mm"]:
+            for error, reason in [(PermissionError, "unreadable"), (FileNotFoundError, "not found")]:
+                skips = self.with_scandir_error(name, error)
+                bad = "org/grp/mmm" if name == "mmm" else "org/mm"
+                self.assertEqual(skips, {"org/grp/aab": None, "org/grp/zzy": None, "org/zz": None, bad: reason})
+
+    def test_a_looping_symlink_does_not_hide_its_siblings(self):
+        self.checkout("aaa")
+        self.checkout("zzz")
+        (self.root / "loop").symlink_to("loop")
+        self.assertEqual(self.skips(), {"aaa": None, "loop": "symlink, not followed", "zzz": None})
+
+    def test_a_loose_file_that_cannot_be_examined_is_listed(self):
+        (self.root / "private").write_text("x")
+        real = os.lstat
+
+        def lstat(path, *args, **kwargs):
+            if os.path.basename(path) == "private":
+                raise PermissionError
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(os, "lstat", lstat):
+            self.assertEqual(self.skips(), {"private": "check failed"})
+
     def test_missing_root_is_reported(self):
         rows = cleanup.scan([str(self.root / "no")], 7, time.time())
         self.assertEqual([r["skip"] for r in rows], ["not found"])
@@ -282,7 +324,39 @@ class Checkouts(unittest.TestCase):
         mode = self.clone("mode")
         git(mode, "config", "core.fileMode", "false")
         (mode / "file").chmod(0o755)
-        self.assertEqual(self.scan(), {"worktree-config": "work tree elsewhere", "mode": "dirty"})
+        # Same size and mtime: only the ctime, a second later, shows this edit.
+        stat_only = self.clone("stat")
+        git(stat_only, "config", "core.checkStat", "minimal")
+        git(stat_only, "config", "core.trustCtime", "false")
+        old = time.time() - 3600
+        os.utime(stat_only / "file", (old, old))
+        git(stat_only, "status")
+        time.sleep(1.1)
+        (stat_only / "file").write_text("two\n")
+        os.utime(stat_only / "file", (old, old))
+        self.assertEqual(self.scan(), {"worktree-config": "work tree elsewhere", "mode": "dirty", "stat": "dirty"})
+
+    def test_a_clean_filter_can_hide_changes(self):
+        path = self.clone("filter")
+        git(path, "config", "filter.x.clean", "sed s/six/one/")
+        (path / ".git" / "info" / "attributes").write_text("file filter=x\n")
+        time.sleep(1.1)
+        (path / "file").write_text("six\n")
+        self.assertEqual(self.scan(), {"filter": "filtered files"})
+
+    def test_grafts_cannot_make_commits_look_pushed(self):
+        path = self.clone("graft")
+
+        def rev(*args):
+            return subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, text=True,
+                                  env=ENV).stdout.strip()
+
+        git(path, "commit", "-qm", "two", "--allow-empty")
+        # A remote commit that a graft turns into a child of the unpushed one.
+        tip = rev("commit-tree", "-m", "other", "HEAD^{tree}")
+        git(path, "update-ref", "refs/remotes/origin/graft", tip)
+        (path / ".git" / "info" / "grafts").write_text("%s %s\n" % (tip, rev("rev-parse", "HEAD")))
+        self.assertEqual(self.scan(), {"graft": "unpushed"})
 
     def test_ref_to_a_bare_object_is_not_proven_pushed(self):
         path = self.clone("blob")

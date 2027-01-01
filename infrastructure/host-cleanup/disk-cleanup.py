@@ -34,10 +34,11 @@ def git(path, *args, deadline=None):
         raise subprocess.TimeoutExpired("git", 0)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     # C locale for the message matched below; no index refresh, so nothing is written.
-    env.update(LC_ALL="C", GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1")
+    # Grafts, like replace refs, can make an unpushed commit look reachable from a remote.
+    env.update(LC_ALL="C", GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE=os.devnull)
     # Settings under which status could miss a change, whatever the config says.
     config = ("core.fsmonitor=false", "core.untrackedCache=false", "core.fileMode=true",
-              "core.symlinks=true", "core.ignoreCase=false")
+              "core.symlinks=true", "core.ignoreCase=false", "core.checkStat=default", "core.trustCtime=true")
     return subprocess.run(["git", *(a for c in config for a in ("-c", c)), "-C", path, *args], env=env,
                           capture_output=True, text=True, errors="replace", check=True, timeout=timeout).stdout
 
@@ -126,6 +127,10 @@ def git_reason(path, deadline=None):
         # Lower case: assume-unchanged. S: skip-worktree. status shows neither.
         if any(l[0].islower() or l[0] == "S" for l in run("ls-files", "-v").splitlines()):
             return "hidden changes"
+        # A clean filter can map an edit back to what is committed, and no -c turns
+        # off a filter of any name. This lists the files that have one.
+        if run("ls-files", "--", ":(exclude,attr:!filter)"):
+            return "filtered files"
         if run("stash", "list"):
             return "stash"
         # A remote that is another directory here may be removed as well.
@@ -159,9 +164,21 @@ def find(root, deadline, depth=DEPTH):
     try:
         with os.scandir(root) as it:
             entries = sorted(it, key=lambda e: e.path)
-        for e in entries:
-            if e.is_symlink() and e.is_dir():
-                yield e.path, "symlink, not followed"
+    except FileNotFoundError:
+        yield root, "not found"
+        return
+    except OSError:
+        yield root, "unreadable"
+        return
+    # Errors are per entry: one bad entry must not drop those after it.
+    for e in entries:
+        try:
+            if e.is_symlink():
+                try:
+                    to_dir = e.is_dir()
+                except OSError:
+                    to_dir = True  # a loop, or no access: list it rather than guess
+                yield e.path, "symlink, not followed" if to_dir else "loose"
             elif not e.is_dir(follow_symlinks=False):
                 yield e.path, "loose"
             elif os.path.lexists(os.path.join(e.path, ".git")):
@@ -177,10 +194,10 @@ def find(root, deadline, depth=DEPTH):
                     yield e.path, "not searched: depth limit"
                 else:
                     yield from ((b.path, "loose") for b in below)
-    except FileNotFoundError:
-        yield root, "not found"
-    except OSError:
-        yield root, "unreadable"
+        except FileNotFoundError:
+            yield e.path, "not found"
+        except OSError:
+            yield e.path, "unreadable"
 
 
 def check(path, reason, counted, idle_days, now, deadline):
@@ -210,7 +227,8 @@ def scan(roots, idle_days, now, max_seconds=600):
                 continue
             listed.add(path)
             size, skip = check(path, reason, counted, idle_days, now, deadline)
-            if reason == "loose":
+            # A loose file that could not be examined gets its own row.
+            if reason == "loose" and skip in ("loose", "time budget"):
                 loose += size
                 cut_short |= skip == "time budget"
             else:

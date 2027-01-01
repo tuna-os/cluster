@@ -16,7 +16,9 @@ nothing. Budgets, tiers and roots are in [`policy.json`](policy.json).
 
 A checkout is a `CANDIDATE` only when it passes every check: idle, owned by the
 user who runs the script, no operation in progress, no other repository or mount
-inside it, and clean with no stash and every local ref on a network remote.
+inside it, no tracked file with a `filter` attribute (a clean filter can hide an
+edit, so Git LFS checkouts are skipped too), and clean with no stash and every
+local ref on a network remote.
 Anything else is a `SKIP` with the reason, also when the check itself fails.
 
 Directories up to three levels below a root are searched. Bare repositories,
@@ -24,7 +26,8 @@ symlinked directories, directories not searched because of the depth limit and
 files outside any checkout are listed as `SKIP` too. A hard linked file is
 counted once per run, for the first path that has it, and removing that path
 frees nothing while another link is left. Extents shared by reflinks are counted
-in full.
+in full. An entry that cannot be examined gets its own `SKIP` row, and the
+search goes on with the next one.
 
 `max_runtime_seconds` bounds the run: what is not checked by then shows as
 `time budget`, and its size is incomplete.
