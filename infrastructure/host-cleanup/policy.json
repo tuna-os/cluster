@@ -1,0 +1,11 @@
+{
+ "filesystem": "/var",
+ "clone_roots": ["~/dev", "~/src"],
+ "max_runtime_seconds": 600,
+ "tiers": [
+  {"name": "emergency", "below_free_pct": 3, "clone_idle_days": 2},
+  {"name": "critical", "below_free_pct": 7, "clone_idle_days": 2},
+  {"name": "elevated", "below_free_pct": 15, "clone_idle_days": 7},
+  {"name": "normal", "below_free_pct": 101, "clone_idle_days": 14}
+ ]
+}
