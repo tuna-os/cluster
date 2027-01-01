@@ -36,8 +36,16 @@ for arg do last=$arg; done
 [ "$last" != "${FAKE_RM_FAIL_PATH:-}" ] || exit 1
 exec "$REAL_RM" "$@"
 R
+cat > "$T/bin/du" <<'D'
+#!/bin/sh
+for arg do last=$arg; done
+[ "$last" != "${FAKE_DU_FAIL_PATH:-}" ] || { echo "du: $last: No such file or directory" >&2; exit 1; }
+exec "$REAL_DU" "$@"
+D
 chmod +x "$T/bin/kubectl"
 chmod +x "$T/bin/rm"
+chmod +x "$T/bin/du"
+REAL_DU=$(command -v du)
 
 old() { touch -t "$(date -u -d "@$(( $(date +%s) - 2592000 ))" +%Y%m%d%H%M.%S)" "$@"; }
 two_days_old() { touch -t "$(date -u -d "@$(( $(date +%s) - 172800 ))" +%Y%m%d%H%M.%S)" "$@"; }
@@ -72,7 +80,7 @@ setup() {
     "$r/cargo/git/checkouts/foo-abc/1234/crates/real/target/debug/c" "$r/src/targets/a.rs" "$r/src/target-spec/b.rs" "$r/ws/sccache/blob"
 }
 # shellcheck disable=SC2034
-run() { env PATH="$T/bin:$PATH" POD_NAME=me NODE_NAME=node1 FAKE_DIR="$T" REAL_RM="$REAL_RM" "$@" timeout 120 sh "$prune_script" >"$T/out" 2>&1; rc=$?; }
+run() { env PATH="$T/bin:$PATH" POD_NAME=me NODE_NAME=node1 FAKE_DIR="$T" REAL_RM="$REAL_RM" REAL_DU="$REAL_DU" "$@" timeout 120 sh "$prune_script" >"$T/out" 2>&1; rc=$?; }
 r=$T/caches/vol
 # Hold a lock across run calls until release, however slow the machine is. A
 # holder with a fixed sleep can expire before the pruner reaches the lock.
@@ -105,6 +113,17 @@ check "cachedir without target in path kept" '[ -e $r/ws/sccache/blob ]'
 
 setup; run FAKE_PODS="$(printf 'Running\tp1\tnode1\tvol\t\n')"
 check "busy pod: skipped" '[ -e $r/ws/target/debug/old ] && grep -q "in use by p1" $T/out'
+# The observer reads each volume's size from this log, busy or not.
+check "busy pod: size still reported, nothing deleted" \
+  'grep -Eqx "vol: [0-9]+ KiB used, cap 1 GiB, max age 7 d" $T/out && [ -e $r/ws/target/debug/old ] && ! grep -q "after .* prune" $T/out'
+
+# A du that fails on a busy volume gives no size and stops nothing else.
+printf 'vol 1\nvol2 1\n' > "$T/config/caps"
+setup; mk_target "$T/caches/vol2/target"; echo data > "$T/caches/vol2/target/debug/old"; old "$T/caches/vol2/target/debug/old"
+run FAKE_PODS="$(printf 'Running\tp1\tnode1\tvol\t\n')" FAKE_DU_FAIL_PATH="$r"
+check "failed du on a busy volume: nothing deleted, next volume pruned" \
+  '[ "$rc" -eq 0 ] && [ -e $r/ws/target/debug/old ] && ! grep -Eq "^vol: [0-9]+ KiB" $T/out && [ ! -e $T/caches/vol2/target/debug/old ]'
+echo "vol 1" > "$T/config/caps"
 
 setup; run FAKE_PODS="$(printf 'Unknown\tp1\tnode1\tvol\t\n')"
 check "Unknown pod counts as busy" '[ -e $r/ws/target/debug/old ]'
