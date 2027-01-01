@@ -1,0 +1,112 @@
+#!/bin/bash
+# Delete idle cargo build output under the build roots. A directory counts as
+# build output only if cargo marked it (.rustc_info.json). It is kept while any
+# process uses it (cwd, open file or CARGO_TARGET_DIR), or while it was written
+# recently: IDLE_MIN normally, PRESSURE_IDLE_MIN when /var is below LOW_GB free.
+# DRY_RUN=1 only prints what would go.
+# Build output still on / is then moved to the scratch disk (bind-mounted at
+# SCRATCH, inside /home so containers see it) and replaced by a relative link.
+set -u
+ROOTS=(/home/james/dev/tuna-os /home/james/tuna-desktop-wt /home/james/src/wt /home/james/kbuild /home/james/tuna-test
+  /var/lib/tuna-ci-scratch/llmman-migration /var/lib/tuna-ci-scratch/home-james
+  /home/james/tgt /home/james/build-scratch /home/james/.cache/*target*)
+SCRATCH=/home/james/build-scratch
+MOVE_IDLE_MIN=${MOVE_IDLE_MIN:-10}
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/prune-idle-targets.lock"; flock -n 9 || exit 0
+IDLE_MIN=${IDLE_MIN:-360}
+PRESSURE_IDLE_MIN=${PRESSURE_IDLE_MIN:-60}
+LOW_GB=${LOW_GB:-120}
+DRY_RUN=${DRY_RUN:-0}
+
+free_gb() { df --output=avail -BG "$1" | tail -1 | tr -dc 0-9; }
+
+# Every path in use. /home is a link to /var/home, so compare resolved paths.
+in_use() {
+  local p
+  for p in /proc/[0-9]*; do
+    readlink "$p/cwd" "$p/exe" "$p"/fd/* 2>/dev/null
+    awk '$6 ~ /^\// {print $6}' "$p/maps" 2>/dev/null
+    tr '\0' '\n' 2>/dev/null <"$p/environ" | sed -n 's/^CARGO_TARGET_DIR=//p'
+  done | grep '^/' | xargs -r -d '\n' realpath -m -- | sort -u
+}
+under() { awk -v d="$1" '$0 == d || index($0, d "/") == 1 {f=1} END {exit !f}' <<<"$active"; }
+
+before=$(free_gb /var)
+idle=$IDLE_MIN
+if [ "$before" -lt "$LOW_GB" ]; then idle=$PRESSURE_IDLE_MIN; fi
+echo "/var ${before}G free; deleting build output idle for ${idle}m"
+active=$(in_use)
+
+for root in "${ROOTS[@]}"; do
+  [ -d "$root" ] || continue
+  root=$(realpath "$root")
+  /usr/bin/find "$root" -maxdepth 6 -name .rustc_info.json -printf '%h\n' 2>/dev/null | sort -u | while read -r t; do
+    # Never a source tree, even if cargo left its marker there.
+    [ -e "$t/Cargo.toml" ] || [ -e "$t/.git" ] && continue
+    [ -f "$t/CACHEDIR.TAG" ] || [ -d "$t/debug" ] || [ -d "$t/release" ] || continue
+    w=$(dirname "$t")
+    if under "$t" || { [ -f "$w/Cargo.toml" ] && under "$w"; }; then echo "skip (in use): $t"; continue; fi
+    # Fail safe: if the recency check itself errors, keep the folder.
+    # The scratch disk is not under pressure when /var is.
+    age=$idle; [[ $t == /var/home/james/build-scratch/* ]] && age=$IDLE_MIN
+    if ! recent=$(/usr/bin/find "$t" -maxdepth 3 -mmin "-$age" -print -quit 2>/dev/null); then echo "skip (check failed): $t"; continue; fi
+    if [ -n "$recent" ]; then echo "skip (written <${age}m ago): $t"; continue; fi
+    sz=$(du -sh "$t" 2>/dev/null | cut -f1)
+    # Empty it but keep the directory: a worktree may link to it.
+    if [ "$DRY_RUN" = 1 ]; then echo "would delete $sz $t";
+    else /usr/bin/find "$t" -mindepth 1 -delete && echo "emptied $sz $t"; fi
+  done
+done
+
+# The shared tuna-desktop build folder (/home/james/build/tuna-desktop.env) is
+# never idle, so cap it instead: past CAP_GB, and only while no cargo or
+# rustc is running, empty it. The next build refills what it needs.
+SHARED=/home/james/build/tuna-desktop-build
+CAP_GB=${CAP_GB:-200}
+if [ -d "$SHARED" ]; then
+  gb=$(du -s --block-size=1G "$SHARED" 2>/dev/null | cut -f1)
+  if [ "${gb:-0}" -gt "$CAP_GB" ]; then
+    if pgrep -x cargo >/dev/null || pgrep -x rustc >/dev/null; then echo "skip shared build dir (${gb}G > ${CAP_GB}G, but a build is running)";
+    elif [ "$DRY_RUN" = 1 ]; then echo "would empty shared build dir (${gb}G > ${CAP_GB}G)";
+    else rm -rf "${SHARED:?}"/* && echo "emptied shared build dir (${gb}G > ${CAP_GB}G)"; fi
+  fi
+fi
+# Move what is left on / to the scratch disk.
+movable() { # <dir>: not in use and not written lately
+  local recent
+  active=$(in_use)
+  under "$1" && return 1
+  recent=$(/usr/bin/find "$1" -maxdepth 3 -mmin "-$MOVE_IDLE_MIN" -print -quit 2>/dev/null) || return 1
+  [ -z "$recent" ]
+}
+# A container started before the mount cannot follow the links.
+ready() {
+  mountpoint -q "$SCRATCH" || return 1
+  podman container exists tuna-build || return 0
+  [ "$(podman inspect -f '{{.State.Running}}' tuna-build)" != true ] || podman exec tuna-build mountpoint -q "$SCRATCH"
+}
+if ready; then
+  for root in "${ROOTS[@]}"; do
+    [ -d "$root" ] || continue
+    root=$(realpath "$root")
+    [[ $root == /var/home/james/* && $root != /var/home/james/build-scratch ]] || continue
+    /usr/bin/find "$root" -maxdepth 6 -name .rustc_info.json -printf '%h\n' 2>/dev/null | sort -u | while read -r t; do
+      # Already behind a link, or a source tree.
+      [ -d "$t" ] && [ "$(realpath "$t")" = "$t" ] || continue
+      [ -e "$t/Cargo.toml" ] || [ -e "$t/.git" ] && continue
+      [ -f "$t/CACHEDIR.TAG" ] || [ -d "$t/debug" ] || [ -d "$t/release" ] || continue
+      movable "$t" || continue
+      sz=$(du -sh "$t" 2>/dev/null | cut -f1)
+      if [ "$DRY_RUN" = 1 ]; then echo "would move $sz $t"; continue; fi
+      [ "$(free_gb "$SCRATCH")" -gt 100 ] || { echo "skip move (scratch disk low): $t"; continue; }
+      dest=$(realpath "$SCRATCH")/${t#/var/home/james/}
+      rm -rf -- "$dest" "$dest.partial" && mkdir -p "$(dirname "$dest")" && cp -a -- "$t" "$dest.partial" || { rm -rf -- "$dest.partial"; echo "move failed: $t"; continue; }
+      # A build may have started while copying.
+      if ! movable "$t"; then rm -rf -- "$dest.partial"; echo "skip move (became busy): $t"; continue; fi
+      mv -- "$dest.partial" "$dest" && mv -- "$t" "$t.moving" && ln -sr -- "$dest" "$t" && rm -rf -- "$t.moving" && echo "moved $sz $t"
+    done
+  done
+else
+  echo "not moving: $SCRATCH is not mounted, or tuna-build needs a restart to see it"
+fi
+echo "/var ${before}G -> $(free_gb /var)G free"
