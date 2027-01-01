@@ -1,44 +1,82 @@
 #!/bin/bash
-# Moves each runner set's maxRunners with the node's headroom (2027-01-01).
-# ARC still scales 0..max itself; lowering max never kills a running job.
-# One step per run. DRY_RUN=1 only prints. The tuna-ci ResourceQuota is the
-# hard ceiling above these bounds.
+# Finds each runner pool's maxRunners by probing (2027-01-01).
+#   full pool, healthy node      -> one more
+#   trouble                      -> one fewer than were running, and remember it
+#   severe trouble               -> half
+#   trouble with no runners busy -> other load: step down, learn nothing
+# A remembered limit is retried after RETRY_MIN. Lowering never kills a job:
+# relief comes as jobs finish. The tuna-ci ResourceQuota is the hard stop.
+# DRY_RUN=1 only prints.
 set -u
 PATH=$PATH:/home/linuxbrew/.linuxbrew/bin
 export KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
 NS=tuna-ci
 DRY_RUN=${DRY_RUN:-0}
-# set            node       floor ceiling
-SETS="tuna-ci-24.04 karnataka 2 8
-tuna-ci-26.04 karnataka 2 4
-tuna-ci-bihar bihar 2 8"
+RETRY_MIN=${RETRY_MIN:-30}
+MAX_EVER=24 # guards against a bug, not a tuning limit
+STATE=$HOME/.local/state/runner-tuner
+# set            node      floor
+SETS="tuna-ci-24.04 karnataka 2
+tuna-ci-26.04 karnataka 2
+tuna-ci-bihar bihar 2"
 
-top=$(kubectl top nodes --no-headers) || exit 1 # no measurement, no change
-psi() { awk '/^some/ {split($3,a,"="); print int(a[2])}' "/proc/pressure/$1"; } # 60s average
-scratch_free=$(df --output=avail -BG /var/lib/tuna-ci-scratch | tail -1 | tr -dc 0-9)
-var_free=$(df --output=avail -BG /var | tail -1 | tr -dc 0-9)
-
-while read -r set node floor ceil; do
-  read -r cpu mem < <(awk -v n="$node" '$1==n {gsub("%",""); print $3, $5}' <<<"$top")
-  max=$(kubectl get autoscalingrunnerset "$set" -n $NS -o jsonpath='{.spec.maxRunners}')
-  running=$(kubectl get ephemeralrunners -n $NS -l "actions.github.com/scale-set-name=$set" -o name | wc -l)
-  [ -n "${cpu:-}" ] && [ -n "${max:-}" ] || continue
-  hot=
-  { [ "$cpu" -ge 85 ] || [ "$mem" -ge 85 ]; } && hot="cpu ${cpu}% mem ${mem}%"
-  if [ "$node" = karnataka ]; then
-    # etcd runs here and has died behind disk writes before: watch IO closely.
-    io=$(psi io); m=$(psi memory)
-    { [ "$io" -ge 25 ] || [ "$m" -ge 10 ]; } && hot="$hot io-pressure $io mem-pressure $m"
-    { [ "$var_free" -lt 100 ] || [ "$scratch_free" -lt 100 ]; } && hot="$hot disk ${var_free}G/${scratch_free}G"
-  fi
-  new=$max
-  if [ -n "$hot" ]; then new=$((max - 1))
-  elif [ "$running" -ge "$max" ] && [ "$cpu" -lt 60 ] && [ "$mem" -lt 70 ]; then new=$((max + 1))
-  fi
+# decide <max> <running> <floor> <level: ok|busy|trouble|severe> <learned|0>
+# prints: <new max> <new learned|0>
+decide() {
+  local max=$1 running=$2 floor=$3 level=$4 learned=$5 new=$1
+  case $level in
+    ok) if [ "$running" -ge "$max" ] && { [ "$learned" = 0 ] || [ $((max + 1)) -lt "$learned" ]; }; then new=$((max + 1)); fi ;;
+    busy) ;; # near the edge: hold
+    trouble) if [ "$running" -gt "$floor" ]; then learned=$running; new=$((running - 1)); else new=$((max - 1)); fi ;;
+    severe) if [ "$running" -gt "$floor" ]; then learned=$running; new=$((running / 2)); else new=$floor; fi ;;
+  esac
+  [ "$new" -gt "$max" ] && [ "$level" != ok ] && new=$max
   [ "$new" -lt "$floor" ] && new=$floor
-  [ "$new" -gt "$ceil" ] && new=$ceil
-  echo "$set: max=$max running=$running cpu=${cpu}% mem=${mem}% -> $new ${hot:+($hot)}"
-  if [ "$new" != "$max" ] && [ "$DRY_RUN" != 1 ]; then
-    kubectl patch autoscalingrunnerset "$set" -n $NS --type merge -p "{\"spec\":{\"maxRunners\":$new}}" >/dev/null
-  fi
-done <<<"$SETS"
+  [ "$new" -gt "$MAX_EVER" ] && new=$MAX_EVER
+  echo "$new $learned"
+}
+
+# grade <cpu%> <mem%> <io pressure> <memory pressure> <free disk G> <broken pods>
+grade() {
+  if [ "$2" -ge 93 ] || [ "$3" -ge 50 ] || [ "$4" -ge 25 ] || [ "$5" -lt 50 ]; then echo severe
+  elif [ "$1" -ge 95 ] || [ "$2" -ge 85 ] || [ "$3" -ge 25 ] || [ "$4" -ge 10 ] || [ "$5" -lt 100 ] || [ "$6" -gt 0 ]; then echo trouble
+  elif [ "$1" -ge 80 ] || [ "$2" -ge 75 ] || [ "$3" -ge 15 ]; then echo busy
+  else echo ok; fi
+}
+
+# "<io some avg60> <memory some avg60> <smallest free G>" for a node
+probe() {
+  local cmd='for r in io memory; do awk "/^some/ {split(\$3,a,\"=\"); printf \"%d \", a[2]}" /proc/pressure/$r; done; df --output=avail -BG /var $([ -d /var/lib/tuna-ci-scratch ] && echo /var/lib/tuna-ci-scratch) | tail -n +2 | tr -dc "0-9\n" | sort -n | head -1'
+  if [ "$1" = "$(hostname -s)" ]; then bash -c "$cmd"; else timeout 20 ssh -o BatchMode=yes "$1" "$cmd"; fi
+}
+
+main() {
+  mkdir -p "$STATE"
+  local top set node floor cpu mem io mp disk broken max running learned new level
+  top=$(kubectl top nodes --no-headers) || exit 1 # no measurement, no change
+  while read -r set node floor; do
+    read -r cpu mem < <(awk -v n="$node" '$1==n {gsub("%",""); print $3, $5}' <<<"$top")
+    read -r io mp disk < <(probe "$node" </dev/null)
+    max=$(kubectl get autoscalingrunnerset "$set" -n $NS -o jsonpath='{.spec.maxRunners}')
+    [ -n "${cpu:-}" ] && [ -n "${disk:-}" ] && [ -n "$max" ] || { echo "$set: no measurement, unchanged"; continue; }
+    running=$(kubectl get ephemeralrunners -n $NS -l "actions.github.com/scale-set-name=$set" -o name | wc -l)
+    # Runner pods this pool cannot run: unschedulable, evicted or out of memory.
+    broken=$(kubectl get pods -n $NS -o json | jq --arg s "$set" '[.items[]
+      | select(.metadata.name | startswith($s + "-runner-"))
+      | select(.status.reason == "Evicted"
+          or any(.status.containerStatuses[]?; .state.terminated.reason == "OOMKilled")
+          or (.status.phase == "Pending" and (now - (.metadata.creationTimestamp | fromdate)) > 180))] | length')
+    learned=0
+    # Forget a limit after RETRY_MIN: what caused it may be gone.
+    if [ -n "$(find "$STATE/$set" -mmin "-$RETRY_MIN" 2>/dev/null)" ]; then learned=$(cat "$STATE/$set"); fi
+    level=$(grade "$cpu" "$mem" "$io" "$mp" "$disk" "${broken:-0}")
+    read -r new now_learned < <(decide "$max" "$running" "$floor" "$level" "$learned")
+    echo "$set: $level cpu=${cpu}% mem=${mem}% io=$io free=${disk}G broken=${broken:-0} running=$running max=$max -> $new limit=$now_learned"
+    [ "$DRY_RUN" = 1 ] && continue
+    [ "$now_learned" != "$learned" ] && echo "$now_learned" >"$STATE/$set"
+    [ "$new" != "$max" ] && kubectl patch autoscalingrunnerset "$set" -n $NS --type merge -p "{\"spec\":{\"maxRunners\":$new}}" >/dev/null
+  done <<<"$SETS"
+  return 0 # an unchanged limit is not a failure
+}
+
+[ "${BASH_SOURCE[0]}" = "$0" ] && main
