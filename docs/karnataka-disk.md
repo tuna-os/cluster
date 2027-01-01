@@ -12,7 +12,7 @@ every 10 minutes.
 
 | When | What it removes |
 |---|---|
-| Every run | Cargo build output idle for 6 h (1 h under 120 GB free), through `~/bin/prune-idle-targets`, which also moves the rest to the scratch disk |
+| Every run | Cargo build output idle for 6 h (1 h on a disk that is low: `/var` under 120 GB free, scratch under 200 GB free), through `~/bin/prune-idle-targets`, which also moves the rest to the scratch disk while that keeps 200 GB free |
 | Daily | Unused anonymous volumes and dangling `*-target` volumes; unused images older than 48 h (locally built: 7 days); files in `~/.cache` and `/var/tmp` not touched for a day |
 | Under 100 GB free | The daily rules at once, and locally built images older than 48 h too |
 | `/var` or scratch at 88% or more | One ntfy alert every 6 h (`~/.config/notify-failure.env`) |

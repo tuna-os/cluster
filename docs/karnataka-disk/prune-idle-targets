@@ -2,7 +2,8 @@
 # Delete idle cargo build output under the build roots. A directory counts as
 # build output only if cargo marked it (.rustc_info.json). It is kept while any
 # process uses it (cwd, open file or CARGO_TARGET_DIR), or while it was written
-# recently: IDLE_MIN normally, PRESSURE_IDLE_MIN when /var is below LOW_GB free.
+# recently: IDLE_MIN normally, PRESSURE_IDLE_MIN when its disk is low: /var
+# below LOW_GB free, the scratch disk below SCRATCH_LOW_GB free.
 # DRY_RUN=1 only prints what would go.
 # Build output still on / is then moved to the scratch disk (bind-mounted at
 # SCRATCH, inside /home so containers see it) and replaced by a relative link.
@@ -16,6 +17,9 @@ exec 9>"${XDG_RUNTIME_DIR:-/tmp}/prune-idle-targets.lock"; flock -n 9 || exit 0
 IDLE_MIN=${IDLE_MIN:-360}
 PRESSURE_IDLE_MIN=${PRESSURE_IDLE_MIN:-60}
 LOW_GB=${LOW_GB:-120}
+# The scratch disk is karnataka's kubelet root (916 GiB), and cluster-observer
+# alerts at 80% used: keep more than that fifth free.
+SCRATCH_LOW_GB=${SCRATCH_LOW_GB:-200}
 DRY_RUN=${DRY_RUN:-0}
 
 free_gb() { df --output=avail -BG "$1" | tail -1 | tr -dc 0-9; }
@@ -36,19 +40,26 @@ idle=$IDLE_MIN
 if [ "$before" -lt "$LOW_GB" ]; then idle=$PRESSURE_IDLE_MIN; fi
 echo "/var ${before}G free; deleting build output idle for ${idle}m"
 active=$(in_use)
+scratch_idle=$IDLE_MIN
+if mountpoint -q "$SCRATCH" && [ "$(free_gb "$SCRATCH")" -lt "$SCRATCH_LOW_GB" ]; then
+  scratch_idle=$PRESSURE_IDLE_MIN
+  echo "scratch disk under ${SCRATCH_LOW_GB}G free; deleting its build output idle for ${scratch_idle}m"
+fi
 
 for root in "${ROOTS[@]}"; do
   [ -d "$root" ] || continue
   root=$(realpath "$root")
-  /usr/bin/find "$root" -maxdepth 6 -name .rustc_info.json -printf '%h\n' 2>/dev/null | sort -u | while read -r t; do
+  # Moved output sits deeper under build-scratch: it keeps its path from /home/james.
+  depth=6; [ "$root" = /var/home/james/build-scratch ] && depth=8
+  /usr/bin/find "$root" -maxdepth "$depth" -name .rustc_info.json -printf '%h\n' 2>/dev/null | sort -u | while read -r t; do
     # Never a source tree, even if cargo left its marker there.
     [ -e "$t/Cargo.toml" ] || [ -e "$t/.git" ] && continue
     [ -f "$t/CACHEDIR.TAG" ] || [ -d "$t/debug" ] || [ -d "$t/release" ] || continue
     w=$(dirname "$t")
     if under "$t" || { [ -f "$w/Cargo.toml" ] && under "$w"; }; then echo "skip (in use): $t"; continue; fi
     # Fail safe: if the recency check itself errors, keep the folder.
-    # The scratch disk is not under pressure when /var is.
-    age=$idle; [[ $t == /var/home/james/build-scratch/* ]] && age=$IDLE_MIN
+    # Each disk has its own pressure: /var's does not age output on the scratch disk.
+    age=$idle; [[ $t == /var/home/james/build-scratch/* || $t == /var/lib/tuna-ci-scratch/* ]] && age=$scratch_idle
     if ! recent=$(/usr/bin/find "$t" -maxdepth 3 -mmin "-$age" -print -quit 2>/dev/null); then echo "skip (check failed): $t"; continue; fi
     if [ -n "$recent" ]; then echo "skip (written <${age}m ago): $t"; continue; fi
     sz=$(du -sh "$t" 2>/dev/null | cut -f1)
@@ -98,7 +109,8 @@ if ready; then
       movable "$t" || continue
       sz=$(du -sh "$t" 2>/dev/null | cut -f1)
       if [ "$DRY_RUN" = 1 ]; then echo "would move $sz $t"; continue; fi
-      [ "$(free_gb "$SCRATCH")" -gt 100 ] || { echo "skip move (scratch disk low): $t"; continue; }
+      gb=$(du -s --block-size=1G "$t" 2>/dev/null | cut -f1)
+      [ $(($(free_gb "$SCRATCH") - ${gb:-0})) -ge "$SCRATCH_LOW_GB" ] || { echo "skip move (scratch disk low): $t"; continue; }
       dest=$(realpath "$SCRATCH")/${t#/var/home/james/}
       rm -rf -- "$dest" "$dest.partial" && mkdir -p "$(dirname "$dest")" && cp -a -- "$t" "$dest.partial" || { rm -rf -- "$dest.partial"; echo "move failed: $t"; continue; }
       # A build may have started while copying.
