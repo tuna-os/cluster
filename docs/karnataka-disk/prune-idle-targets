@@ -49,8 +49,9 @@ fi
 for root in "${ROOTS[@]}"; do
   [ -d "$root" ] || continue
   root=$(realpath "$root")
-  # Moved output sits deeper under build-scratch: it keeps its path from /home/james.
-  depth=6; [ "$root" = /var/home/james/build-scratch ] && depth=8
+  # Output sits deeper in the trees on the scratch disk (moved output, copies of
+  # the home directory and of sessions), worktrees most of all.
+  depth=6; [[ $root == /var/home/james/build-scratch || $root == /var/lib/tuna-ci-scratch/* ]] && depth=10
   /usr/bin/find "$root" -maxdepth "$depth" -name .rustc_info.json -printf '%h\n' 2>/dev/null | sort -u | while read -r t; do
     # Never a source tree, even if cargo left its marker there.
     [ -e "$t/Cargo.toml" ] || [ -e "$t/.git" ] && continue
