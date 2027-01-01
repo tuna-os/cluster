@@ -49,6 +49,13 @@ check "2 h idle output goes when the scratch disk is low" '[ ! -e "$near/debug" 
 reset; target "$near" 120; UNMOUNTED=1 prune 150
 check "scratch pressure is ignored while it is not mounted" '[ -e "$near/debug" ]'
 
+# Worktrees in the other trees on the scratch disk are as deep, or deeper.
+for path in home-james/dev/tuna-os/repo llmman-migration/session-roots/s/repo; do
+  far=$T/disk/$path/.claude/worktrees/x/target
+  reset; target "$far" 600; prune 500
+  check "${path%%/*}: deeply nested output is deleted" '[ ! -e "$far/debug" ]'
+done
+
 # The other build roots on the scratch disk.
 for name in home-james llmman-migration; do
   far=$T/disk/$name/repo/target
