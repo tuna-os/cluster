@@ -1,0 +1,44 @@
+#!/bin/bash
+# Moves each runner set's maxRunners with the node's headroom (2027-01-01).
+# ARC still scales 0..max itself; lowering max never kills a running job.
+# One step per run. DRY_RUN=1 only prints. The tuna-ci ResourceQuota is the
+# hard ceiling above these bounds.
+set -u
+PATH=$PATH:/home/linuxbrew/.linuxbrew/bin
+export KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
+NS=tuna-ci
+DRY_RUN=${DRY_RUN:-0}
+# set            node       floor ceiling
+SETS="tuna-ci-24.04 karnataka 2 8
+tuna-ci-26.04 karnataka 2 4
+tuna-ci-bihar bihar 2 8"
+
+top=$(kubectl top nodes --no-headers) || exit 1 # no measurement, no change
+psi() { awk '/^some/ {split($3,a,"="); print int(a[2])}' "/proc/pressure/$1"; } # 60s average
+scratch_free=$(df --output=avail -BG /var/lib/tuna-ci-scratch | tail -1 | tr -dc 0-9)
+var_free=$(df --output=avail -BG /var | tail -1 | tr -dc 0-9)
+
+while read -r set node floor ceil; do
+  read -r cpu mem < <(awk -v n="$node" '$1==n {gsub("%",""); print $3, $5}' <<<"$top")
+  max=$(kubectl get autoscalingrunnerset "$set" -n $NS -o jsonpath='{.spec.maxRunners}')
+  running=$(kubectl get ephemeralrunners -n $NS -l "actions.github.com/scale-set-name=$set" -o name | wc -l)
+  [ -n "${cpu:-}" ] && [ -n "${max:-}" ] || continue
+  hot=
+  { [ "$cpu" -ge 85 ] || [ "$mem" -ge 85 ]; } && hot="cpu ${cpu}% mem ${mem}%"
+  if [ "$node" = karnataka ]; then
+    # etcd runs here and has died behind disk writes before: watch IO closely.
+    io=$(psi io); m=$(psi memory)
+    { [ "$io" -ge 25 ] || [ "$m" -ge 10 ]; } && hot="$hot io-pressure $io mem-pressure $m"
+    { [ "$var_free" -lt 100 ] || [ "$scratch_free" -lt 100 ]; } && hot="$hot disk ${var_free}G/${scratch_free}G"
+  fi
+  new=$max
+  if [ -n "$hot" ]; then new=$((max - 1))
+  elif [ "$running" -ge "$max" ] && [ "$cpu" -lt 60 ] && [ "$mem" -lt 70 ]; then new=$((max + 1))
+  fi
+  [ "$new" -lt "$floor" ] && new=$floor
+  [ "$new" -gt "$ceil" ] && new=$ceil
+  echo "$set: max=$max running=$running cpu=${cpu}% mem=${mem}% -> $new ${hot:+($hot)}"
+  if [ "$new" != "$max" ] && [ "$DRY_RUN" != 1 ]; then
+    kubectl patch autoscalingrunnerset "$set" -n $NS --type merge -p "{\"spec\":{\"maxRunners\":$new}}" >/dev/null
+  fi
+done <<<"$SETS"
