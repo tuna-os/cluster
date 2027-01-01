@@ -31,8 +31,8 @@ infrastructure/
   monitoring-crds/        the ServiceMonitor CRD only: the Konflux operator needs it
   arc-runners/            ARC controller and tuna-ci runner sets as HelmReleases (not adopted yet)
   cluster-observer/       read-only health checks every 30 min that file, refresh and close GitHub issues for hive-lite
+  host-cleanup/           karnataka disk cleanup: a host script, not a Flux layer; dry run only so far
 docs/control-plane.md     karnataka's k3s server: etcd disk, snapshots, restore runbook, kubelet reservations
-infrastructure/host-cleanup/  karnataka disk cleanup (host script, not a Flux layer); dry run only so far
 reports/                  cluster report written by cluster-observer (bot PRs, unguarded): read it first when diagnosing
 apps/
   gufo/                   local LLM server (Qwen4 35B-A3B on the karnataka GPU), tailnet only
@@ -42,9 +42,10 @@ scripts/validate.sh       the PR check, runnable locally
 .tekton/pull-request.yaml the PR check on the cluster's PaC
 ```
 
-Each directory under `infrastructure/` and `apps/` is one Flux
-Kustomization (`flux-system/<layer>-<dir>`, e.g. `infra-build-cache`,
-`apps-hive-lite-reef`), so each can be suspended, diffed and pruned on its own.
+Each directory under `infrastructure/` and `apps/`, except the host script in
+`infrastructure/host-cleanup/`, is one Flux Kustomization
+(`flux-system/<layer>-<dir>`, e.g. `infra-build-cache`, `apps-hive-lite-reef`),
+so each can be suspended, diffed and pruned on its own.
 
 ## CI admission
 

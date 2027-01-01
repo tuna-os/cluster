@@ -5,12 +5,17 @@ import argparse
 import json
 import os
 import pathlib
+import stat
 import subprocess
-import sys
 import time
 
 # How deep under a clone root a checkout is looked for (root/org/group/repo).
 DEPTH = 3
+
+# Files in .git that mean an operation stopped half way, or is still running. It
+# may hold the only copy of some work, such as the autostash of a paused rebase.
+IN_PROGRESS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "MERGE_AUTOSTASH", "CHERRY_PICK_HEAD",
+               "REVERT_HEAD", "BISECT_LOG", "sequencer", "NOTES_MERGE_PARTIAL", "index.lock")
 
 
 def load_policy(path):
@@ -22,91 +27,203 @@ def tier(tiers, free_pct):
     return next(t for t in tiers if free_pct < t["below_free_pct"])
 
 
-def git(path, *args):
-    """Output of a read-only git command. No safe.directory override: a checkout
-    another user owns fails here and is reported."""
+def git(path, *args, deadline=None):
+    """Output of a read-only git command, which gets no more than the time left."""
+    timeout = 60 if deadline is None else min(60, deadline - time.monotonic())
+    if timeout <= 0:
+        raise subprocess.TimeoutExpired("git", 0)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     # C locale for the message matched below; no index refresh, so nothing is written.
-    env.update(LC_ALL="C", GIT_OPTIONAL_LOCKS="0")
-    return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", path, *args], env=env,
-                          capture_output=True, text=True, errors="replace", check=True, timeout=60).stdout
+    env.update(LC_ALL="C", GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1")
+    # Settings under which status could miss a change, whatever the config says.
+    config = ("core.fsmonitor=false", "core.untrackedCache=false", "core.fileMode=true",
+              "core.symlinks=true", "core.ignoreCase=false")
+    return subprocess.run(["git", *(a for c in config for a in ("-c", c)), "-C", path, *args], env=env,
+                          capture_output=True, text=True, errors="replace", check=True, timeout=timeout).stdout
 
 
-def measure(path):
-    """(bytes, newest mtime, holds another repository, all of it was readable)."""
-    size, newest, nested, errors = 0, os.lstat(path).st_mtime, False, []
-    for parent, dirs, files in os.walk(path, onerror=errors.append):
-        nested |= parent != path and (".git" in dirs or ".git" in files)
-        for name in dirs + files:
-            try:
-                st = os.lstat(os.path.join(parent, name))
-            except OSError as e:
-                errors.append(e)
-                continue
-            size += st.st_blocks * 512
-            newest = max(newest, st.st_mtime)
-    return size, newest, nested, not errors
+def is_bare(path):
+    return (os.path.isfile(os.path.join(path, "HEAD")) and os.path.isdir(os.path.join(path, "objects"))
+            and os.path.isdir(os.path.join(path, "refs")))
 
 
-def git_reason(path):
+def measure(path, counted, deadline):
+    """(bytes, newest mtime, why what is on disk rules out removal). A hard
+    linked file is counted once for all calls that share "counted"."""
+    top, euid = os.lstat(path), os.geteuid()
+    size, newest, found = 0, top.st_mtime, set()
+    gitdir = os.path.join(path, ".git")
+
+    def add(st):
+        nonlocal size, newest
+        if st.st_uid != euid:
+            found.add("ownership")
+        newest = max(newest, st.st_mtime)
+        if st.st_nlink > 1 and not stat.S_ISDIR(st.st_mode):
+            if (st.st_dev, st.st_ino) in counted:
+                return
+            counted.add((st.st_dev, st.st_ino))
+        size += st.st_blocks * 512
+
+    def walk():
+        for parent, dirs, files in os.walk(path, onerror=lambda e: found.add("unreadable")):
+            if time.monotonic() > deadline:
+                return found.add("time budget")
+            if parent != path and parent != gitdir and not parent.startswith(gitdir + os.sep):
+                if ".git" in dirs + files or ("HEAD" in files and "objects" in dirs and "refs" in dirs):
+                    found.add("nested repository")
+            if {".hg", ".svn", ".jj"} & set(dirs):
+                found.add("nested repository")
+            for name in dirs + files:
+                if time.monotonic() > deadline:
+                    return found.add("time budget")
+                try:
+                    st = os.lstat(os.path.join(parent, name))
+                except OSError:
+                    found.add("unreadable")
+                    continue
+                if st.st_dev != top.st_dev:
+                    found.add("mount point")
+                    if name in dirs:
+                        dirs.remove(name)
+                    continue
+                add(st)
+
+    if time.monotonic() > deadline:
+        return 0, newest, "time budget"
+    add(top)
+    # os.walk would follow a symlink given as its starting point.
+    if stat.S_ISDIR(top.st_mode):
+        walk()
+    order = ("time budget", "ownership", "unreadable", "mount point", "nested repository")
+    return size, newest, next((r for r in order if r in found), None)
+
+
+def git_reason(path, deadline=None):
     """Why git cannot show that everything here is also on a network remote."""
     gitdir = os.path.join(path, ".git")
-    if not os.path.isdir(gitdir):
-        return "linked worktree or submodule"
-    if os.path.exists(os.path.join(gitdir, "worktrees")) and os.listdir(os.path.join(gitdir, "worktrees")):
-        return "has linked worktrees"
-    if os.path.exists(os.path.join(gitdir, "modules")):
-        return "has submodules"
+
+    def run(*args):
+        return git(path, *args, deadline=deadline)
+
     try:
-        if git(path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"):
+        # Not left to git: safe.directory in the user's config turns its check off.
+        if any(os.lstat(p).st_uid != os.geteuid() for p in (path, gitdir)):
+            return "ownership"
+        if os.path.islink(gitdir) or not os.path.isdir(gitdir):
+            return "linked worktree or submodule"
+        if os.path.exists(os.path.join(gitdir, "worktrees")) and os.listdir(os.path.join(gitdir, "worktrees")):
+            return "has linked worktrees"
+        if os.path.exists(os.path.join(gitdir, "modules")):
+            return "has submodules"
+        if any(os.path.lexists(os.path.join(gitdir, name)) for name in IN_PROGRESS):
+            return "operation in progress"
+        # core.worktree makes every command below look at another directory.
+        if os.path.realpath(run("rev-parse", "--show-toplevel").rstrip("\n")) != os.path.realpath(path):
+            return "work tree elsewhere"
+        if run("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"):
             return "dirty"
         # Lower case: assume-unchanged. S: skip-worktree. status shows neither.
-        if any(l[0].islower() or l[0] == "S" for l in git(path, "ls-files", "-v").splitlines()):
+        if any(l[0].islower() or l[0] == "S" for l in run("ls-files", "-v").splitlines()):
             return "hidden changes"
-        if git(path, "stash", "list"):
+        if run("stash", "list"):
             return "stash"
         # A remote that is another directory here may be removed as well.
-        remotes = [r for r in git(path, "remote").split()
-                   if git(path, "remote", "get-url", r).startswith(("https://", "ssh://", "git@"))]
+        remotes = [r for r in run("remote").split()
+                   if run("remote", "get-url", r).startswith(("https://", "ssh://", "git@"))]
         if not remotes:
             return "no network remote"
-        if git(path, "rev-list", "--max-count=1", "--all", "--not", *("--remotes=%s/*" % r for r in remotes)):
+        # rev-list passes over a ref to a file or a tree, so it proves nothing about one.
+        kinds = run("for-each-ref", "--format=%(objecttype) %(*objecttype)").split()
+        if {"blob", "tree"} & set(kinds) or run(
+                "rev-list", "--max-count=1", "--all", "--not", *("--remotes=%s/*" % r for r in remotes)):
             return "unpushed"
     except subprocess.CalledProcessError as e:
         return "ownership" if "dubious ownership" in e.stderr else "git failed"
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        return "time budget" if deadline is not None and time.monotonic() >= deadline else "git failed"
+    except OSError:
         return "git failed"
     return None
 
 
-def checkouts(root, depth=DEPTH):
-    """Directories with a .git under root; symlinks are not followed."""
-    try:
-        entries = sorted((e for e in os.scandir(root) if e.is_dir(follow_symlinks=False)), key=lambda e: e.path)
-    except OSError as e:
-        print("cannot read %s: %s" % (root, e.strerror), file=sys.stderr)
+def find(root, deadline, depth=DEPTH):
+    """(path, reason) for all that is under root. No reason: a checkout, still to
+    be checked. "loose": a file outside any checkout. Symlinks are not followed."""
+    if depth == DEPTH and os.path.lexists(os.path.join(root, ".git")):
+        yield root, None
         return
-    for e in entries:
-        if os.path.lexists(os.path.join(e.path, ".git")):
-            yield e.path
-        elif depth > 1:
-            yield from checkouts(e.path, depth - 1)
+    if time.monotonic() > deadline:
+        yield root, "time budget"
+        return
+    try:
+        with os.scandir(root) as it:
+            entries = sorted(it, key=lambda e: e.path)
+        for e in entries:
+            if e.is_symlink() and e.is_dir():
+                yield e.path, "symlink, not followed"
+            elif not e.is_dir(follow_symlinks=False):
+                yield e.path, "loose"
+            elif os.path.lexists(os.path.join(e.path, ".git")):
+                yield e.path, None
+            elif is_bare(e.path):
+                yield e.path, "bare repository"
+            elif depth > 1:
+                yield from find(e.path, deadline, depth - 1)
+            else:
+                with os.scandir(e.path) as it:
+                    below = list(it)
+                if any(b.is_dir(follow_symlinks=False) for b in below):
+                    yield e.path, "not searched: depth limit"
+                else:
+                    yield from ((b.path, "loose") for b in below)
+    except FileNotFoundError:
+        yield root, "not found"
+    except OSError:
+        yield root, "unreadable"
+
+
+def check(path, reason, counted, idle_days, now, deadline):
+    """(bytes, why not to remove it). One that fails must not end the report."""
+    size = 0
+    try:
+        size, newest, problem = measure(path, counted, deadline)
+        # An unfinished walk means an incomplete size, whatever else the row is.
+        reason = problem if problem == "time budget" else reason or problem or git_reason(path, deadline)
+        if not reason and now - newest < idle_days * 86400:
+            reason = "not idle"
+    except FileNotFoundError:
+        reason = "not found"
+    except OSError:
+        reason = "check failed"
+    return size, reason
 
 
 def scan(roots, idle_days, now, max_seconds=600):
-    """One row per checkout; "skip" is None only when removal is proven safe."""
-    deadline, rows = time.monotonic() + max_seconds, []
+    """One row per checkout, and for what else takes space under the roots;
+    "skip" is None only for a checkout that passed every check."""
+    deadline, rows, listed, counted = time.monotonic() + max_seconds, [], set(), set()
     for root in roots:
-        for path in checkouts(os.path.expanduser(root)):
-            if time.monotonic() > deadline:
-                rows.append({"path": path, "bytes": 0, "skip": "time budget"})
+        root, loose, cut_short = os.path.realpath(os.path.expanduser(root)), 0, False
+        for path, reason in find(root, deadline):
+            if path in listed:
                 continue
-            size, newest, nested, readable = measure(path)
-            skip = ("unreadable" if not readable else "nested repository" if nested else git_reason(path))
-            if not skip and now - newest < idle_days * 86400:
-                skip = "not idle"
-            rows.append({"path": path, "bytes": size, "skip": skip})
+            listed.add(path)
+            size, skip = check(path, reason, counted, idle_days, now, deadline)
+            if reason == "loose":
+                loose += size
+                cut_short |= skip == "time budget"
+            else:
+                rows.append({"path": path, "bytes": size, "skip": skip})
+        if loose or cut_short:
+            rows.append({"path": root, "bytes": loose,
+                         "skip": "time budget" if cut_short else "files outside any checkout"})
     return sorted(rows, key=lambda r: -r["bytes"])
+
+
+def printable(path):
+    """A name with a newline or undecodable bytes must not forge or break a line."""
+    return path if path.isprintable() else ascii(path)
 
 
 def main():
@@ -121,7 +238,7 @@ def main():
     rows = scan(policy["clone_roots"], now["clone_idle_days"], time.time(), policy["max_runtime_seconds"])
     for r in rows:
         print("%8.2f GiB  %s  %s" % (r["bytes"] / 2**30, "SKIP (%s)" % r["skip"] if r["skip"] else "CANDIDATE",
-                                     r["path"]))
+                                     printable(r["path"])))
     print("candidates: %d, %.2f GiB" % (sum(not r["skip"] for r in rows),
                                         sum(r["bytes"] for r in rows if not r["skip"]) / 2**30))
 

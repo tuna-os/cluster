@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -28,11 +29,180 @@ class Policy(unittest.TestCase):
         for free, name in [(40, "normal"), (14, "elevated"), (6, "critical"), (1.2, "emergency")]:
             self.assertEqual(cleanup.tier(tiers, free)["name"], name)
 
-    def test_another_users_checkout_is_reported(self):
-        error = subprocess.CalledProcessError(128, "git", stderr="fatal: detected dubious ownership")
-        with tempfile.TemporaryDirectory() as path, mock.patch.object(cleanup, "git", side_effect=error):
-            os.mkdir(os.path.join(path, ".git"))
-            self.assertEqual(cleanup.git_reason(path), "ownership")
+
+class Scan(unittest.TestCase):
+    """Checkouts with an empty .git and a git that calls them clean and pushed,
+    so that these run where git is not installed."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name).resolve() / "src"
+        self.root.mkdir()
+        patch = mock.patch.object(cleanup, "git", side_effect=self.git)
+        self.git_calls = patch.start()
+        self.addCleanup(patch.stop)
+
+    @staticmethod
+    def git(path, *args, **_):
+        if args[0] == "rev-parse":
+            return "%s\n" % os.path.realpath(path)
+        if args[0] == "remote":
+            return "https://example.invalid/r.git\n" if "get-url" in args else "origin\n"
+        return ""
+
+    def checkout(self, name):
+        path = self.root / name
+        (path / ".git").mkdir(parents=True)
+        return path
+
+    def rows(self, roots=None, **kwargs):
+        rows = cleanup.scan(roots or [str(self.root)], 7, time.time() + 30 * 86400, **kwargs)
+        return {os.path.relpath(r["path"], self.root): r for r in rows}
+
+    def skips(self, **kwargs):
+        return {name: r["skip"] for name, r in self.rows(**kwargs).items()}
+
+    def test_operation_in_progress(self):
+        states = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "MERGE_AUTOSTASH", "CHERRY_PICK_HEAD",
+                  "REVERT_HEAD", "BISECT_LOG", "sequencer", "NOTES_MERGE_PARTIAL", "index.lock"]
+        for state in states:
+            (self.checkout(state) / ".git" / state).write_text("")
+        self.assertEqual(self.skips(), {s: "operation in progress" for s in states})
+
+    def test_nested_repositories_without_a_dot_git(self):
+        bare = self.checkout("bare") / "in.git"
+        (bare / "objects").mkdir(parents=True)
+        (bare / "refs").mkdir()
+        (bare / "HEAD").write_text("ref: refs/heads/main\n")
+        for vcs in [".hg", ".svn", ".jj"]:
+            (self.checkout(vcs[1:]) / "sub" / vcs).mkdir(parents=True)
+        self.assertEqual(self.skips(), {n: "nested repository" for n in ["bare", "hg", "svn", "jj"]})
+
+    def test_symlinked_dot_git(self):
+        path = self.checkout("linked")
+        (path / ".git").rename(self.root.parent / "gitdir")
+        (path / ".git").symlink_to(self.root.parent / "gitdir")
+        self.assertEqual(self.skips(), {"linked": "linked worktree or submodule"})
+
+    def test_git_checks_another_directory(self):
+        self.checkout("elsewhere")
+        self.git_calls.side_effect = lambda path, *a, **k: "/tmp\n" if a[0] == "rev-parse" else self.git(path, *a)
+        self.assertEqual(self.skips(), {"elsewhere": "work tree elsewhere"})
+
+    def test_another_users_checkout_is_reported_without_asking_git(self):
+        self.checkout("theirs")
+        with mock.patch.object(os, "geteuid", return_value=os.geteuid() + 1):
+            self.assertEqual(self.skips()["theirs"], "ownership")
+        self.git_calls.assert_not_called()
+
+    def test_another_users_file_inside_a_checkout(self):
+        (self.checkout("mixed") / "theirs").write_text("x")
+        self.assertEqual(self.with_stat("theirs", st_uid=os.geteuid() + 1), {"mixed": "ownership"})
+
+    def test_mount_inside_a_checkout(self):
+        (self.checkout("mounted") / "mnt").mkdir()
+        self.assertEqual(self.with_stat("mnt", st_dev=-1), {"mounted": "mount point"})
+
+    def with_stat(self, name, **changes):
+        real = os.lstat
+
+        def lstat(path, *args, **kwargs):
+            st = real(path, *args, **kwargs)
+            if os.path.basename(path) != name:
+                return st
+            fields = {f: getattr(st, f) for f in dir(st) if f.startswith("st_")}
+            return types.SimpleNamespace(**{**fields, **changes})
+
+        with mock.patch.object(os, "lstat", lstat):
+            return self.skips()
+
+    def test_hard_links_are_counted_once(self):
+        one, two = self.checkout("one"), self.checkout("two")
+        (one / "big").write_bytes(os.urandom(1 << 20))
+        for link in [one / "a", one / "b", two / "c"]:
+            os.link(one / "big", link)
+        total = sum(r["bytes"] for r in self.rows().values())
+        self.assertGreaterEqual(total, 1 << 20)
+        self.assertLess(total, 2 << 20)
+
+    def test_a_vanished_checkout_does_not_abort_the_report(self):
+        self.checkout("stays")
+        gone = str(self.root / "gone")
+        with mock.patch.object(cleanup, "find", return_value=[(gone, None), (str(self.root / "stays"), None)]):
+            self.assertEqual(self.skips(), {"gone": "not found", "stays": None})
+
+    def test_a_failing_check_does_not_abort_the_report(self):
+        self.checkout("one")
+        with mock.patch.object(cleanup, "git_reason", side_effect=PermissionError):
+            self.assertEqual(self.skips(), {"one": "check failed"})
+
+    def test_everything_under_a_root_is_accounted_for(self):
+        self.checkout("a/b/ok")
+        self.checkout("a/b/c/deep")
+        bare = self.root / "bare.git"
+        (bare / "objects").mkdir(parents=True)
+        (bare / "refs").mkdir()
+        (bare / "HEAD").write_text("ref: refs/heads/main\n")
+        (self.root / "notes").mkdir()
+        (self.root / "notes" / "loose").write_bytes(os.urandom(1 << 20))
+        (self.root / "link").symlink_to(self.root / "a")
+        rows = self.rows()
+        self.assertEqual({n: r["skip"] for n, r in rows.items()}, {
+            "a/b/ok": None, "a/b/c": "not searched: depth limit", "bare.git": "bare repository",
+            "link": "symlink, not followed", ".": "files outside any checkout"})
+        self.assertGreaterEqual(rows["."]["bytes"], 1 << 20)
+
+    def test_missing_root_is_reported(self):
+        rows = cleanup.scan([str(self.root / "no")], 7, time.time())
+        self.assertEqual([r["skip"] for r in rows], ["not found"])
+
+    def test_overlapping_roots_list_a_checkout_once(self):
+        self.checkout("org/one")
+        rows = cleanup.scan([str(self.root), str(self.root / "org")], 7, time.time() + 30 * 86400)
+        self.assertEqual([r["skip"] for r in rows], [None])
+
+    def test_no_time_left(self):
+        self.checkout("one")
+        self.assertEqual(self.skips(max_seconds=0), {".": "time budget"})
+        self.git_calls.assert_not_called()
+
+    def test_time_runs_out_during_a_walk(self):
+        path = self.checkout("slow")
+        for i in range(20):
+            (path / str(i)).write_text("x")
+        clock = [0.0]
+        real = os.lstat
+
+        def lstat(*args, **kwargs):
+            clock[0] += 1
+            return real(*args, **kwargs)
+
+        with mock.patch.object(time, "monotonic", lambda: clock[0]), mock.patch.object(os, "lstat", lstat):
+            self.assertEqual(self.skips(max_seconds=5), {"slow": "time budget"})
+        self.assertLess(clock[0], 10)
+        self.git_calls.assert_not_called()
+
+    def test_loose_files_not_measured_in_time_are_reported(self):
+        (self.root / "loose").write_text("x")
+        with mock.patch.object(cleanup, "find", return_value=[(str(self.root / "loose"), "loose")]):
+            self.assertEqual(self.skips(max_seconds=-1), {".": "time budget"})
+
+    def test_names_cannot_forge_report_lines(self):
+        self.assertEqual(cleanup.printable("/a/b c"), "/a/b c")
+        for name in ["/a\n0 GiB  CANDIDATE  /etc", "/a\udcff"]:
+            self.assertTrue(cleanup.printable(name).isascii())
+            self.assertNotIn("\n", cleanup.printable(name))
+
+
+class GitTimeout(unittest.TestCase):
+    def test_git_gets_no_more_than_the_time_left(self):
+        with mock.patch.object(subprocess, "run") as run:
+            cleanup.git("/x", "status", deadline=time.monotonic() + 5)
+            self.assertLessEqual(run.call_args.kwargs["timeout"], 5)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                cleanup.git("/x", "status", deadline=time.monotonic() - 1)
+            self.assertEqual(run.call_count, 1)
 
 
 # The cluster-validate test image (python:3.12-slim) has no git.
@@ -90,6 +260,37 @@ class Checkouts(unittest.TestCase):
             "nested": "nested repository", "broken": "git failed"})
         # Nothing was deleted.
         self.assertEqual(len(list(self.root.glob("**/file"))), 11)
+
+    def test_paused_rebase_keeps_its_autostash(self):
+        path = self.clone("rebase")
+        git(path, "commit", "-qm", "two", "--allow-empty")
+        git(path, "remote", "set-url", "origin", str(self.remote))
+        git(path, "push", "-q", "origin", "HEAD")
+        git(path, "remote", "set-url", "origin", "https://example.invalid/repo.git")
+        (path / "file").write_text("edited\n")
+        git(path, "-c", "sequence.editor=sed -i 1ibreak", "rebase", "-q", "-i", "--autostash", "HEAD~1")
+        self.assertEqual((path / "file").read_text(), "one\n")
+        self.assertEqual(self.scan(), {"rebase": "operation in progress"})
+
+    def test_config_cannot_hide_changes(self):
+        path = self.clone("worktree-config")
+        other = self.root.parent / "other"
+        other.mkdir()
+        (other / "file").write_text("one\n")
+        (path / "file").write_text("two\n")
+        git(path, "config", "core.worktree", str(other))
+        mode = self.clone("mode")
+        git(mode, "config", "core.fileMode", "false")
+        (mode / "file").chmod(0o755)
+        self.assertEqual(self.scan(), {"worktree-config": "work tree elsewhere", "mode": "dirty"})
+
+    def test_ref_to_a_bare_object_is_not_proven_pushed(self):
+        path = self.clone("blob")
+        (self.root.parent / "only").write_text("only here\n")
+        blob = subprocess.run(["git", "-C", str(path), "hash-object", "-w", str(self.root.parent / "only")],
+                              check=True, capture_output=True, text=True, env=ENV).stdout.strip()
+        git(path, "update-ref", "refs/keep/blob", blob)
+        self.assertEqual(self.scan(), {"blob": "unpushed"})
 
     def test_recently_touched_checkout_is_skipped(self):
         self.clone("fresh")

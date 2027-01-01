@@ -4,8 +4,8 @@ Disk cleanup for karnataka's `/var` (tuna-os/cluster#328). Host scripts, not a
 Flux layer.
 
 So far it only reports: `disk-cleanup.py` picks the pressure tier from the free
-space and lists the checkouts under the allowlisted roots, largest first. It
-deletes nothing. Budgets, tiers and roots are in [`policy.json`](policy.json).
+space and lists what is under the allowlisted roots, largest first. It deletes
+nothing. Budgets, tiers and roots are in [`policy.json`](policy.json).
 
 | Tier | `/var` free | Checkout idle for | Why this threshold |
 |---|---|---|---|
@@ -14,18 +14,32 @@ deletes nothing. Budgets, tiers and roots are in [`policy.json`](policy.json).
 | critical | under 7% | 2 days | about 64 GiB, under the 100G health gate |
 | emergency | under 3% | 2 days | about 27 GiB: a few builds from full |
 
-A checkout is a `CANDIDATE` only when it is idle and git proves it clean, with
-no stash and every local ref on a network remote. Anything else is a `SKIP`
-with the reason, also when the check itself fails. A checkout another user owns
-shows as `ownership`.
+A checkout is a `CANDIDATE` only when it passes every check: idle, owned by the
+user who runs the script, no operation in progress, no other repository or mount
+inside it, and clean with no stash and every local ref on a network remote.
+Anything else is a `SKIP` with the reason, also when the check itself fails.
 
-Run on karnataka as james:
+Directories up to three levels below a root are searched. Bare repositories,
+symlinked directories, directories not searched because of the depth limit and
+files outside any checkout are listed as `SKIP` too. A hard linked file is
+counted once per run, for the first path that has it, and removing that path
+frees nothing while another link is left. Extents shared by reflinks are counted
+in full.
+
+`max_runtime_seconds` bounds the run: what is not checked by then shows as
+`time budget`, and its size is incomplete.
+
+Run on karnataka as james, at low CPU and IO priority:
 
 ```sh
-python3 infrastructure/host-cleanup/disk-cleanup.py
+nice -n 19 ionice -c3 python3 infrastructure/host-cleanup/disk-cleanup.py
 ```
 
-Before anything is deleted, the removing step must also: fetch with `--prune`
-(the check trusts the last fetch), skip checkouts a process or container is
-using, and decide what happens to ignored files (they do not make a checkout
-dirty).
+Before anything is deleted, the removing step must also:
+
+- fetch with `--prune` (the check trusts the last fetch);
+- skip checkouts that a process or container is using, or whose objects another
+  repository borrows;
+- decide what happens to what does not make a checkout dirty or unpushed:
+  ignored files such as `.env`, commits only the reflog reaches, local annotated
+  tags on pushed commits, and local config and hooks.
