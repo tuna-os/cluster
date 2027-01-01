@@ -5,12 +5,17 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import stat
 import subprocess
 import time
 
 # How deep under a clone root a checkout is looked for (root/org/group/repo).
 DEPTH = 3
+
+# The kernel's list of what is mounted where. A bind mount of the same
+# filesystem has the same device number, so only this list shows it.
+MOUNTINFO = "/proc/self/mountinfo"
 
 # Files in .git that mean an operation stopped half way, or is still running. It
 # may hold the only copy of some work, such as the autostash of a paused rebase.
@@ -27,6 +32,16 @@ def tier(tiers, free_pct):
     return next(t for t in tiers if free_pct < t["below_free_pct"])
 
 
+def mount_points():
+    with open(MOUNTINFO, "rb") as f:
+        # Space, tab, newline and backslash are written as three octal digits.
+        return {os.fsdecode(re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), line.split()[4])) for line in f}
+
+
+def within(path, parent):
+    return path == parent or path.startswith(parent.rstrip(os.sep) + os.sep)
+
+
 def git(path, *args, deadline=None):
     """Output of a read-only git command, which gets no more than the time left."""
     timeout = 60 if deadline is None else min(60, deadline - time.monotonic())
@@ -36,9 +51,14 @@ def git(path, *args, deadline=None):
     # C locale for the message matched below; no index refresh, so nothing is written.
     # Grafts, like replace refs, can make an unpushed commit look reachable from a remote.
     env.update(LC_ALL="C", GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE=os.devnull)
-    # Settings under which status could miss a change, whatever the config says.
+    # A partial clone fetches a missing object with whatever its config names, such
+    # as core.sshCommand. No transport is allowed, for git too old for NO_LAZY_FETCH.
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+    # Settings under which status could miss a change, or a command could run a
+    # program the checkout names (fsmonitor, gpg), whatever the config says.
     config = ("core.fsmonitor=false", "core.untrackedCache=false", "core.fileMode=true",
-              "core.symlinks=true", "core.ignoreCase=false", "core.checkStat=default", "core.trustCtime=true")
+              "core.symlinks=true", "core.ignoreCase=false", "core.checkStat=default", "core.trustCtime=true",
+              "log.showSignature=false")
     return subprocess.run(["git", *(a for c in config for a in ("-c", c)), "-C", path, *args], env=env,
                           capture_output=True, text=True, errors="replace", check=True, timeout=timeout).stdout
 
@@ -48,7 +68,7 @@ def is_bare(path):
             and os.path.isdir(os.path.join(path, "refs")))
 
 
-def measure(path, counted, deadline):
+def measure(path, counted, deadline, mounts=frozenset()):
     """(bytes, newest mtime, why what is on disk rules out removal). A hard
     linked file is counted once for all calls that share "counted"."""
     top, euid = os.lstat(path), os.geteuid()
@@ -83,7 +103,7 @@ def measure(path, counted, deadline):
                 except OSError:
                     found.add("unreadable")
                     continue
-                if st.st_dev != top.st_dev:
+                if st.st_dev != top.st_dev or os.path.join(parent, name) in mounts:
                     found.add("mount point")
                     if name in dirs:
                         dirs.remove(name)
@@ -93,6 +113,8 @@ def measure(path, counted, deadline):
     if time.monotonic() > deadline:
         return 0, newest, "time budget"
     add(top)
+    if path in mounts:
+        found.add("mount point")
     # os.walk would follow a symlink given as its starting point.
     if stat.S_ISDIR(top.st_mode):
         walk()
@@ -122,15 +144,16 @@ def git_reason(path, deadline=None):
         # core.worktree makes every command below look at another directory.
         if os.path.realpath(run("rev-parse", "--show-toplevel").rstrip("\n")) != os.path.realpath(path):
             return "work tree elsewhere"
+        # status runs the clean filter of a changed file: a program the checkout
+        # names, which can also map the edit back to what is committed. No -c turns
+        # off a filter of any name, so list the files that have one, and stop first.
+        if run("ls-files", "--", ":(exclude,attr:!filter)"):
+            return "filtered files"
         if run("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"):
             return "dirty"
         # Lower case: assume-unchanged. S: skip-worktree. status shows neither.
         if any(l[0].islower() or l[0] == "S" for l in run("ls-files", "-v").splitlines()):
             return "hidden changes"
-        # A clean filter can map an edit back to what is committed, and no -c turns
-        # off a filter of any name. This lists the files that have one.
-        if run("ls-files", "--", ":(exclude,attr:!filter)"):
-            return "filtered files"
         if run("stash", "list"):
             return "stash"
         # A remote that is another directory here may be removed as well.
@@ -200,11 +223,11 @@ def find(root, deadline, depth=DEPTH):
             yield e.path, "unreadable"
 
 
-def check(path, reason, counted, idle_days, now, deadline):
+def check(path, reason, counted, idle_days, now, deadline, mounts):
     """(bytes, why not to remove it). One that fails must not end the report."""
     size = 0
     try:
-        size, newest, problem = measure(path, counted, deadline)
+        size, newest, problem = measure(path, counted, deadline, mounts)
         # An unfinished walk means an incomplete size, whatever else the row is.
         reason = problem if problem == "time budget" else reason or problem or git_reason(path, deadline)
         if not reason and now - newest < idle_days * 86400:
@@ -220,13 +243,18 @@ def scan(roots, idle_days, now, max_seconds=600):
     """One row per checkout, and for what else takes space under the roots;
     "skip" is None only for a checkout that passed every check."""
     deadline, rows, listed, counted = time.monotonic() + max_seconds, [], set(), set()
+    mounts = mount_points()
     for root in roots:
         root, loose, cut_short = os.path.realpath(os.path.expanduser(root)), 0, False
+        # A root may be on a mount. One below it leads to what is kept elsewhere.
+        below = [m for m in mounts if m != root and within(m, root)]
         for path, reason in find(root, deadline):
             if path in listed:
                 continue
             listed.add(path)
-            size, skip = check(path, reason, counted, idle_days, now, deadline)
+            if reason is None and any(within(path, m) for m in below):
+                reason = "mount point"
+            size, skip = check(path, reason, counted, idle_days, now, deadline, mounts)
             # A loose file that could not be examined gets its own row.
             if reason == "loose" and skip in ("loose", "time budget"):
                 loose += size

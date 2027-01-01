@@ -104,6 +104,45 @@ class Scan(unittest.TestCase):
         (self.checkout("mounted") / "mnt").mkdir()
         self.assertEqual(self.with_stat("mnt", st_dev=-1), {"mounted": "mount point"})
 
+    def with_mounts(self, *points):
+        """Scan with these in the mount table, all on the one device, as bind mounts are."""
+        table = self.root.parent / "mountinfo"
+        table.write_text("".join("36 35 8:1 /a %s rw,relatime shared:1 - ext4 /dev/sda1 rw\n"
+                                 % str(p).replace("\\", "\\134").replace(" ", "\\040") for p in points))
+        with mock.patch.object(cleanup, "MOUNTINFO", str(table), create=True):
+            return self.rows()
+
+    def test_bind_mount_inside_a_checkout(self):
+        (self.checkout("a dir") / "mnt").mkdir()
+        (self.root / "a dir" / "mnt" / "big").write_bytes(os.urandom(1 << 20))
+        (self.checkout("file") / "one").write_text("x")
+        self.checkout("git-dir")
+        self.checkout("itself")
+        self.checkout("plain")
+        self.checkout("plain-too")
+        rows = self.with_mounts(self.root / "a dir" / "mnt", self.root / "file" / "one",
+                                self.root / "git-dir" / ".git", self.root / "itself")
+        self.assertEqual({n: r["skip"] for n, r in rows.items()}, {
+            "a dir": "mount point", "file": "mount point", "git-dir": "mount point", "itself": "mount point",
+            "plain": None, "plain-too": None})
+        # What is mounted there is not the checkout's to free.
+        self.assertLess(rows["a dir"]["bytes"], 1 << 20)
+
+    def test_checkout_reached_through_a_mount_under_a_root(self):
+        self.checkout("org/one")
+        self.assertEqual(self.with_mounts(self.root / "org")["org/one"]["skip"], "mount point")
+
+    def test_a_root_may_be_on_a_mount(self):
+        self.checkout("one")
+        self.assertEqual(self.with_mounts("/", self.root.parent, self.root)["one"]["skip"], None)
+
+    def test_status_does_not_run_on_a_filtered_checkout(self):
+        self.checkout("filtered")
+        self.git_calls.side_effect = lambda path, *a, **k: (
+            "file\n" if a[:2] == ("ls-files", "--") else self.git(path, *a))
+        self.assertEqual(self.skips(), {"filtered": "filtered files"})
+        self.assertNotIn("status", [c.args[1] for c in self.git_calls.call_args_list])
+
     def with_stat(self, name, **changes):
         real = os.lstat
 
@@ -336,13 +375,53 @@ class Checkouts(unittest.TestCase):
         os.utime(stat_only / "file", (old, old))
         self.assertEqual(self.scan(), {"worktree-config": "work tree elsewhere", "mode": "dirty", "stat": "dirty"})
 
+    def marker_command(self, then):
+        """A shell command for a checkout's config, and the file it leaves if it ever runs."""
+        marker = self.root.parent / "ran"
+        return "touch '%s'; %s" % (marker, then), marker
+
     def test_a_clean_filter_can_hide_changes(self):
         path = self.clone("filter")
-        git(path, "config", "filter.x.clean", "sed s/six/one/")
+        command, marker = self.marker_command("sed s/six/one/")
+        git(path, "config", "filter.x.clean", command)
         (path / ".git" / "info" / "attributes").write_text("file filter=x\n")
         time.sleep(1.1)
         (path / "file").write_text("six\n")
         self.assertEqual(self.scan(), {"filter": "filtered files"})
+        self.assertFalse(marker.exists())
+
+    def test_signature_display_does_not_run_the_checkouts_gpg(self):
+        path = self.clone("signed")
+        command, marker = self.marker_command("exit 1")
+        program = self.root.parent / "gpg"
+        program.write_text("#!/bin/sh\n%s\n" % command)
+        program.chmod(0o755)
+
+        def out(*args, **kwargs):
+            return subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, text=True,
+                                  env=ENV, **kwargs).stdout
+
+        header, message = out("cat-file", "commit", "HEAD").split("\n\n", 1)
+        signed = "%s\ngpgsig -----BEGIN PGP SIGNATURE-----\n x\n -----END PGP SIGNATURE-----\n\n%s" % (header, message)
+        git(path, "update-ref", "--create-reflog", "refs/stash", out("hash-object", "-t", "commit", "-w", "--stdin", input=signed).strip())
+        git(path, "config", "gpg.program", str(program))
+        git(path, "config", "log.showSignature", "true")
+        self.assertEqual(self.scan(), {"signed": "stash"})
+        self.assertFalse(marker.exists())
+
+    def test_a_partial_clone_does_not_fetch(self):
+        path = self.clone("partial")
+        command, marker = self.marker_command("false")
+        git(path, "config", "core.repositoryFormatVersion", "1")
+        git(path, "config", "extensions.partialClone", "origin")
+        git(path, "config", "remote.origin.promisor", "true")
+        git(path, "config", "remote.origin.url", "ssh://example.invalid/repo.git")
+        git(path, "config", "core.sshCommand", command)
+        head = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], check=True, capture_output=True,
+                              text=True, env=ENV).stdout.strip()
+        (path / ".git" / "objects" / head[:2] / head[2:]).unlink()
+        self.assertEqual(self.scan(), {"partial": "git failed"})
+        self.assertFalse(marker.exists())
 
     def test_grafts_cannot_make_commits_look_pushed(self):
         path = self.clone("graft")

@@ -15,11 +15,16 @@ nothing. Budgets, tiers and roots are in [`policy.json`](policy.json).
 | emergency | under 3% | 2 days | about 27 GiB: a few builds from full |
 
 A checkout is a `CANDIDATE` only when it passes every check: idle, owned by the
-user who runs the script, no operation in progress, no other repository or mount
-inside it, no tracked file with a `filter` attribute (a clean filter can hide an
+user who runs the script, no operation in progress, no other repository inside
+it, no mount at or inside it or between it and the root, no tracked file with a `filter` attribute (a clean filter can hide an
 edit, so Git LFS checkouts are skipped too), and clean with no stash and every
 local ref on a network remote.
 Anything else is a `SKIP` with the reason, also when the check itself fails.
+
+The scan reads checkouts that it did not write, so it runs no program their
+config names: no fsmonitor, clean filter or signature check, and no fetch of a
+missing object in a partial clone. Mounts are read from `/proc/self/mountinfo`,
+because a bind mount of the same filesystem has the same device number.
 
 Directories up to three levels below a root are searched. Bare repositories,
 symlinked directories, directories not searched because of the depth limit and
@@ -45,4 +50,6 @@ Before anything is deleted, the removing step must also:
   repository borrows;
 - decide what happens to what does not make a checkout dirty or unpushed:
   ignored files such as `.env`, commits only the reflog reaches, local annotated
-  tags on pushed commits, and local config and hooks.
+  tags on pushed commits, and local config and hooks;
+- decide about byte differences that `status` converts away, such as line
+  endings, `ident` and `working-tree-encoding`.
