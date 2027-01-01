@@ -20,10 +20,9 @@
    ]
   },
   {
-   "created_at": "2026-12-31T23:47:00Z",
+   "created_at": "2027-01-01T00:47:00Z",
    "log": [
-    "gtk-office-suite-cache: 31509840 KiB used, cap 40 GiB, max age 7 d",
-    "gtk-office-suite-cache: 27742408 KiB after age prune",
+    "gtk-office-suite-cache: in use by gtk-office-suite-test-9l97q-test-pod, skipped",
     "total delete failures: 0",
     "total unmet caps: 0"
    ],
@@ -56,18 +55,11 @@
  },
  "findings": [
   {
-   "fp": "disk/karnataka/root",
-   "issue": "https://github.com/tuna-os/cluster/issues/325",
-   "repo": "tuna-os/cluster",
-   "section": "nodes",
-   "title": "Disk root on karnataka 80% full"
-  },
-  {
    "fp": "var/karnataka",
    "issue": "https://github.com/tuna-os/cluster/issues/313",
    "repo": "tuna-os/cluster",
    "section": "host",
-   "title": "/var on karnataka has 10 GiB free"
+   "title": "/var on karnataka has 13 GiB free"
   }
  ],
  "flux": {
@@ -76,7 +68,7 @@
   "ready": 13,
   "suspended": 1
  },
- "generated_at": "2027-01-01T00:37:01Z",
+ "generated_at": "2027-01-01T01:07:01Z",
  "host": {
   "ci_cost": {
    "columns": [
@@ -863,7 +855,7 @@
    ],
    "rows_total": 47
   },
-  "generated_at": "2027-01-01T00:32:00Z",
+  "generated_at": "2027-01-01T01:02:00Z",
   "headroom": {
    "disk_containerd_gib": 62.8,
    "disk_du_measured_at": "2027-01-01T00:23:58Z",
@@ -879,16 +871,16 @@
    "disk_other_gib": 659.7,
    "disk_pool_gib": 0.0,
    "disk_used_gib": 728.4,
-   "measured_at": "2027-01-01T00:31:07Z",
-   "mem_available_gib": 43.8,
-   "node_bihar": "cpu 25%, mem 15%",
-   "node_karnataka": "cpu 27%, mem 59%",
-   "psi_io_some_avg10": "5.02",
-   "psi_mem_some_avg10": "1.55",
+   "measured_at": "2027-01-01T01:01:13Z",
+   "mem_available_gib": 47.6,
+   "node_bihar": "cpu 39%, mem 17%",
+   "node_karnataka": "cpu 41%, mem 56%",
+   "psi_io_some_avg10": "1.73",
+   "psi_mem_some_avg10": "0.00",
    "swap_total_mib": "8191",
    "swap_used_mib": "8191",
-   "tmp_used_pct": "60",
-   "var_free_gib": "10",
+   "tmp_used_pct": "63",
+   "var_free_gib": "13",
    "warnings": [
     "swap>=80%",
     "/tmp>=60%",
@@ -912,22 +904,22 @@
  "nodes": {
   "bihar": {
    "cpu_alloc_cores": 24.0,
-   "cpu_requested_cores": 3.3,
-   "cpu_requested_pct": 14,
+   "cpu_requested_cores": 3.8,
+   "cpu_requested_pct": 16,
    "cpu_requests_by_namespace": {
     "(other namespaces)": 0.6,
     "build-cache": 0.1,
-    "hive-lite": 2.2,
+    "hive-lite": 2.8,
     "registry-cache": 0.3
    },
-   "cpu_used_mean_pct": 19,
-   "cpu_used_pct": 21,
+   "cpu_used_mean_pct": 20,
+   "cpu_used_pct": 8,
    "cpu_used_window_min": 90,
    "mem_alloc_gib": 62.6,
-   "mem_requested_gib": 8.8,
-   "mem_requested_pct": 14,
-   "mem_used_gib": 17.1,
-   "mem_used_pct": 27
+   "mem_requested_gib": 9.8,
+   "mem_requested_pct": 16,
+   "mem_used_gib": 10.5,
+   "mem_used_pct": 17
   },
   "karnataka": {
    "cpu_alloc_cores": 28.0,
@@ -942,13 +934,13 @@
     "namespace-lister": 0.1
    },
    "cpu_used_mean_pct": 28,
-   "cpu_used_pct": 52,
+   "cpu_used_pct": 18,
    "cpu_used_window_min": 90,
    "mem_alloc_gib": 111.0,
    "mem_requested_gib": 14.5,
    "mem_requested_pct": 13,
-   "mem_used_gib": 63.1,
-   "mem_used_pct": 57
+   "mem_used_gib": 60.8,
+   "mem_used_pct": 55
   }
  },
  "notes": [],
@@ -958,13 +950,13 @@
     "tuna-os/cluster": {
      "last_1h": {
       "max": 0.0,
-      "n": 6,
+      "n": 8,
       "p50": 0.0,
       "p90": 0.0
      },
      "last_24h": {
       "max": 0.0,
-      "n": 40,
+      "n": 39,
       "p50": 0.0,
       "p90": 0.0
      },
@@ -974,13 +966,13 @@
     "tuna-os/gtk-office-suite": {
      "last_1h": {
       "max": 0.0,
-      "n": 17,
+      "n": 22,
       "p50": 0.0,
       "p90": 0.0
      },
      "last_24h": {
       "max": 1.4,
-      "n": 166,
+      "n": 177,
       "p50": 0.0,
       "p90": 0.0
      },
@@ -996,7 +988,7 @@
      },
      "last_24h": {
       "max": 0.0,
-      "n": 117,
+      "n": 113,
       "p50": 0.0,
       "p90": 0.0
      },
@@ -1036,7 +1028,7 @@
      "pending_now": 0
     }
    },
-   "history_from_at": "2026-12-31T00:37:00Z"
+   "history_from_at": "2026-12-31T01:13:00Z"
   }
  },
  "pac_queue": {
@@ -1044,19 +1036,19 @@
    "by_repo_24h": {
     "tuna-os/cluster": {
      "max": 0.8,
-     "n": 40,
+     "n": 39,
      "p50": 0.1,
      "p90": 0.1
     },
     "tuna-os/gtk-office-suite": {
      "max": 1.2,
-     "n": 247,
+     "n": 265,
      "p50": 0.1,
      "p90": 0.1
     },
     "tuna-os/installer": {
      "max": 1.6,
-     "n": 116,
+     "n": 112,
      "p50": 0.1,
      "p90": 0.1
     },
@@ -1073,16 +1065,16 @@
      "p90": 0.1
     }
    },
-   "history_from_at": "2026-12-31T00:38:00Z",
+   "history_from_at": "2026-12-31T01:13:00Z",
    "last_1h": {
-    "max": 0.1,
-    "n": 41,
+    "max": 0.2,
+    "n": 51,
     "p50": 0.1,
     "p90": 0.1
    },
    "last_24h": {
     "max": 1.6,
-    "n": 624,
+    "n": 637,
     "p50": 0.1,
     "p90": 0.1
    },
@@ -1092,21 +1084,21 @@
  "pac_runs_24h": {
   "tuna-os/cluster": {
    "cancelled": 0,
-   "failed": 2,
-   "failed_pct": 5,
-   "ok": 38,
-   "ok_pct": 95,
-   "runs": 40,
+   "failed": 0,
+   "failed_pct": 0,
+   "ok": 39,
+   "ok_pct": 100,
+   "runs": 39,
    "timeout": 0,
    "timeout_pct": 0
   },
   "tuna-os/gtk-office-suite": {
    "cancelled": 5,
-   "failed": 5,
-   "failed_pct": 3,
-   "ok": 152,
-   "ok_pct": 97,
-   "runs": 162,
+   "failed": 6,
+   "failed_pct": 4,
+   "ok": 162,
+   "ok_pct": 96,
+   "runs": 173,
    "timeout": 0,
    "timeout_pct": 0
   },
@@ -1114,9 +1106,9 @@
    "cancelled": 0,
    "failed": 1,
    "failed_pct": 1,
-   "ok": 115,
+   "ok": 111,
    "ok_pct": 99,
-   "runs": 116,
+   "runs": 112,
    "timeout": 0,
    "timeout_pct": 0
   },
@@ -1146,12 +1138,12 @@
  "pvc": [
   {
    "capacity_gib": 915.8,
-   "inodes_pct": 18,
+   "inodes_pct": 16,
    "name": "konflux-zot-data",
    "namespace": "default-tenant",
    "node": "karnataka",
-   "used_gib": 732.5,
-   "used_pct": 80
+   "used_gib": 709.9,
+   "used_pct": 78
   },
   {
    "capacity_gib": 1903.7,
@@ -1159,7 +1151,7 @@
    "name": "sccache",
    "namespace": "build-cache",
    "node": "bihar",
-   "used_gib": 1049.1,
+   "used_gib": 1050.4,
    "used_pct": 55
   },
   {
@@ -1168,7 +1160,7 @@
    "name": "zot-build-cache",
    "namespace": "registry-cache",
    "node": "bihar",
-   "used_gib": 1049.1,
+   "used_gib": 1050.1,
    "used_pct": 55
   },
   {
@@ -1177,7 +1169,7 @@
    "name": "zot-data",
    "namespace": "registry-cache",
    "node": "bihar",
-   "used_gib": 1049.1,
+   "used_gib": 1050.1,
    "used_pct": 55
   },
   {
@@ -1186,8 +1178,8 @@
    "name": "hive-lite-cache-bihar",
    "namespace": "hive-lite",
    "node": "bihar",
-   "used_gib": 340.3,
-   "used_pct": 18
+   "used_gib": 345.9,
+   "used_pct": 19
   },
   {
    "capacity_gib": 1861.9,
@@ -1195,8 +1187,8 @@
    "name": "reef-data-bihar",
    "namespace": "hive-lite",
    "node": "bihar",
-   "used_gib": 340.3,
-   "used_pct": 18
+   "used_gib": 345.9,
+   "used_pct": 19
   }
  ],
  "quota": [
@@ -1217,13 +1209,13 @@
    "resources": {
     "limits.cpu": {
      "hard": "48",
-     "pct": 21,
-     "used": "10"
+     "pct": 25,
+     "used": "12"
     },
     "limits.memory": {
      "hard": "256Gi",
-     "pct": 20,
-     "used": "52Gi"
+     "pct": 25,
+     "used": "64Gi"
     },
     "persistentvolumeclaims": {
      "hard": "6",
@@ -1232,18 +1224,18 @@
     },
     "pods": {
      "hard": "24",
-     "pct": 21,
-     "used": "5"
+     "pct": 25,
+     "used": "6"
     },
     "requests.cpu": {
      "hard": "8",
-     "pct": 28,
-     "used": "2250m"
+     "pct": 34,
+     "used": "2750m"
     },
     "requests.memory": {
      "hard": "16Gi",
-     "pct": 27,
-     "used": "4352Mi"
+     "pct": 33,
+     "used": "5376Mi"
     }
    }
   },
