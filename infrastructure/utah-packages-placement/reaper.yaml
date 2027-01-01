@@ -6,6 +6,11 @@
 # the result; only the pod goes. Running pods have no Succeeded/Failed phase
 # and are never touched.
 #
+# A finished run also keeps its konflux-scratch source volume until
+# pruner.yaml deletes the run, 6 h later, on karnataka's scratch disk
+# (tuna-os/cluster#295). The claim is deleted here instead: nothing reads it
+# once the run has a completionTime. Claims of running runs stay.
+#
 # A failed pod's logs are the only record of why the build failed (mesa and
 # linux-firmware on 2026-12-24 left none), so the end of each failed step's
 # log is first saved in ConfigMap faillog-<pod>. The PipelineRun owns it, so
@@ -30,6 +35,12 @@ rules:
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [create]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [list, delete]
+  - apiGroups: [tekton.dev]
+    resources: [pipelineruns]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -105,4 +116,14 @@ spec:
                       if [ "$phase" = Failed ]; then save_log "$pod" </dev/null || true; fi
                       kubectl delete -n default-tenant "$pod" --ignore-not-found --wait=false
                     done
+                  done
+                  # Pod-owned claims (mock-root) have no run and go with the pod.
+                  kubectl get persistentvolumeclaims -n default-tenant -o jsonpath='{range .items[?(@.spec.storageClassName=="konflux-scratch")]}{.metadata.name} {.metadata.ownerReferences[?(@.kind=="PipelineRun")].name} {.metadata.ownerReferences[?(@.kind=="PipelineRun")].uid}{"\n"}{end}' |
+                  while read -r pvc run uid; do
+                    [ -n "$uid" ] || continue
+                    state=$(kubectl get pipelinerun "$run" -n default-tenant --ignore-not-found \
+                      -o jsonpath='{.metadata.uid} {.status.completionTime}' </dev/null)
+                    case $state in
+                      "$uid "?*) kubectl delete persistentvolumeclaim -n default-tenant "$pvc" --ignore-not-found --wait=false </dev/null ;;
+                    esac
                   done
