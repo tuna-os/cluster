@@ -1,0 +1,13 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["local>tuna-os/.github"],
+  "flux": {"managerFilePatterns": ["/(^|/)(apps|clusters|components|infrastructure)/.+\\.ya?ml$/"]},
+  "kubernetes": {"managerFilePatterns": ["/(^|/)(apps|clusters|components|infrastructure)/.+\\.ya?ml$/"]},
+  "packageRules": [
+    {
+      "description": "This is a live cluster with mail and databases: a person takes major upgrades.",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    }
+  ]
+}
