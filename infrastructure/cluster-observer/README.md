@@ -35,7 +35,7 @@ the next run reads them (the ConfigMap is mounted).
 | `pvc/<ns>/<name>` | a PVC >= 85% full, bytes or inodes (kubelet stats/summary). Bytes are not filed for a volume of the scratch storage class, or one the size of its node's root filesystem: it reports a shared filesystem that `disk/...` watches (while that collector is on with a threshold no higher). Such a volume stays in the report's PVC table | tuna-os/cluster |
 | `disk/<node>/<root\|tuna-ci-scratch>` | the node root filesystem (kubelet `node.fs`) or the tuna-ci-scratch volume >= 80% used (`disk.used_pct`). The scratch figure is the filesystem behind PVCs of storage class `tuna-ci-scratch`, so it is only measured on a node while such a PVC is mounted there. When root is filed and the scratch volume has the same capacity as the root filesystem, they are one filesystem: only `disk/<node>/root` is filed, and its body says it covers the scratch volume. A scratch issue that is already open is then closed as a duplicate (`not_planned`), with a comment that names the root issue and says the signal has not cleared; it stays open while root has no issue yet. Both rows stay in the report, and the kill-switch check still looks at both. At >= 90% (`disk.killswitch_pct`) on a node in `disk.killswitch_nodes` the kill-switch fires, see below. karnataka's root is the shared scratch disk, where kubelet image GC only starts at 87% (see [`docs/control-plane.md`](../../docs/control-plane.md)), so use in the low 70s is expected; the alert at 80% still comes before image GC and the 90% kill-switch. A local-path PVC on karnataka, such as `default-tenant/konflux-zot-data`, reports the usage of the whole filesystem, so its figure in the PVC table is not the size of that volume | tuna-os/cluster |
 | `var/karnataka` | karnataka's `/var` has less than 100 GiB free (`var.min_free_gib`), from `var_free_gib` in the [host data](#host-data-karnataka). With the ConfigMap or `headroom.log` older than `report.host_stale_minutes` (60), or no figure, the collector errors: nothing is filed and an open issue stays open | tuna-os/cluster |
-| `cache/<name>` | a PaC cache volume on karnataka's `/var` (`tuna-desktop`, `gtk-office-suite`) is more than 10 GiB (`cache.margin_gib`) over its cap (`cache.caps_gib`, the same as `caps-karnataka` of the [pruner](../pac-tuna-os/cache-pruner.yaml); a test checks it; the pruner's `hive-lite-cache` line is not observed), from `cache_*_gib` in the [host data](#host-data-karnataka). With the ConfigMap older than `report.host_stale_minutes`, the `du` measurement older than `cache.du_stale_hours` (13, two `du` intervals) or a size missing, the collector errors: an open issue stays open. A cache whose size is there is still filed | tuna-os/cluster |
+| `cache/<name>` | a PaC cache volume on karnataka's `/var` (`tuna-desktop`, `gtk-office-suite`) is more than 10 GiB (`cache.margin_gib`) over its cap (`cache.caps_gib`, the same as `caps-karnataka` of the [pruner](../pac-tuna-os/cache-pruner.yaml); a test checks it; the pruner's `hive-lite-cache` line is not observed), from the sizes in the log of karnataka's newest [pruner pod](#pac-cache-pruner): each volume's last size line (`after cap prune`, else `after age prune`, else `used, cap`). A `Failed` pod counts, as the pruner exits 1 on an unmet cap. With no such pod, one created more than `cache.pod_stale_hours` (3) ago, a log that cannot be read or is cut off, or a size missing (also in a pod still running), the collector errors: an open issue stays open. A cache whose size is there is still filed | tuna-os/cluster |
 | `node-restart/<node>` | 2+ kubelet `Starting` events (one per k3s start) in 24 h. Starts more than 5 minutes older than the Node object are not counted: a node that left and joined again under the same name, such as the AWS spot machine `aws-utah`, has not restarted | tuna-os/cluster |
 | `node-condition/<node>/<type>` | Ready not True, or Memory/Disk/PID pressure | tuna-os/cluster |
 
@@ -149,6 +149,7 @@ every issue body links to its section of `reports/latest.md`.
 | Flux (`#flux`) | Ready / not Ready / suspended, and the not-Ready ones | Flux objects |
 | k3s restarts (`#k3s-restarts`) | k3s starts per node in 24 h, bad node conditions | kubelet events; kept in state |
 | Host (`#host`) | karnataka memory (and what holds it), swap, PSI, /tmp, /var | host data ConfigMap |
+| PaC cache pruner (`#cache-pruner`) | each node's newest pruner pod and the summary lines of its log (see [below](#pac-cache-pruner)) | pods, pod logs |
 | CI cost (`#ci-cost`) | per-repo GitHub-vs-cluster CI cost table | host data ConfigMap |
 
 Where it goes:
@@ -176,6 +177,26 @@ appears. If the namespace list cannot be read, nothing is published.
 
 Settings are under `"report"` in `config.json` (`min_hours`,
 `daily_keep_days`, `merge_wait_seconds`, the check name and app id).
+
+### PaC cache pruner
+
+The `cache-pruner` collector adds the section **PaC cache pruner**
+(`cache_pruner` in `latest.json`). It files no finding and no issue (the
+`cache` collector reads karnataka's log itself for its `cache/<name>`
+findings). For
+karnataka and bihar it takes the newest pod in `pac-tuna-os` owned by a
+`pac-cache-pruner-<node>-...` Job of the
+[pruner](../pac-tuna-os/cache-pruner.yaml) and shows its creation time, phase
+and each container's waiting or terminated reason, so a pod stuck in
+`ContainerCreating` (a missing hostPath) shows. A node without such a pod is
+listed as having none.
+
+From the pod's log it copies only the per-volume summaries (`KiB used, cap`,
+`KiB after age prune`, `KiB after cap prune`, `remains over cap`, `in use by`,
+`in use, stopped`, `slots-locked`, `cannot list pods, nothing deleted`,
+`not mounted`) and the two `total` lines, at most 40 per node. Slots `locked by
+a run` become a count per volume. No file path is copied. A log that cannot be
+read is noted in that node's row.
 
 ### Host data (karnataka)
 

@@ -13,6 +13,7 @@
     "disk",
     "var",
     "cache",
+    "cache-pruner",
     "nodes"
   ],
   "github": {
@@ -139,7 +140,7 @@
       "gtk-office-suite": 20
     },
     "margin_gib": 10,
-    "du_stale_hours": 13
+    "pod_stale_hours": 3
   },
   "run_comment": {
     "namespace": "pac-tuna-os",

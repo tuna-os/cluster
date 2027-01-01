@@ -1062,36 +1062,79 @@ class Observer:
                               % (free, least, head["measured_at"])],
                              "`/var` on karnataka has at least %s GiB free." % least))
 
-    # -- karnataka's PaC cache volumes, from the host data -------------------
+    # -- karnataka's PaC cache volumes, from the pruner's log -----------------
+    def pruner_pod(self, node):
+        """The newest pod of the node's pruner Jobs, or None."""
+        prefix = "pac-cache-pruner-%s-" % node
+        mine = [p for p in self.pods() if p["metadata"].get("namespace") == "pac-tuna-os" and any(
+            o.get("kind") == "Job" and str(o.get("name")).startswith(prefix)
+            for o in p["metadata"].get("ownerReferences") or [])]
+        return max(mine, key=lambda p: p["metadata"]["creationTimestamp"], default=None)
+
+    def pruner_log(self, pod):
+        return self.k.get("/api/v1/namespaces/pac-tuna-os/pods/%s/log?container=pruner&limitBytes=%d"
+                          % (pod["metadata"]["name"], RUN_LOG_BYTES), raw=True)
+
     def c_cache(self):
-        """Sizes the host's du measured, against the pruner's caps. Like c_var,
-        raises on missing or stale data; a cache that was measured is still
-        filed when another one's size is missing."""
+        """Sizes karnataka's newest pruner pod logged, against the pruner's
+        caps. A Failed pod counts: the pruner exits 1 on an unmet cap. Like
+        c_var, raises on missing or stale data; a cache that was measured is
+        still filed when another one's size is missing."""
         c = self.cfg["cache"]
-        host = load_host(self.host_file, self.now, (self.cfg.get("report") or {}).get("host_stale_minutes", 60))
-        if not host:
-            raise RuntimeError("no host data")
-        head = host.get("headroom") or {}
-        measured = ts(head.get("disk_du_measured_at"))
-        if host["stale"] or not measured or self.now - measured > dt.timedelta(hours=c["du_stale_hours"]):
-            raise RuntimeError("host data is stale")
+        pod = self.pruner_pod("karnataka")
+        if not pod:
+            raise RuntimeError("no karnataka pruner pod")
+        created = pod["metadata"]["creationTimestamp"]
+        if self.now - ts(created) > dt.timedelta(hours=c["pod_stale_hours"]):
+            raise RuntimeError("the newest karnataka pruner pod is stale (created %s)" % created)
+        log = self.pruner_log(pod)
+        if log_cut_off(log):
+            raise RuntimeError("the pruner log is cut off")
+        # The whole log, not the report's last lines; the last size line wins.
+        sizes = {m[1]: int(m[2]) for m in map(PRUNER_SIZE_RE.fullmatch, log.split("\n")) if m}
         missing = []
         for name, cap in c["caps_gib"].items():
-            key = "cache_%s_gib" % name.replace("-", "_")
-            if head.get(key) is None:
-                missing.append(key)
+            volume = "%s-cache" % name
+            if volume not in sizes:
+                missing.append(volume)
                 continue
-            size, most = float(head[key]), cap + c["margin_gib"]
+            size, most = sizes[volume] / 2**20, cap + c["margin_gib"]
             if size > most:
                 self.add(Finding("cache/%s" % name, "PaC cache %s on karnataka is over its %d GiB cap" % (name, cap),
                                  self.cfg["github"]["cluster_repo"],
                                  ["PaC cache `%s` on `karnataka`: **%.1f GiB**, cap %d GiB (alert above %d GiB), measured by "
-                                  "`du` at %s. The CronJob `pac-cache-pruner-karnataka` "
+                                  "`du` in the pruner pod created %s. The CronJob `pac-cache-pruner-karnataka` "
                                   "(`infrastructure/pac-tuna-os/cache-pruner.yaml`) should hold it under the cap."
-                                  % (name, size, cap, most, head["disk_du_measured_at"])],
+                                  % (name, size, cap, most, created)],
                                  "PaC cache `%s` is at most %d GiB." % (name, most)))
         if missing:
-            raise RuntimeError("host data has no %s" % ", ".join(missing))
+            raise RuntimeError("the pruner log has no size for %s" % ", ".join(missing))
+
+    # -- what the PaC cache pruner did (report only) --------------------------
+    def c_cache_pruner(self):
+        """State and summary lines of each node's newest pruner pod. Files
+        nothing: it is how the report shows a pod that does not start and how
+        full each capped volume is."""
+        rows = []
+        for node in ("karnataka", "bihar"):
+            pod = self.pruner_pod(node)
+            if not pod:
+                rows.append({"node": node, "created_at": None, "phase": None, "reasons": [], "log": []})
+                continue
+            st = pod.get("status") or {}
+            reasons = []
+            for c in st.get("containerStatuses") or []:
+                state = c.get("state") or {}
+                why = (state.get("waiting") or state.get("terminated") or {}).get("reason")
+                if why:
+                    reasons.append(short(redact("%s: %s" % (c.get("name"), why)), 100))
+            try:
+                lines = pruner_lines(self.pruner_log(pod))
+            except Exception as e:
+                lines = ["(log not available: %s)" % short(redact(str(e)), 120)]
+            rows.append({"node": node, "created_at": pod["metadata"].get("creationTimestamp"),
+                         "phase": st.get("phase"), "reasons": reasons, "log": lines})
+        self.m["cache_pruner"] = rows  # unset if the pods cannot be listed
 
     # -- Nodes: conditions and k3s/kubelet restarts --------------------------
     def c_nodes(self):
@@ -1147,7 +1190,50 @@ class Observer:
                 del starts[k]
 
 
-COLLECTORS = ["pac-queue", "pac-admission", "pac-pending", "node-cpu", "quota", "pac-red", "pods", "flux", "pvc", "disk", "var", "cache", "nodes"]
+# The report is public and the pruner's log holds file paths: only lines that
+# match one of these whole are copied. No shape can hold a "/".
+_VOL = r"[a-z0-9][a-z0-9-]{0,62}"
+PRUNER_RE = re.compile(
+    r"%(v)s: (?:[0-9]{1,15} KiB used, cap [0-9]{1,6} GiB, max age [0-9]{1,4} d"
+    r"|[0-9]{1,15} KiB after (?:age|cap) prune"
+    r"|remains over cap \([0-9]{1,15} KiB\)(?:, stopped because volume became busy|, locked slots skipped)?"
+    r"|in use by (?:[a-z0-9.-]{1,253} )+, (?:skipped|stopped)"
+    r"|not mounted, skipped"
+    r"|in use, stopped|slots-locked|cannot list pods, nothing deleted)"
+    r"|total (?:delete failures|unmet caps): [0-9]{1,9}" % {"v": _VOL})
+# This one carries a slot path: only the volume and a count are reported.
+PRUNER_LOCKED_RE = re.compile(r"(%s): (/.*) locked by a run, skipped" % _VOL)
+PRUNER_LINES = 40  # per node
+# A volume's size: the "used", "after age prune" and "after cap prune" lines.
+PRUNER_SIZE_RE = re.compile(r"(%s): ([0-9]{1,15}) KiB (?:used, cap [0-9]{1,6} GiB, max age [0-9]{1,4} d"
+                            r"|after (?:age|cap) prune)" % _VOL)
+
+
+def log_cut_off(log):
+    """The read hit limitBytes, so the log's end is missing."""
+    return len(log.encode("utf-8", "replace")) >= RUN_LOG_BYTES
+
+
+def pruner_lines(log):
+    """The pruner's per-volume summary lines, rebuilt without file paths."""
+    out, locked = [], {}
+    for line in log.split("\n"):
+        if PRUNER_RE.fullmatch(line):
+            out.append(line.replace(" , ", ", "))
+            continue
+        m = PRUNER_LOCKED_RE.fullmatch(line)
+        if m:  # the age and the cap pass both name a slot: count it once
+            locked.setdefault(m[1], set()).add(m[2])
+    out += ["%s: %d slots locked by a run, skipped" % (v, len(p)) for v, p in locked.items()]
+    out = [short(redact(line), 200) for line in out]
+    if len(out) > PRUNER_LINES:  # the totals are at the end
+        out = ["(earlier lines not shown)"] + out[-PRUNER_LINES:]
+    if log_cut_off(log):
+        out.append("(log cut off: its end is not shown)")
+    return out
+
+
+COLLECTORS = ["pac-queue", "pac-admission", "pac-pending", "node-cpu", "quota", "pac-red", "pods", "flux", "pvc", "disk", "var", "cache", "cache-pruner", "nodes"]
 # fingerprint prefix -> the collector that emits it (a clear streak only
 # advances when that collector ran cleanly)
 FP_COLLECTOR = {"pac-push-red": "pac-red", "pod-stuck": "pods", "oom": "pods", "restarts": "pods",
@@ -1569,12 +1655,12 @@ REPORT_URL = "https://github.com/tuna-os/cluster/blob/main/reports/latest.md"
 SECTION_TITLES = {
     "findings": "Open findings", "pac-queue": "PaC queue", "pac-admission": "PaC admission", "pac-runs": "PaC runs",
     "pending-pods": "Pending pods", "nodes": "Nodes", "quota": "Quota", "pvcs": "PVCs", "pods": "Pods",
-    "flux": "Flux", "k3s-restarts": "k3s restarts", "host": "Host", "ci-cost": "CI cost",
+    "flux": "Flux", "k3s-restarts": "k3s restarts", "host": "Host", "cache-pruner": "PaC cache pruner", "ci-cost": "CI cost",
 }
 # fingerprint prefix -> report section (the anchor an issue links to)
 SECTIONS = {"pac-queue": "pac-queue", "pac-admission": "pac-admission", "pac-pending": "pending-pods", "node-cpu": "nodes", "quota": "quota",
             "pac-red": "pac-runs", "pac-push-red": "pac-runs", "pod-stuck": "pods", "oom": "pods", "restarts": "pods",
-            "flux": "flux", "pvc": "pvcs", "disk": "nodes", "var": "host", "cache": "host", "node-restart": "k3s-restarts", "node-condition": "nodes"}
+            "flux": "flux", "pvc": "pvcs", "disk": "nodes", "var": "host", "cache": "cache-pruner", "node-restart": "k3s-restarts", "node-condition": "nodes"}
 SYSTEM_NAMESPACES = {"default", "kube-system", "kube-public", "kube-node-lease"}
 
 
@@ -1637,6 +1723,7 @@ def build_report(obs, findings, links, host, private, now):
         "pods": m.get("pods"),
         "flux": m.get("flux"),
         "k3s": m.get("k3s"),
+        "cache_pruner": m.get("cache_pruner"),
         "host": None,
     }
     if host:
@@ -1801,6 +1888,20 @@ def render_report_md(r, cfg):
                                                  for k, v in hr.items() if k != "measured_at"])
     else:
         L.append("No host data: the ConfigMap `cluster-observer-host` is missing (karnataka timer, see the observer README).")
+
+    L += sec("cache-pruner")
+    if r["cache_pruner"] is None:
+        L.append("Not collected this run.")
+    else:
+        L.append("Each node's newest `pac-cache-pruner` pod and the summary lines of its log.")
+        for p in r["cache_pruner"]:
+            if p["phase"] is None:
+                L += ["", "`%s`: no pruner pod." % p["node"]]
+                continue
+            L += ["", "`%s`: pod created %s, phase %s%s." % (p["node"], p["created_at"], p["phase"],
+                                                           "".join(", " + x for x in p["reasons"]))]
+            if p["log"]:
+                L += ["", "```text"] + p["log"] + ["```"]
 
     L += sec("ci-cost")
     cc = host.get("ci_cost")

@@ -32,6 +32,7 @@ infrastructure/
   arc-runners/            ARC HelmReleases: Flux manages the controller, not yet the runner sets or quota
   cluster-observer/       read-only health checks every 30 min that file, refresh and close GitHub issues for hive-lite
 docs/control-plane.md     karnataka's k3s server: etcd disk, snapshots, restore runbook, kubelet reservations
+docs/karnataka-disk.md    karnataka's disk: the cleanup job and what it may remove
 reports/                  cluster report written by cluster-observer (bot PRs, unguarded): read it first when diagnosing
 apps/
   gufo/                   local LLM server (Qwen4 35B-A3B on the karnataka GPU), tailnet only

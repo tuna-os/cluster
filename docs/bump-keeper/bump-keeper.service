@@ -1,0 +1,7 @@
+[Unit]
+Description=Merge green dependency PRs across tuna-os
+[Service]
+Type=oneshot
+Environment=PATH=/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/bin/bump-keeper
+TimeoutStartSec=20min

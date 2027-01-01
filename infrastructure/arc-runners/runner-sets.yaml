@@ -34,7 +34,7 @@ spec:
               requests:
                 cpu: 50m
                 memory: 64Mi
-    maxRunners: 2
+    maxRunners: 4
     minRunners: 0
     runnerGroup: tuna-desktop-karnataka
     runnerScaleSetName: tuna-ci-24.04
@@ -46,6 +46,12 @@ spec:
               - /home/runner/run.sh
             image: localhost/tuna-ci-runner:24.04-2.338.2-202611271126
             imagePullPolicy: Never
+            env:
+              - {name: RUSTC_WRAPPER, value: "/opt/tuna-cache/sccache"}
+              - {name: SCCACHE_DIR, value: "/cache/sccache"}
+              - {name: SCCACHE_CACHE_SIZE, value: "40G"}
+              - {name: SCCACHE_IGNORE_SERVER_IO_ERROR, value: "1"}
+              - {name: CARGO_INCREMENTAL, value: "0"}
             name: runner
             resources:
               limits:
@@ -63,6 +69,8 @@ spec:
                   - SYS_ADMIN
               procMount: Unmasked
             volumeMounts:
+              - {mountPath: /opt/tuna-cache, name: sccache-bin, readOnly: true}
+              - {mountPath: /cache/sccache, name: sccache}
               - mountPath: /dev/shm
                 name: dshm
               - mountPath: /home/runner/work
@@ -77,6 +85,8 @@ spec:
         priorityClassName: tuna-ci-runner
         restartPolicy: Never
         volumes:
+          - {name: sccache-bin, hostPath: {path: /var/lib/tuna-ci-cache/bin, type: Directory}}
+          - {name: sccache, hostPath: {path: /var/lib/tuna-ci-cache/sccache, type: Directory}}
           - emptyDir:
               medium: Memory
               sizeLimit: 2Gi
@@ -154,6 +164,12 @@ spec:
               - /home/runner/run.sh
             image: localhost/tuna-ci-runner:26.04-2.338.2-202611070451
             imagePullPolicy: Never
+            env:
+              - {name: RUSTC_WRAPPER, value: "/opt/tuna-cache/sccache"}
+              - {name: SCCACHE_DIR, value: "/cache/sccache"}
+              - {name: SCCACHE_CACHE_SIZE, value: "40G"}
+              - {name: SCCACHE_IGNORE_SERVER_IO_ERROR, value: "1"}
+              - {name: CARGO_INCREMENTAL, value: "0"}
             name: runner
             resources:
               limits:
@@ -171,6 +187,8 @@ spec:
                   - SYS_ADMIN
               procMount: Unmasked
             volumeMounts:
+              - {mountPath: /opt/tuna-cache, name: sccache-bin, readOnly: true}
+              - {mountPath: /cache/sccache, name: sccache}
               - mountPath: /dev/shm
                 name: dshm
               - mountPath: /home/runner/work
@@ -185,6 +203,8 @@ spec:
         priorityClassName: tuna-ci-runner
         restartPolicy: Never
         volumes:
+          - {name: sccache-bin, hostPath: {path: /var/lib/tuna-ci-cache/bin, type: Directory}}
+          - {name: sccache, hostPath: {path: /var/lib/tuna-ci-cache/sccache, type: Directory}}
           - emptyDir:
               medium: Memory
               sizeLimit: 2Gi
@@ -262,6 +282,12 @@ spec:
               - /home/runner/run.sh
             image: ghcr.io/tuna-os/ci-runner-bihar@sha256:663932f5a8b2242feefba6dab2227ac5dae8e0efaf010d15e10756139fa4553d
             imagePullPolicy: IfNotPresent
+            env:
+              - {name: RUSTC_WRAPPER, value: "/opt/tuna-cache/sccache"}
+              - {name: SCCACHE_DIR, value: "/cache/sccache"}
+              - {name: SCCACHE_CACHE_SIZE, value: "40G"}
+              - {name: SCCACHE_IGNORE_SERVER_IO_ERROR, value: "1"}
+              - {name: CARGO_INCREMENTAL, value: "0"}
             name: runner
             resources:
               limits:
@@ -278,6 +304,8 @@ spec:
                   - SYS_ADMIN
               procMount: Unmasked
             volumeMounts:
+              - {mountPath: /opt/tuna-cache, name: sccache-bin, readOnly: true}
+              - {mountPath: /cache/sccache, name: sccache}
               - mountPath: /dev/shm
                 name: dshm
               - mountPath: /home/runner/work
@@ -301,6 +329,8 @@ spec:
         # only tuna-ci-scratch claims, and those volumes are on karnataka. Same
         # disk on bihar either way; the pod's ephemeral-storage limit caps the sum.
         volumes:
+          - {name: sccache-bin, hostPath: {path: /var/lib/tuna-ci-cache/bin, type: Directory}}
+          - {name: sccache, hostPath: {path: /var/lib/tuna-ci-cache/sccache, type: Directory}}
           - emptyDir:
               medium: Memory
               sizeLimit: 2Gi

@@ -528,10 +528,13 @@ data:
         locked=0
         root=/caches/$pvc
         [ -d "$root" ] || { echo "$pvc: not mounted, skipped"; continue; }
+        # Before the busy check: the observer takes each volume's size from
+        # this line (tuna-os/cluster#38). A du that fails does not stop the
+        # loop; with no total the line has no number and counts as missing.
+        echo "$pvc: $(used_kb "$root") KiB used, cap $cap GiB, max age $max_age d"
         busy=$(busy_pods "$pvc")
         if [ -n "$busy" ]; then echo "$pvc: in use by $busy, skipped"; continue; fi
         cap_kb=$((cap * 1024 * 1024))
-        echo "$pvc: $(used_kb "$root") KiB used, cap $cap GiB, max age $max_age d"
         find_slots "$root" > "$slots"
         cutoff=$(( $(date +%s) - max_age * 86400 ))
         # 1. not used in max_age days

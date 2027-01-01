@@ -1,0 +1,8 @@
+[Unit]
+Description=Karnataka disk cleanup and alerts
+[Service]
+Type=oneshot
+ExecStart=%h/bin/disk-keeper
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=45min
