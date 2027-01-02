@@ -1,4 +1,6 @@
 # Runner scale sets in tuna-ci (Helm releases, gha-runner-scale-set 0.15.1).
+# tuna-iso-gpu is the first release adopted by Flux; the others remain
+# suspended. See README.md "ARC runner sets".
 # Values are the releases' Helm values with minRunners/maxRunners set to
 # what runs now: those were changed with kubectl patch after the last
 # helm upgrade. githubConfigSecret names a live Secret, never in git.
@@ -350,8 +352,8 @@ metadata:
   name: tuna-iso-gpu
   namespace: tuna-ci
 spec:
-  # Suspended until a person adopts it: see README.md "ARC runner sets".
-  suspend: true
+  # First release adopted by Flux; see README.md "ARC runner sets".
+  suspend: false
   interval: 30m
   releaseName: tuna-iso-gpu
   chartRef: {kind: OCIRepository, name: gha-runner-scale-set, namespace: flux-system}
