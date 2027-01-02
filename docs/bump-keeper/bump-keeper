@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Merge green dependency PRs across tuna-os, and list the stuck ones (2027-01-01).
+
+Green and allowed -> gh pr merge (--auto while blocked; joins a merge queue where there is one).
+Open more than STUCK_DAYS and not merging -> one issue in tuna-os/.github.
+A PR with no checks at all is never merged. --dry-run changes nothing.
+"""
+import datetime as dt, json, subprocess, sys
+
+DRY = "--dry-run" in sys.argv
+STUCK_DAYS = 3
+ISSUE_REPO, ISSUE_TITLE = "tuna-os/.github", "Stuck dependency updates"
+HOLD = ("hold", "do not merge", "do-not-merge", "hive-pause", "blocked")
+QUERY = """query($c:String){search(query:"org:tuna-os is:pr is:open archived:false author:app/renovate author:app/dependabot",type:ISSUE,first:30,after:$c){
+ pageInfo{hasNextPage endCursor} nodes{... on PullRequest{url number title body isDraft createdAt updatedAt mergeStateStatus headRefOid isInMergeQueue
+ autoMergeRequest{enabledAt} labels(first:20){nodes{name}} repository{nameWithOwner isPrivate}
+ commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}"""
+
+def gh(*args):
+    return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=180)
+
+def data(*args):
+    r = gh(*args)
+    if r.returncode:
+        sys.exit(f"gh {args[:2]} failed: {r.stderr.strip()[:300]}")  # no data, no action
+    return json.loads(r.stdout)
+
+def verdict(p, now):
+    """('merge', '') | ('wait', '') | ('stuck'|'hold', reason)"""
+    rollup = p["commits"]["nodes"][0]["commit"]["statusCheckRollup"]
+    state = rollup["state"] if rollup else None
+    labels = [l["name"].lower() for l in p["labels"]["nodes"]]
+    age = now - dt.datetime.fromisoformat(p["createdAt"].replace("Z", "+00:00"))
+    quiet = now - dt.datetime.fromisoformat(p["updatedAt"].replace("Z", "+00:00"))
+    old = age.days >= STUCK_DAYS
+    if p["isDraft"] or any(h in l for l in labels for h in HOLD):
+        return ("hold", "draft or held by a label")
+    if p["title"].endswith("Configure Renovate"):
+        return ("stuck", "setup PR, needs a yes or no") if old else ("wait", "")
+    reason = None
+    if p["mergeStateStatus"] == "DIRTY":
+        reason = "merge conflict"
+    elif state in ("FAILURE", "ERROR"):
+        reason = "checks failing"
+    elif state is None:
+        reason = "no checks ran"
+    elif "**Automerge**: Disabled" in (p["body"] or ""):
+        reason = "Renovate config says review by hand"
+    if reason:
+        return ("stuck", reason) if old else ("wait", "")
+    if p["isInMergeQueue"] or p["autoMergeRequest"]:
+        return ("stuck", "auto-merge on but not landing") if old else ("wait", "")
+    # Quiet for 30 min, so late-starting checks have registered.
+    if state == "SUCCESS" and quiet >= dt.timedelta(minutes=30) and p["mergeStateStatus"] in ("CLEAN", "HAS_HOOKS", "BLOCKED", "BEHIND"):
+        return ("merge", "")
+    return ("stuck", "not mergeable: " + p["mergeStateStatus"].lower()) if old else ("wait", "")
+
+def main():
+    prs, cursor = [], None
+    while True:
+        args = ["api", "graphql", "-f", f"query={QUERY}"] + (["-f", f"c={cursor}"] if cursor else [])
+        page = data(*args)["data"]["search"]
+        prs += page["nodes"]
+        if not page["pageInfo"]["hasNextPage"]:
+            break
+        cursor = page["pageInfo"]["endCursor"]
+    now = dt.datetime.now(dt.timezone.utc)
+    stuck, count = [], {}
+    for p in sorted(prs, key=lambda p: p["createdAt"]):
+        what, why = verdict(p, now)
+        if what == "merge":
+            print("merge", p["url"])
+            if not DRY:
+                # GitHub refuses auto-merge on a PR that is already mergeable: merge that one now.
+                auto = ["--auto"] if p["mergeStateStatus"] in ("BLOCKED", "BEHIND") else []
+                r = gh("pr", "merge", p["url"], "--squash", "--match-head-commit", p["headRefOid"], *auto)
+                if r.returncode:
+                    what, why = "stuck", "merge refused: " + r.stderr.strip().splitlines()[-1][:120]
+                    print(" ", why)
+        count[what] = count.get(what, 0) + 1
+        # The issue is public: never list a private repo's PRs in it.
+        if what == "stuck" and not p["repository"]["isPrivate"]:
+            stuck.append((p, why))
+    print(f"open={len(prs)} {count}")
+    body = "Kept by `bump-keeper` on karnataka. Each line is a dependency PR open more than %d days that will not merge by itself.\n" % STUCK_DAYS
+    for reason in sorted({w for _, w in stuck}):
+        body += f"\n### {reason}\n" + "".join(f"- {p['url']} (since {p['createdAt'][:10]})\n" for p, w in stuck if w == reason)
+    if DRY:
+        print(f"issue would list {len(stuck)}")
+        return
+    found = data("issue", "list", "-R", ISSUE_REPO, "--state", "open", "--search", f'"{ISSUE_TITLE}" in:title', "--json", "number,body,title")
+    found = [i for i in found if i["title"] == ISSUE_TITLE]
+    if not stuck:
+        if found:
+            gh("issue", "close", str(found[0]["number"]), "-R", ISSUE_REPO)
+    elif not found:
+        print(gh("issue", "create", "-R", ISSUE_REPO, "--title", ISSUE_TITLE, "--body", body).stdout.strip())
+    elif found[0]["body"].strip() != body.strip():
+        gh("issue", "edit", str(found[0]["number"]), "-R", ISSUE_REPO, "--body", body)
+
+if __name__ == "__main__":
+    main()

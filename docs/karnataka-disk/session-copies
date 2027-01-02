@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Remove finished session copies under session-roots (2027-01-01).
+
+Finished: no process has its cwd, an open file or a command line in the copy,
+and nothing in it changed for IDLE_DAYS. Before removing, what only the copy
+holds is saved to ~/repo-backups/session-<name>-<date>/: unpushed commits and
+stashes (bundle), uncommitted changes (patch), untracked files and files
+outside any checkout (tar). Any failure keeps the copy. --dry-run changes nothing.
+"""
+import os, sys, time, glob, subprocess, datetime
+
+ROOT = "/var/lib/tuna-ci-scratch/llmman-migration/session-roots"
+IDLE_DAYS = 7
+BIG = 100 << 20  # loose files over this are build or download output: listed, not saved
+REGEN = {"target", "node_modules", "__pycache__", ".venv", ".cache", ".bst"}
+DRY = "--dry-run" in sys.argv
+
+def in_use(d):
+    for p in glob.glob("/proc/[0-9]*"):
+        try:
+            with open(p + "/comm") as f:
+                if f.read().strip() in ("gpg-agent", "scdaemon", "keyboxd"):  # idle daemons, stopped before removal
+                    continue
+        except OSError:
+            continue
+        try:
+            with open(p + "/cmdline", "rb") as f:
+                if p != f"/proc/{os.getpid()}" and (d + "/").encode() in f.read():
+                    return f"pid {p[6:]} command line"
+        except OSError:
+            pass
+        for link in [p + "/cwd", *glob.glob(p + "/fd/*")]:
+            try:
+                t = os.readlink(link)
+            except OSError:
+                continue
+            if t == d or t.startswith(d + "/"):
+                return f"pid {p[6:]}"
+    return None
+
+def newest(d):
+    """Latest change. In .git only the ref logs count: reading a checkout rewrites its index."""
+    top = 0
+    for base, dirs, files in os.walk(d):
+        if os.path.basename(base) == ".git":
+            dirs[:] = [x for x in dirs if x == "logs"]
+            files = []
+        for n in files + [x for x in dirs if x != ".git"]:
+            try:
+                st = os.lstat(os.path.join(base, n))
+            except OSError:
+                continue
+            if not os.path.isdir(os.path.join(base, n)):
+                top = max(top, st.st_mtime)
+    return top
+
+def git(repo, *a, ok=(0,)):
+    r = subprocess.run(["git", "-c", "safe.directory=*", "-C", repo, *a], capture_output=True,
+                       env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    if r.returncode not in ok:
+        raise RuntimeError(f"git {a[0]} in {repo}: {r.stderr.decode(errors='replace')[:200]}")
+    return r.stdout
+
+def tar(dest, base, names):
+    if names:
+        r = subprocess.run(["tar", "--zstd", "-cf", dest, "-C", base, "--null", "--verbatim-files-from", "-T", "-"],
+                           input=b"\0".join(names) + b"\0", capture_output=True)
+        if r.returncode:
+            raise RuntimeError(f"tar {dest}: {r.stderr.decode(errors='replace')[:200]}")
+
+def backup(copy, out):
+    os.makedirs(out, exist_ok=True)
+    loose, skipped, n = [], [], 0
+    for base, dirs, files in os.walk(copy):
+        bare = "HEAD" in files and "objects" in dirs and "refs" in dirs
+        checkout = ".git" in dirs or ".git" in files or bare
+        # A worktree whose repository is gone: save its files as plain files.
+        if checkout and subprocess.run(["git", "-c", "safe.directory=*", "-C", base, "rev-parse", "--git-dir"],
+                                       capture_output=True).returncode:
+            checkout = False
+        if checkout:
+            n += 1
+            tag = f"{out}/{n:03d}-{os.path.basename(base)}"
+            with open(tag + ".path", "w") as f:
+                f.write(base + "\n")
+            # Commits no remote has, on any branch, tag or stash.
+            stash = git(base, "stash", "list", "--format=%H").decode().split() if not bare else []
+            revs = ["--all", *stash, "--not", "--remotes"]
+            if git(base, "rev-list", "-n1", *revs).strip():
+                git(base, "bundle", "create", tag + ".bundle", *revs)
+                git(base, "bundle", "verify", tag + ".bundle")
+            for i, sha in enumerate(stash):
+                with open(f"{tag}.stash{i}.patch", "wb") as f:
+                    f.write(git(base, "stash", "show", "-p", "--binary", sha))
+            if not bare:
+                diff = git(base, "diff", "--binary", "HEAD", ok=(0, 128))
+                if diff:
+                    with open(tag + ".patch", "wb") as f:
+                        f.write(diff)
+                # Ignored files too: keys and local settings are usually ignored.
+                new = []
+                for x in git(base, "ls-files", "-o", "-z").split(b"\0"):
+                    if not x or x.endswith(b"/") or REGEN & set(x.decode(errors="replace").split("/")):
+                        continue
+                    f = os.path.join(os.fsencode(base), x)
+                    big = os.path.lexists(f) and os.lstat(f).st_size > BIG
+                    (skipped if big else new).append(os.path.relpath(f, os.fsencode(copy)) if big else x)
+                tar(tag + ".untracked.tar.zst", base, new)
+            dirs[:] = []
+            continue
+        dirs[:] = [x for x in dirs if x not in REGEN]
+        for name in files:
+            p = os.path.join(base, name)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if not (os.path.isfile(p) or os.path.islink(p)):
+                continue
+            (skipped if st.st_size > BIG else loose).append(os.path.relpath(p, copy).encode(errors="surrogateescape"))
+    tar(out + "/loose-files.tar.zst", copy, loose)
+    with open(out + "/not-saved.txt", "wb") as f:
+        f.write(b"\n".join(skipped) + b"\n")
+    return n
+
+def main():
+    for d in sorted(glob.glob(ROOT + "/*")):
+        name = os.path.basename(d)
+        if not os.path.isdir(d) or os.path.islink(d):
+            continue
+        who, age = in_use(d), (time.time() - newest(d)) / 86400
+        if who or age < IDLE_DAYS:
+            print(f"{name}: kept ({'in use by ' + who if who else 'changed %.1f days ago' % age})")
+            continue
+        out = os.path.expanduser(f"~/repo-backups/session-{name}-{datetime.date.today():%Y%m%d}")
+        print(f"{name}: finished, idle {age:.0f} days -> {'would back up and remove' if DRY else out}")
+        if DRY:
+            continue
+        try:
+            n = backup(d, out)
+        except Exception as e:
+            print(f"{name}: kept, backup failed: {e}")
+            continue
+        if in_use(d):
+            print(f"{name}: kept, came into use")
+            continue
+        subprocess.run(["pkill", "-f", f"(gpg-agent|scdaemon|keyboxd).*{d}/"])
+        r = subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", d])
+        print(f"{name}: {'removed' if r.returncode == 0 else 'removal failed'} ({n} checkouts backed up)")
+
+if __name__ == "__main__":
+    main()

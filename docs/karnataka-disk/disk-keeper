@@ -1,0 +1,84 @@
+#!/bin/bash
+# The one disk cleanup job on karnataka (2027-01-01). Replaces disk-cleanup,
+# disk-alert, disk-usage-check and the prune-idle-targets timer.
+#   every run: idle cargo build output (prune-idle-targets), alerts
+#   daily:     unused volumes and images, stale caches
+#   low space (/var under LOW_GB free): the daily tier now, and every unused
+#              image older than 48h, locally built ones too
+# Also daily: session-copies, and *.ppm captures older than 14 days in
+# ~/dev/tuna-os/{.gotmp,.mokart,runs} (James approved both, 2027-01-01).
+# Never touches: running containers, named volumes other than dangling cargo
+# *-target ones, VM disks, ISOs, source trees outside finished session copies.  DRY_RUN=1 changes nothing.
+set -u
+LOW_GB=${LOW_GB:-100}
+ALERT_PCT=${ALERT_PCT:-88}
+DRY_RUN=${DRY_RUN:-0}
+STATE=$HOME/.local/state/disk-keeper
+mkdir -p "$STATE"
+exec 9>"$STATE/lock"; flock -n 9 || exit 0
+
+free_gb() { df --output=avail -BG /var | tail -1 | tr -dc 0-9; }
+older() { [ ! -e "$1" ] || [ -n "$(find "$1" -mmin "+$2")" ]; } # <stamp> <minutes>
+run() { if [ "$DRY_RUN" = 1 ]; then echo "would: $*"; else "$@"; fi; }
+
+# Image IDs older than the age, except hive images (hive-upgrade owns those).
+# $1 = age, $2 = extra repository pattern to keep, rest = the podman command.
+prune_images() {
+  local age=$1 keep=$2; shift 2
+  "$@" images --filter "until=$age" --format '{{.ID}} {{.Repository}}' |
+    grep -vE " (ghcr.io/hivecommons/hive(-hub)?$keep)\$" | awk '{print $1}' | sort -u |
+    while read -r id; do run "$@" rmi "$id" >/dev/null 2>&1; done # rmi refuses images in use
+}
+
+daily() {
+  local v c cut n=0 mp cache build
+  cut=$(date -d '48 hours ago' +%s)
+  for v in $(podman volume ls -q --filter dangling=true); do
+    c=$(date -d "$(podman volume inspect -f '{{.CreatedAt.Format "2006-01-02T15:04:05Z07:00"}}' "$v")" +%s) || continue
+    [ "$c" -lt "$cut" ] || continue
+    if [[ $v =~ ^[0-9a-f]{64}$ ]]; then run podman volume rm "$v" >/dev/null && n=$((n+1))
+    elif [[ $v == *-target ]]; then
+      # Build output only: cargo marked it, and nothing was written for a day.
+      mp=$(podman volume inspect -f '{{.Mountpoint}}' "$v")
+      podman unshare test -f "$mp/.rustc_info.json" || continue
+      [ -z "$(podman unshare find "$mp" -maxdepth 3 -mmin -1440 -print -quit)" ] || continue
+      run podman volume rm "$v" >/dev/null && n=$((n+1))
+    fi
+  done
+  echo "removed $n unused volumes"
+  # Finished session copies (backs up what only they hold, then removes).
+  if [ "$DRY_RUN" = 1 ]; then "$HOME/bin/session-copies" --dry-run; else "$HOME/bin/session-copies"; fi
+  # Old uncompressed screen captures from UI test runs.
+  for v in .gotmp .mokart runs; do
+    [ -d "$HOME/dev/tuna-os/$v" ] && run find "$HOME/dev/tuna-os/$v" -xdev -type f -name '*.ppm' -mtime +14 -delete
+  done
+  # localhost/ images are built here and cannot be pulled again: keep a week.
+  prune_images 48h '|localhost[:/].*|localhost/.*' sudo -n podman
+  prune_images 48h '|localhost[:/].*|localhost/.*' podman
+  prune_images 168h '' podman
+  # hive-lite's unpacked sources and toolchains are kept whole (tuna-desktop#3098).
+  cache=$HOME/.cache; build=$(realpath -m "$cache")/hive-lite/build
+  run find "$(realpath "$cache")" -type f -mtime +1 -atime +1 ! -path "$build/cargo/*" ! -path "$build/gomod/*" ! -path "$build/gopath/*" ! -path "$build/rustup/*" -delete 2>/dev/null
+  run sudo -n find /var/tmp -mindepth 2 -type f -mtime +1 -atime +1 -delete 2>/dev/null
+}
+
+echo "start: $(free_gb)G free"
+DRY_RUN=$DRY_RUN "$HOME/bin/prune-idle-targets"
+
+if [ "$(free_gb)" -lt "$LOW_GB" ] && older "$STATE/pressure" 60; then
+  echo "under ${LOW_GB}G free: cleaning harder"
+  prune_images 48h '' sudo -n podman
+  prune_images 48h '' podman
+  daily; [ "$DRY_RUN" = 1 ] || touch "$STATE/pressure" "$STATE/daily"
+elif older "$STATE/daily" 1440; then
+  daily; [ "$DRY_RUN" = 1 ] || touch "$STATE/daily"
+fi
+
+# One alert per 6h while any real disk is over the threshold.
+full=$(df --output=target,pcent /var /var/lib/tuna-ci-scratch | awk -v t="$ALERT_PCT" 'NR>1 && $2+0>=t {printf "%s %s ", $1, $2}')
+if [ -n "$full" ] && older "$STATE/alerted" 360 && [ "$DRY_RUN" != 1 ]; then
+  [ -f "$HOME/.config/notify-failure.env" ] && . "$HOME/.config/notify-failure.env"
+  [ -n "${NTFY_TOPIC:-}" ] && curl -fsS -H "Title: $(hostname) disk alert" -d "Still over ${ALERT_PCT}% after cleanup: $full" \
+    "${NTFY_SERVER:-https://ntfy.sh}/$NTFY_TOPIC" >/dev/null && touch "$STATE/alerted"
+fi
+echo "done: $(free_gb)G free"
