@@ -19,6 +19,9 @@ load gets room only as jobs finish. bihar is probed over ssh.
 `DRY_RUN=1 ~/bin/runner-tuner` prints its decision. Stop it with
 `systemctl --user disable --now runner-tuner.timer`.
 
-The runner sets' Flux layer is suspended. When it is adopted, Flux would reset
-`maxRunners` to the value in `runner-sets.yaml`: remove that field or stop the
-tuner first.
+Flux owns the `tuna-iso-gpu` HelmRelease; `arc`, `tuna-ci-24-04`,
+`tuna-ci-26-04` and `tuna-ci-bihar` remain suspended. The tuner's `SETS` list
+includes only the three `tuna-ci-*` runner sets and does not include
+`tuna-iso-gpu`. When each remaining release is adopted, Flux resets
+`maxRunners` to the value in `runner-sets.yaml`: remove that field or stop
+tuning that set first.

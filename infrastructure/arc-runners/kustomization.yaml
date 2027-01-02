@@ -4,6 +4,5 @@ resources:
   - repository.yaml
   - controller.yaml
   - runner-sets.yaml
-  - resourcequota.yaml
 components:
   - ../../components/adopt-safe

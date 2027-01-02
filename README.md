@@ -29,7 +29,7 @@ infrastructure/
   tekton-kueue/           hands PipelineRuns to Kueue: queues, per-repository caps, priorities
   utah-packages-placement/ node placement, scratch volumes and cleanup for the utah-packages Konflux builds
   monitoring-crds/        the ServiceMonitor CRD only: the Konflux operator needs it
-  arc-runners/            ARC controller and tuna-ci runner sets as HelmReleases (not adopted yet)
+  arc-runners/            ARC controller and tuna-ci runner sets as HelmReleases (tuna-iso-gpu adopted; others suspended)
   cluster-observer/       read-only health checks every 30 min that file, refresh and close GitHub issues for hive-lite
 docs/control-plane.md     karnataka's k3s server: etcd disk, snapshots, restore runbook, kubelet reservations
 docs/karnataka-disk.md    karnataka's disk: the cleanup job and what it may remove
@@ -147,12 +147,12 @@ No plaintext Secret ever enters git; the check fails on one.
 `tuna-iso-gpu` (tuna-ci), chart 0.15.1, with today's values. The
 `infra-arc-runners` Flux Kustomization is unsuspended, and `tuna-iso-gpu` is
 the first Helm release adopted by Flux. Enabling the Kustomization also
-creates the runner chart OCIRepositories and the `tuna-ci-arc-runners`
-ResourceQuota. Taking an existing helm-CLI release over runs a `helm
-upgrade`; the `tuna-ci-24-04` upgrades previously failed (conflict with
-`kubectl patch` on min/maxRunners), so the remaining Helm releases stay
-suspended and are adopted one at a time. The HelmReleases carry the live
-min/max values.
+creates the runner chart OCIRepositories; it does not apply a new
+ResourceQuota. The `arc`, `tuna-ci-24-04`, `tuna-ci-26-04` and `tuna-ci-bihar`
+Helm releases stay suspended and are adopted one at a time. Taking an
+existing helm-CLI release over runs a `helm upgrade`; the `tuna-ci-24-04`
+upgrades previously failed (conflict with `kubectl patch` on min/maxRunners).
+The HelmReleases carry the live min/max values.
 
 Before merging this adoption, verify that the runner image tag
 `localhost/tuna-ci-runner:24.04-2.338.2-202611070451` is present on
