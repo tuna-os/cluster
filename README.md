@@ -144,14 +144,25 @@ No plaintext Secret ever enters git; the check fails on one.
 
 `infrastructure/arc-runners/` describes the Helm releases `arc`
 (arc-systems) and `tuna-ci-24-04`, `tuna-ci-26-04`, `tuna-ci-bihar`,
-`tuna-iso-gpu` (tuna-ci), chart 0.15.1, with today's values. Both the Flux
-Kustomization `infra-arc-runners` and each HelmRelease are suspended: taking
-a helm-CLI release over runs a `helm upgrade`, `tuna-ci-24-04`'s last
-upgrades failed (conflict with `kubectl patch` on min/maxRunners), and the
-live min/max differ from the releases' stored values. The HelmReleases carry
-the live min/max. A person adopts them one release at a time: unsuspend the
-Kustomization (guarded, `clusters/`), then one HelmRelease, and watch the
-listener and runner pods.
+`tuna-iso-gpu` (tuna-ci), chart 0.15.1, with today's values. The
+`infra-arc-runners` Flux Kustomization is unsuspended, and `tuna-iso-gpu` is
+the first Helm release adopted by Flux. Enabling the Kustomization also
+creates the runner chart OCIRepositories and the `tuna-ci-arc-runners`
+ResourceQuota. Taking an existing helm-CLI release over runs a `helm
+upgrade`; the `tuna-ci-24-04` upgrades previously failed (conflict with
+`kubectl patch` on min/maxRunners), so the remaining Helm releases stay
+suspended and are adopted one at a time. The HelmReleases carry the live
+min/max values.
+
+Before merging this adoption, verify that the runner image tag
+`localhost/tuna-ci-runner:24.04-2.338.2-202611070451` is present on
+karnataka and that the live `tuna-iso-gpu` Helm values match this file apart
+from the job-started hook (`helm get values tuna-iso-gpu -n tuna-ci`). After
+the merge, check the listener and runner pods and dispatch `gpu-probe.yml`
+on `tuna-os/corral`'s `main`.
+
+To roll back, set `suspend: true` on the `tuna-iso-gpu` HelmRelease again, or
+run `helm rollback tuna-iso-gpu -n tuna-ci`.
 
 ## Bootstrap / recovery
 
