@@ -1,4 +1,5 @@
 # Runner scale sets in tuna-ci (Helm releases, gha-runner-scale-set 0.15.1).
+# Not managed by Flux yet: every HelmRelease here is suspended.
 # Values are the releases' Helm values with minRunners/maxRunners set to
 # what runs now: those were changed with kubectl patch after the last
 # helm upgrade. githubConfigSecret names a live Secret, never in git.

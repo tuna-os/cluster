@@ -4,6 +4,7 @@ resources:
   - repository.yaml
   - controller.yaml
   - runner-sets.yaml
-  - resourcequota.yaml
+  # resourcequota.yaml is not applied yet: adopting the controller must not
+  # also start enforcing a new quota on tuna-ci.
 components:
   - ../../components/adopt-safe
