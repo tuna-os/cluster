@@ -47,6 +47,21 @@ class ArcRunnerKustomization(unittest.TestCase):
             r"(?m)^[ \t]+-[ \t]+resourcequota\.yaml[ \t]*$",
         )
 
+    def test_rollback_suspends_flux_before_helm_rollback(self):
+        readme = (ARC_RUNNERS.parents[1] / "README.md").read_text()
+        section = readme.split("## ARC runner sets\n", 1)[1].split(
+            "\n## ", 1
+        )[0]
+        history = section.index("helm history tuna-iso-gpu -n tuna-ci")
+        suspension = section.index("suspend: true", history)
+        confirmation = section.index("Confirm", suspension)
+        rollback = section.index(
+            "helm rollback tuna-iso-gpu -n tuna-ci", confirmation
+        )
+
+        self.assertIn("before adoption", section[:history].lower())
+        self.assertIn("<revision>", section[rollback:])
+
 
 if __name__ == "__main__":
     unittest.main()

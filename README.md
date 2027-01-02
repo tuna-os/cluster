@@ -161,8 +161,13 @@ from the job-started hook (`helm get values tuna-iso-gpu -n tuna-ci`). After
 the merge, check the listener and runner pods and dispatch `gpu-probe.yml`
 on `tuna-os/corral`'s `main`.
 
-To roll back, set `suspend: true` on the `tuna-iso-gpu` HelmRelease again, or
-run `helm rollback tuna-iso-gpu -n tuna-ci`.
+Before adoption, record the current release revision with
+`helm history tuna-iso-gpu -n tuna-ci`. To roll back, first set
+`suspend: true` on the `tuna-iso-gpu` HelmRelease and wait for Flux to apply
+it. Confirm the live HelmRelease has `spec.suspend: true` before rolling Helm
+back to the recorded pre-adoption revision:
+`helm rollback tuna-iso-gpu -n tuna-ci <revision>`. Keep the HelmRelease
+suspended until a later intentional adoption.
 
 ## Bootstrap / recovery
 
