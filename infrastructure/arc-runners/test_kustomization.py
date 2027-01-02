@@ -1,16 +1,43 @@
-"""Checks the ARC layer does not apply the unapproved runner quota."""
+"""Checks the ARC layer adoption and quota configuration."""
 
 import re
 import unittest
 from pathlib import Path
 
 
-MANIFEST = Path(__file__).with_name("kustomization.yaml")
+ARC_RUNNERS = Path(__file__).parent
+CLUSTERS = ARC_RUNNERS.parents[1] / "clusters" / "home"
 
 
 class ArcRunnerKustomization(unittest.TestCase):
+    def assert_suspend(self, manifest, kind, name, expected):
+        documents = re.split(r"(?m)^---\s*$", manifest.read_text())
+        matches = [
+            document
+            for document in documents
+            if re.search(rf"(?m)^kind: {re.escape(kind)}$", document)
+            and re.search(rf"(?m)^  name: {re.escape(name)}$", document)
+        ]
+        self.assertEqual(len(matches), 1, f"{kind} {name} should appear once")
+        suspend = re.search(r"(?m)^  suspend: (true|false)$", matches[0])
+        self.assertIsNotNone(suspend, f"{kind} {name} must set suspend")
+        self.assertEqual(suspend.group(1), expected, f"{kind} {name}")
+
+    def test_adopts_only_iso_gpu(self):
+        runner_sets = ARC_RUNNERS / "runner-sets.yaml"
+        controller = ARC_RUNNERS / "controller.yaml"
+        infrastructure = CLUSTERS / "infrastructure.yaml"
+
+        self.assert_suspend(runner_sets, "HelmRelease", "tuna-iso-gpu", "false")
+        for name in ("tuna-ci-24-04", "tuna-ci-26-04", "tuna-ci-bihar"):
+            self.assert_suspend(runner_sets, "HelmRelease", name, "true")
+        self.assert_suspend(controller, "HelmRelease", "arc", "true")
+        self.assert_suspend(
+            infrastructure, "Kustomization", "infra-arc-runners", "false"
+        )
+
     def test_does_not_apply_runner_quota(self):
-        manifest = MANIFEST.read_text()
+        manifest = (ARC_RUNNERS / "kustomization.yaml").read_text()
         resources = re.search(
             r"(?ms)^resources:\n((?:[ \t]+-[^\n]*\n)+)", manifest
         )
